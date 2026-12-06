@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build our original, editable Doom II MAP01. Requires zdbsp when rebuilding the asset."""
 import argparse
-import math
+from art import flat, wall_lumps
 from pathlib import Path
 import struct
 import subprocess
@@ -47,8 +47,9 @@ def main():
     def vertex(pt):
         if pt not in verts:verts[pt]=len(verts)
         return verts[pt]
-    def side(sector,middle):
-        sides.append((0,0,name("WOOD1"),name("METAL2"),name(middle),sector));return len(sides)-1
+    def side(sector,middle,other=None):
+        lower={1:"CEMENT2",2:"CEMENT3"}.get(other,"CEMENT1")
+        sides.append((0,0,name("CEMENT1"),name(lower),name(middle),sector));return len(sides)-1
     # Clockwise edges place each occupied sector on the front/right side.
     for (i,j),sector in cells.items():
         if sector is None:continue
@@ -58,8 +59,8 @@ def main():
             other=cells.get(near)
             if other==sector or (other is not None and near<(i,j)):continue
             exit_switch=sector==5 and a[1]==450 and b[1]==450
-            front=side(sector,"SW1WOOD" if exit_switch else "WOOD1" if other is None else "-")
-            back=65535 if other is None else side(other,"-")
+            front=side(sector,"SW1WOOD" if exit_switch else ("CEMENT4" if sector==4 else "CEMENT1") if other is None else "-",other)
+            back=65535 if other is None else side(other,"-",sector)
             lines.append((vertex(a),vertex(b),1 if other is None else 4,11 if exit_switch else 0,0,front,back))
     things=[(0,-165,150,1,7),(-40,-190,115,2,7),(50,-180,110,3,7),(90,-180,115,4,7),(0,-240,90,11,7)]
     for x in [-850,-560,-100,100,560,850]:
@@ -72,16 +73,9 @@ def main():
            ("REJECT",b""),("BLOCKMAP",b"")]
     lumps.extend([("UMAPINFO",b'map MAP01 { levelname = "Hell Casino - The Promenade" next = "MAP01" }\n'),("F_START",b"")])
     for key in ["HCPLANK","HCFELT","HCVELVET","HCBRASS"]:
-        flat=bytearray()
-        for y in range(64):
-            for x in range(64):
-                grain=(x*29+y*71+x*y*3)%7
-                if key=="HCPLANK":color=53 if y%12==0 or (x+y//12*19)%63==0 else 62+grain
-                elif key=="HCBRASS":color=163+grain
-                else:color=(112 if key=="HCFELT" else 178)+grain
-                flat.append(color)
-        lumps.append((key,flat))
+        lumps.append((key,flat(key)))
     lumps.append(("F_END",b""))
+    lumps.extend(wall_lumps())
     with tempfile.TemporaryDirectory() as tmp:
         raw=Path(tmp)/"raw.wad";write_wad(raw,lumps)
         subprocess.run([args.builder,"-R","-o",str(args.output),str(raw)],check=True)

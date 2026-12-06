@@ -1,6 +1,6 @@
 # Hell Casino in Doom
 
-The casino is an original Doom II-format PWAD. MAP01 contains the steamboat’s hull, promenade, two raised gaming tables, three passage sectors, player starts, light fixtures and four original 64×64 flats. The service exit loops to the same boat. The browser reads the WAD on boarding, builds its hull from the single-sided linedefs, places both tables from sector tags 101 and 102, and traverses the BSP for first-person floor height. [Download the WAD](../web/maps/hellcasino.wad) · [Editable level source](build_map.py)
+The casino is an original Doom II-format PWAD. MAP01 contains the steamboat’s hull, promenade, two raised gaming tables, three passage sectors, player starts, light fixtures and four original 64×64 flats and four hand-lettered wall patches. The service exit loops to the same boat. The browser reads the WAD on boarding, builds its hull from the single-sided linedefs, places both tables from sector tags 101 and 102, and traverses the BSP for first-person floor height. [Download the WAD](../web/maps/hellcasino.wad) · [Editable level source](build_map.py)
 
 ## Native play
 
@@ -12,7 +12,7 @@ dsda-doom -iwad /path/to/freedoom2.wad -file web/maps/hellcasino.wad -warp 1
 
 ## Editing and building the map
 
-The authoring script uses Python’s standard library. ZDBSP compiles the linedefs into classic NODES, SEGS, SSECTORS and BLOCKMAP. The playable asset ships directly in the browser’s static directory. Run from the submission directory. [ZDBSP](https://github.com/rheit/zdbsp)
+The level and indexed artwork generators use Python’s standard library. The wall graphics occupy four stock picture slots, so the native port can keep the base game’s texture index. ZDBSP compiles the linedefs into classic NODES, SEGS, SSECTORS and BLOCKMAP. The playable asset ships directly in the browser’s static directory. Run from the submission directory. [ZDBSP](https://github.com/rheit/zdbsp)
 
 ```sh
 python3 doom/build_map.py --builder zdbsp

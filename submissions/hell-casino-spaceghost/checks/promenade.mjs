@@ -16,7 +16,15 @@ const browser = await chromium.launch({
 });
 async function board(url, name) {
   const page = await browser.newPage({ viewport: { width: 720, height: 480 } });
+  page.on("pageerror", (error) => console.error("Client error", String(error)));
+  page.on("crash", () =>
+    console.error("Chromium renderer crashed", page.url()),
+  );
   await page.addInitScript(() => {
+    // Network clocks run normally. Limit software render work in a two-browser check.
+    const animate = window.requestAnimationFrame.bind(window);
+    window.requestAnimationFrame = (callback) =>
+      animate((now) => setTimeout(() => callback(performance.now()), 85));
     // Observe the real browser transports while leaving game messages untouched.
     window.gameTraffic = { aims: [], uses: 0, moves: 0, deals: 0, joins: 0 };
     const Socket = window.WebSocket;
@@ -81,8 +89,23 @@ try {
   for (const base of urls) {
     const url = new URL(base);
     url.searchParams.set("room", "pop-check-" + Date.now().toString(36));
-    const a = await board(url, "Belle"),
-      b = await board(url, "Jules");
+    let a = await board(url, "Belle");
+    const b = await board(url, "Jules");
+    if (
+      (await a.locator("#floorStatus").innerText()) === "Challenge world" &&
+      (await a.locator("#roomNo").innerText()) !==
+        (await b.locator("#roomNo").innerText())
+    ) {
+      // A live challenge server can place these joins on opposite ends of a 12-person boarding group.
+      await a.close();
+      a = await board(url, "Belle");
+    }
+    console.log(
+      "Boarded",
+      await a.locator("#floorStatus").innerText(),
+      await a.locator("#roomNo").innerText(),
+      await b.locator("#roomNo").innerText(),
+    );
     try {
       for (const p of [a, b])
         await p.waitForFunction(
@@ -96,8 +119,8 @@ try {
           await p.locator("#directory").dispatchEvent("click");
           for (const d of number)
             await p
-              .locator("#digits button")
-              .getByText(d, { exact: true })
+              .locator("#digits")
+              .getByRole("button", { name: d, exact: true })
               .dispatchEvent("click");
           await p.locator("#goRoom").dispatchEvent("click");
           await p.waitForFunction(
@@ -152,7 +175,7 @@ try {
       await a.locator("#sit").dispatchEvent("click");
       await a.locator("#solo:visible:enabled").waitFor();
       await a.locator("#solo").dispatchEvent("click");
-      await a.locator("#pop:disabled").waitFor();
+      await a.locator("#pop:disabled").waitFor({ state: "attached" });
       assert.equal(await a.locator("#popStatus").innerText(), "");
       await b.locator("#pop").dispatchEvent("click");
       await b.waitForTimeout(600);
@@ -164,7 +187,11 @@ try {
         assert(traffic.aims.every((id) => id === 0));
         assert.equal(traffic.moves, 0);
         await a.evaluate(() => window.lobbyChannel.close());
-        await a.getByText("Lobby reconnecting", { exact: true }).waitFor();
+        await a.waitForFunction(
+          () =>
+            document.querySelector("#floorStatus").textContent ===
+            "Lobby reconnecting",
+        );
       } else {
         assert(traffic.aims.some((id) => id > 0));
         assert(traffic.moves > 0);
@@ -174,6 +201,18 @@ try {
         (old) => window.gameTraffic.deals > old,
         traffic.deals,
       );
+      if (rtc) {
+        const expected = new URL(a.url()).searchParams.get("room");
+        await a.reload({ waitUntil: "domcontentloaded" });
+        await a.waitForFunction(
+          () =>
+            document.querySelector("#floorStatus").textContent ===
+            "Lobby online",
+          null,
+          { timeout: 30000 },
+        );
+        assert.equal(new URL(a.url()).searchParams.get("room"), expected);
+      }
       console.log(
         base,
         rtc ? "WebRTC" : "Challenge",
