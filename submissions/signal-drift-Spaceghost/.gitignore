@@ -1,0 +1,6 @@
+/build/
+/node_modules/
+/web/flight.js
+
+standalone/node_modules/
+standalone/build/

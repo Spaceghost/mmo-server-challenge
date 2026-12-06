@@ -1,0 +1,12 @@
+{
+  "name": "signal-drift",
+  "version": "1.0.0",
+  "private": true,
+  "devDependencies": {
+    "esbuild": "0.25.12",
+    "imba": "2.0.0-alpha.254"
+  },
+  "optionalDependencies": {
+    "@oven/bun-linux-x64": "1.4.5"
+  }
+}

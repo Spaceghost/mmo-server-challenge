@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#18251e"><link rel="icon" href="data:,">
+  <title>The Velvet Racket Casino</title><link rel="stylesheet" href="casino.css"><script type="module" src="casino.js"></script>
+</head>
+<body>
+<main>
+  <header><h1><span aria-hidden="true">♠</span> The Velvet <i>Racket</i></h1><div class="bank"><span>Play chips</span><strong id="wallet">—</strong></div></header>
+  <div class="layout">
+    <section class="dealer">
+      <div class="table-bar"><div class="tabs" aria-label="Casino tables"><button id="roulette" aria-pressed="true">Roulette</button><button id="dice" aria-pressed="false">High / Low Dice</button></div><small id="link" role="status">Connecting</small></div>
+      <div class="stage"><canvas id="dealer-canvas" aria-label="Live casino table"></canvas><div id="dealer-flat" hidden aria-hidden="true">♠</div><div class="placard"><small id="kind">European single-zero</small><h2 id="table-name">Roulette</h2></div><output id="draw" aria-label="Table result">—</output></div>
+      <div class="bet"><div class="stake"><label for="stake">Your stake</label><div><input type="number" id="stake" min="1" max="100" value="5" step="1" required inputmode="numeric"><span>chips</span></div></div><div class="picks"><button id="pick0" disabled>Bet black</button><button id="pick1" disabled>Bet red</button></div></div>
+      <p id="odds">Red or black pays 2× including your stake. Zero goes to the house.</p>
+      <p id="receipt" aria-live="polite">Pick a side to place your bet.</p>
+    </section>
+    <aside>
+      <section class="free"><h2>Comp wheel</h2><p id="echo" aria-live="polite">Give the wheel a spin</p><button id="scan" disabled>Take a free spin <kbd>Space</kbd></button><div class="row"><span>Lifetime wheel winnings</span><strong id="salvage">0</strong></div></section>
+      <section class="floor"><h2>Casino floor</h2><div id="field" tabindex="0" aria-label="Shared casino floor. Use arrow keys here or hold to walk."><canvas id="floor-canvas"></canvas><canvas id="fallback" hidden></canvas></div><div class="row"><span>Patrons nearby</span><strong id="nearby">0</strong></div><p class="help">Hold the floor to walk, or focus it and use the arrow keys.</p></section>
+      <section class="room"><h2>High roller bell</h2><p id="order">Spins in the gold room ring the house bell together.</p><div class="row"><label for="meter">Bell meter</label><strong id="charge">0 / 24</strong></div><progress id="meter" max="24" value="0"></progress><div class="row"><span>Bells rung</span><strong id="relays">0</strong></div><div class="row"><span>Room changes in</span><strong id="until">—</strong></div></section>
+    </aside>
+  </div>
+</main>
+</body></html>

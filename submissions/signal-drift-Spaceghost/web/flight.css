@@ -1,0 +1,78 @@
+:root { color-scheme: dark; background: #0e171d; color: #ecf3f1; font-family: "Barlow", "Segoe UI", system-ui, sans-serif; }
+* { box-sizing: border-box; }
+body { margin: 0; }
+main { max-width: 1540px; margin: auto; padding: clamp(14px, 2.5vw, 42px); }
+header, footer, .readout, .chart-top, .course { display: flex; align-items: center; justify-content: space-between; }
+header { padding: 2px 0 20px; border-bottom: 1px solid #34424a; }
+h1 { font-size: clamp(29px, 4vw, 56px); letter-spacing: -.065em; line-height: 1; margin: 0; font-weight: 650; }
+.mark { font-size: .72em; color: #a0ebcf; vertical-align: 8%; }
+#link, h2, .chart-top, small, kbd, .readout strong, #range { font-family: "IBM Plex Mono", ui-monospace, monospace; }
+#link { white-space: nowrap; font-size: 12px; }
+#link::before { display: inline-block; content: ""; width: .62em; height: .62em; background: #edaf69; border-radius: 50%; margin-right: .7em; }
+#link[data-online=yes]::before { background: #9ae3c9; }
+.console { display: grid; grid-template-columns: minmax(0, 1fr) clamp(205px, 21vw, 285px); gap: 1.5rem; padding: 20px 0; }
+#field { isolation: isolate; position: relative; overflow: hidden; min-height: 400px; height: min(72vh, 850px); background: #0a1620; border: 1px solid #354650; touch-action: none; user-select: none; cursor: crosshair; }
+canvas { width: 100%; height: 100%; position: absolute; inset: 0; }
+.chart-top, .course { position: absolute; pointer-events: none; }
+.chart-top { inset: 15px 16px auto; color: #b9cfd7; text-transform: uppercase; font-size: 10px; letter-spacing: .13em; }
+.course { bottom: 16px; left: 16px; gap: 12px; color: #ffd097; background: #102029de; border: 1px solid #637064; padding: 8px 14px 8px 10px; }
+#arrow { width: 28px; text-align: center; font-size: 28px; }
+small, #range { display: block; }
+small { text-transform: uppercase; letter-spacing: .08em; font-size: 9px; }
+#range { font-size: 17px; font-variant-numeric: tabular-nums; }
+aside { border-left: 1px solid #34424a; padding: 3px 0 0 1.4rem; }
+aside section + section { margin-top: 2rem; border-top: 1px solid #34424a; padding-top: 1.3rem; }
+h2 { margin: 0; font-size: 11px; font-weight: 500; text-transform: uppercase; letter-spacing: .14em; color: #a4c2c7; }
+.mission h2 { color: #ecc18e; }
+aside p { margin: 12px 0 20px; font-size: clamp(20px, 2.3vw, 32px); line-height: 1.06; letter-spacing: -.035em; }
+.readout { gap: 8px; font-size: 13px; color: #b4c3c9; margin: 12px 0; }
+.readout strong { color: #e7efee; font-size: 14px; font-weight: 500; }
+progress { width: 100%; height: 6px; accent-color: #f1b66c; appearance: none; border: 0; background: #34454c; display: block; }
+progress::-webkit-progress-bar { background: #34454c; }
+progress::-webkit-progress-value { background: #f1b66c; }
+progress::-moz-progress-bar { background: #f1b66c; }
+button { cursor: pointer; width: 100%; display: flex; align-items: center; justify-content: space-between; padding: 14px; margin-top: 1rem; border: 0; border-radius: 2px; color: #102825; background: #9fe5cd; font-size: 16px; font-weight: 650; }
+button:focus-visible { outline: 2px solid white; outline-offset: 4px; }
+button:disabled { background: #3d5755; color: #c3d9d3; }
+kbd { font-size: 10px; border: 1px solid currentColor; padding: 2px 4px; border-radius: 3px; }
+footer { border-top: 1px solid #34424a; padding-top: 14px; gap: 12px; color: #a8b8be; font-size: 12px; flex-wrap: wrap; }
+@media (max-width: 720px) {
+  header { padding-bottom: 12px; }
+  .console { grid-template-columns: 1fr; gap: 14px; padding: 14px 0; }
+  #field { height: 55svh; min-height: 245px; }
+  aside { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; border: 0; padding: 0; }
+  aside section + section { border: 0; margin: 0; padding: 0; }
+  aside p { font-size: 19px; margin: 8px 0; }
+  .readout { margin: 7px 0; font-size: 11px; }
+  button { margin-top: 8px; padding: 12px; }
+  button kbd { display: none; }
+}
+
+:root { background:#18101e; color:#fff0d5; }
+header, footer, #field, aside { border-color:#584050; }
+h1 { font-family:"DM Serif Text",Georgia,serif; font-weight:500; letter-spacing:-.055em; }
+h1 i { color:#ffc87a; font-weight:400; }
+.mark { color:#ff789c; }
+#field { min-height:510px; height:min(70vh,800px); background:#1a1023; }
+.chart-top, .course small, .floor-stats { color:#eed5bb; }
+.floor-hud { position:absolute; top:50px; left:16px; padding:13px 15px; background:#211221df; border-left:2px solid #ffd582; pointer-events:none; }
+.floor-title { display:block; font:italic 23px Georgia,serif; color:#ffe1a0; }
+.floor-hud p { margin:5px 0 11px; font-size:12px; }
+.pot { display:grid; grid-template-columns:1fr auto; column-gap:15px; font-size:11px; }
+.pot progress { grid-column:span 2; accent-color:#ffba6b; height:5px; margin:5px 0; }
+.floor-stats { display:flex; gap:12px; font-size:10px; }
+.wallet { display:flex; justify-content:space-between; align-items:baseline; padding-bottom:14px; margin-bottom:14px; border-bottom:1px solid #624652; color:#ffd17e; }
+.wallet strong { font:600 33px ui-monospace,monospace; }
+aside h2 { color:#ffa6bd; }
+aside select, aside input { color:#fff0d5; background:#2c1d31; border:1px solid #795567; border-radius:4px; padding:8px; font:inherit; }
+.tables select { width:100%; margin-top:4px; }
+.tables label,.tables #odds,.tables #receipt,.bet-form span { font:13px/1.4 system-ui,sans-serif; }
+#odds { min-height:38px; color:#e1cbca; }
+.bet-form,.picks { display:flex; gap:8px; align-items:center; }
+.bet-form input { width:5em; }
+.picks button { flex:1; margin-top:10px; color:#fff5e5; border:1px solid #93657b; background:#3f294b; }
+.picks button:last-child { background:#993953; }
+#receipt { min-height:36px; color:#ffdfae; }
+#scan { background:#ffce85; color:#281627; }
+.course,.chart-top { z-index:1; }
+@media(max-width:720px){#field{height:51svh;min-height:300px}.floor-hud{top:36px;padding:7px 10px}.floor-title{font-size:17px}aside{grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:12px}.wallet{margin:0 0 8px;padding:0 0 8px}.wallet strong{font-size:24px}.picks button{padding:8px 3px}.console{gap:16px}}
