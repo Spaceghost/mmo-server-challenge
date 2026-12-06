@@ -2,6 +2,10 @@
 
 The casino is an original Doom II-format PWAD. MAP01 contains the steamboat’s hull, promenade, two raised gaming tables, three passage sectors, player starts, light fixtures and four original 64×64 flats and four hand-lettered wall patches. The service exit loops to the same boat. The browser reads the WAD on boarding, builds its hull from the single-sided linedefs, places both tables from sector tags 101 and 102, and traverses the BSP for first-person floor height. [Download the WAD](../web/maps/hellcasino.wad) · [Editable level source](build_map.py)
 
+| Boarding the promenade | Seated at Hold’em Keep |
+| --- | --- |
+| ![First-person view across a chip fortress on the steamboat](promenade.jpg) | ![A live hold’em hand with private cards and three fortress gates](holdem.jpg) |
+
 ## Native play
 
 Open the map in DSDA-Doom with Freedoom Phase 2 installed. This gives a standalone walkthrough of the level. The multiplayer passengers, popper, roguelite games, room directory and tournament economy run in the browser client attached to the Nelua server. [DSDA-Doom](https://github.com/kraflab/dsda-doom) · [Freedoom](https://freedoom.github.io/)
