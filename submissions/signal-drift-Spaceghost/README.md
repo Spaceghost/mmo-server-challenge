@@ -1,3 +1,23 @@
+# The Velvet Racket
+
+This branch preserves an MMO casino experiment. In Hold’em Fortress the player’s chip stack pays for defenses and absorbs damage between poker streets. Five-card stud uses the same deck and hand evaluator for a lane duel.
+
+![Hold’em Fortress design mockup showing a chip castle, three community cards and wind-up dice approaching the player](art/holdem-fortress.png)
+
+## Pieces to reuse
+
+| Piece | What it contains | Commit |
+| --- | --- | --- |
+| [Hold’em Fortress artwork](art/holdem-fortress.png) | The exact PNG shown in the tailnet preview. This commit can be cherry-picked on its own. | `73abb38` |
+| [Bend shaders](src/felt.bend) and [Imba WebGL adapter](src/display.imba) | Shader generation, casino floor rendering, and dealer effects. The build script in the prototype commit generates the shader module for Imba. | `48539f6` |
+| [Poker evaluator](src/poker.bend) and [table rules](src/house.bend) | Dealing, hand rankings, PvE combat, PvP pairing, and the challenge server’s UDP transport. | `6343886` |
+| [Standalone gateways](standalone) | Game WebSocket and WebRTC location transport for a separate deployment. | `114a6da` |
+
+The artwork shows the intended poker screen. The browser page in this snapshot still has the earlier casino controls. Poker play in the browser, end-to-end PvP, and the 10,000–200,000 player target remain unverified.
+
+<details>
+<summary>Earlier Signal Drift prototype notes</summary>
+
 # Signal Drift
 
 Pilot a salvage skiff through a shared starfield. Each pulse recovers one of six artifacts for your personal salvage balance. Inside the amber beacon, a pulse also contributes 1–6 charge to the crew, according to the artifact’s rarity. Every 24 charge restores a relay. The beacon jumps every minute and the crew starts a new relay field. Your salvage stays with your ship for the session.
@@ -43,3 +63,4 @@ With the server using the seed above, run the official conformance check.
 - The browser runs Bend-compiled JavaScript for the frame stream, contacts, controls sent to the server, and mission state. Bend builds the GLSL for the starfield, beacon, scan waves and ship sprites. WebGL2 draws the field and the batched ships on the browser GPU. The Imba adapter connects WebSocket, input, DOM, and graphics APIs. A Canvas 2D display keeps steering and scanning available when WebGL is unavailable or its context is lost.
 - The build evaluates the shader generator once and embeds its output. Imba compiles to JavaScript and esbuild bundles and minifies the client. The page loads its assets from the challenge bridge.
 
+</details>
