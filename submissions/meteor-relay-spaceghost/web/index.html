@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Meteor Relay</title>
+<style>
+  :root { color-scheme: dark; font-family: system-ui, sans-serif; background: #09131d; color: #dee5ee; }
+  body { margin: 0; padding: 1.25rem; }
+  main { max-width: 960px; margin: auto; }
+  header, form { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; }
+  header { justify-content: space-between; }
+  h1 { margin: 0; font-size: 1.6rem; }
+  input, button { color: inherit; font: inherit; background: #142936; border: 1px solid #4a6772; border-radius: .35rem; padding: .45rem .65rem; }
+  button:enabled { cursor: pointer; background: #175545; }
+  canvas { display: block; width: 100%; margin-top: .8rem; border: 1px solid #334b5a; }
+  p { margin-block: .65rem; }
+</style>
+<script type="module" src="game.js"></script>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Meteor Relay</h1>
+    <span id="status" role="status">Offline</span>
+  </header>
+  <p>Follow each impact, meet other salvagers, and collect six kinds of meteor fragments.</p>
+  <form>
+    <label>Callsign <input id="name" maxlength="16" value="Salvager" autocomplete="off"></label>
+    <button>Join</button>
+    <button type="button" id="scan" disabled>Scan</button>
+  </form>
+  <canvas tabindex="0" width="960" height="520" aria-label="Local map with your salvager, nearby players, and the impact marker"></canvas>
+  <p>Move with WASD or the arrow keys. Scan with Space.</p>
+  <p id="salvage" role="status">Salvage score 0 · collection 0/6</p>
+</main>
+</body>
+</html>
