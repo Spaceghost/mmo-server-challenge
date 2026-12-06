@@ -1,28 +1,30 @@
 # Hell Casino in Doom
 
-The casino is an original Doom II-format PWAD. MAP01 contains the steamboat’s hull, promenade, two raised gaming tables, three passage sectors, player starts, light fixtures and four original 64×64 flats and four hand-lettered wall patches. The service exit loops to the same boat. The browser reads the WAD on boarding, builds its hull from the single-sided linedefs, places both tables from sector tags 101 and 102, and traverses the BSP for first-person floor height. [Download the WAD](../web/maps/hellcasino.wad) · [Editable level source](build_map.py)
+The original `MAP01` is a Mississippi riverboat with curtained cypress windows, brass sconces, two raised felt tables and a vampire steward offering an ace. He keeps a room for everyone who boards. The WAD contains the playable level, original graphics, 53 card patches and a moonlit river sky. [Download the PWAD](../web/maps/hellcasino.wad) · [Map source](build_map.py) · [Artwork source](art.py)
 
-| Boarding the promenade | Seated at Hold’em Keep |
-| --- | --- |
-| ![First-person view across a chip fortress on the steamboat](promenade.jpg) | ![A live hold’em hand with private cards and three fortress gates](holdem.jpg) |
+## The browser engine
 
-## Native play
+DoomGeneric is compiled to WebAssembly from its pinned C source. It runs the Doom 1.9 game loop, BSP traversal, plane and wall drawing, sprite clipping, weapon animation, palette, status bar and automap. Freedoom Phase 2 provides the licensed base resources. Each server-visible passenger has a Doom `MT_PLAYER` actor. Network movement updates the actor. An accepted lobby shot plays the original weapon animation and sends a harmless effect to the two passengers. Poker deals supply indexed Doom picture patches through the same framebuffer. [DoomGeneric revision](https://github.com/ozkl/doomgeneric/tree/e257a09527062bfb986b6e5e0780839b6cbd5b71) · [Browser platform and corresponding source](engine/) · [Freedoom](https://freedoom.github.io/)
 
-Open the map in DSDA-Doom with Freedoom Phase 2 installed. This gives a standalone walkthrough of the level. The multiplayer passengers, popper, roguelite games, room directory and tournament economy run in the browser client attached to the Nelua server. [DSDA-Doom](https://github.com/kraflab/dsda-doom) · [Freedoom](https://freedoom.github.io/)
+WebGPU-capable browsers also run James Randall’s WAD converter, texture atlas, BVH builder, WGSL path tracer, temporal filter and denoiser on the actual casino map. Doom composites its wall-clipped sprite columns, sky, weapon and HUD over the traced architecture. The classic renderer starts immediately and takes over on adapter failure or device loss. Add `?renderer=classic` to select the software renderer directly. All map, engine and graphics downloads go through the static browser bridge. [Pinned path tracer](https://github.com/JamesRandall/webgpu-doom-pathtracer/tree/85afcdccfcb2779433e12df4b807d776fd7a4eb0) · [Integration and rebuild script](pathtracer/)
+
+## Multiplayer proof
+
+Open the same WebRTC room link in two browsers. Turn with Q and X or drag, walk with WASD and press F to fire. The other passenger moves as a Doom sprite and sees the same hit. Both players keep their chips. The challenge build carries nearby passengers on the official bridge. The separate deployment carries lobby positions and effects on WebRTC. Table decisions always use the authoritative game connection.
+
+The two-browser check uses two independent sessions. It turns each client to face the other, requires actual wall-clipped passenger sprite pixels on both screens, moves one player and checks the new position in the other browser. It fires both ways and verifies both chip racks. Give it a screenshot directory to capture each player's view. Set `REQUIRE_WEBGPU=1` to require the second client to finish a path-traced frame. [Browser check](../checks/doom-multiplayer.mjs)
+
+## Native walkthrough and rebuilding
+
+The same PWAD loads in DSDA-Doom with Freedoom Phase 2. The multiplayer client runs in the browser. The WAD generator uses Python’s standard library and ZDBSP. The optional browser engine rebuild uses Ubuntu 24.04's Emscripten. Rebuilding the path tracer uses Node and the pinned upstream source.
 
 ```sh
 dsda-doom -iwad /path/to/freedoom2.wad -file web/maps/hellcasino.wad -warp 1
-```
-
-## Editing and building the map
-
-The level and indexed artwork generators use Python’s standard library. The wall graphics occupy four stock picture slots, so the native port can keep the base game’s texture index. ZDBSP compiles the linedefs into classic NODES, SEGS, SSECTORS and BLOCKMAP. The playable asset ships directly in the browser’s static directory. Run from the submission directory. [ZDBSP](https://github.com/rheit/zdbsp)
-
-```sh
 python3 doom/build_map.py --builder zdbsp
 node checks/deck.mjs
+doom/engine/build.sh
+python3 doom/engine/base_resources.py /path/to/freedoom2.wad web/doom/freedoom-base.gz
+doom/pathtracer/build.sh
 ```
 
-## Open engine code
-
-The MIT-licensed 3DO Doom release supplies the point-on-side tests and BSP traversal adapted to JavaScript. James Randall’s MIT WebGPU Doom project supplies the WAD map reader. The browser port renders the result with Three.js r187. Each dependency retains its license in `web/vendor/`. The casino owns its level, tables, scenery and gameplay. Native ports use the base resources of the player’s installed IWAD. [3DO Doom source](https://github.com/Olde-Skuul/doom3do/blob/8a5cdae476e09f2bedd2cc4dcd105dae4b35d4af/source/maputl.c#L134) · [Modern WAD reader](https://github.com/JamesRandall/webgpu-doom-pathtracer/blob/85afcdccfcb2779433e12df4b807d776fd7a4eb0/src/doom/wad-parser.ts) · [Three.js](https://github.com/mrdoob/three.js/tree/r187)
+The browser platform ships with DoomGeneric's corresponding GPL source and license. The bundled Freedoom resources come from version 0.13.0, and the path tracer and 3DO-derived map helper retain their MIT notices. [Doom license](../web/doom/doomgeneric-LICENSE.txt) · [Freedoom license](../web/doom/freedoom-LICENSE.txt) · [Path tracer license](../web/vendor/wad-parser-LICENSE.txt) · [3DO Doom license](../web/vendor/doom3do-LICENSE.txt)

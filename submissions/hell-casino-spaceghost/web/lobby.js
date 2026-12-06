@@ -447,6 +447,7 @@ export function tryPop(id) {
   if (other && Math.hypot(other.x - self.x, other.y - self.y) > 150) return;
   if (!popCore(separate ? 0 : (id ?? 0))) return;
   nextPop = performance.now() + 1050;
+  emit("world:fire");
   if (!other) {
     const from = project(self);
     emit("world:pop", {
@@ -476,7 +477,7 @@ function showPop(actor, hit) {
   const from = actor === own ? position() : people.get(actor);
   const to = hit === own ? position() : people.get(hit);
   if (!from || !to) return;
-  emit("world:pop", { from: project(from), to: project(to) });
+  emit("world:pop", { actor, from: project(from), to: project(to) });
 }
 function tablesAt(p) {
   const c = center(p),

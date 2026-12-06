@@ -1,6 +1,6 @@
 # Hell Casino
 
-Hell Casino is an endless Mississippi steamboat built around an original Doom II map. You board automatically with 100 play chips, a party popper, and an address other passengers can visit. The first-person WebGL client loads the same `MAP01` PWAD a Doom source port can open. Walk up to a miniature fortress or three-lane battleground, sit in a chair and pick your opponent. [Steamboat WAD and source-port instructions](doom/README.md)
+A vampire steward welcomes you aboard an endless Mississippi riverboat. Board with 100 play chips, walk up to a felt table, and sit down to play the house or another passenger. The browser runs DoomGeneric's real Doom 1.9 renderer in WebAssembly. Where WebGPU works, James Randall’s path tracer lights the same WAD. Doom draws passengers, weapons, cards, sky and automap in both views. [The WAD, engine sources and multiplayer proof](doom/README.md)
 
 | Control | Action |
 | --- | --- |
@@ -8,7 +8,7 @@ Hell Casino is an endless Mississippi steamboat built around an original Doom II
 | Click the felt, then E or **Sit down** | Walk to the table and take a seat. Choose the house, a duel or a tournament. |
 | Space, F, or a click on a passenger | Use the confetti popper. Only the shooter and nearby recipient see a hit. A seated passenger is protected. Hits cost neither player chips or movement. |
 | R or the room-number plaque | Open the directory to walk to either table, dial a room, visit a landmark, or copy your room link. A mirror door leads back through its pair. |
-| V or **View** | Switch between first-person and an overhead view of the deck. |
+| V or **Automap** | Open or close Doom’s automap. |
 | Brass bell | Ring for a play-chip comp. Shooting and the bell share the v1 USE cooldown. |
 
 **Hold’em Keep** deals two private cards and a five-card board. Your 25-chip buy-in becomes your fortress. Each street telegraphs a raid on one of three gates. Guard, buy a permanent sentry, or put two chips into the pot. A raise gives the other player a call-or-fold choice. The best five-card hand takes the pot at showdown. Chips spent on defense are also chips removed from the fortress.
@@ -77,6 +77,7 @@ With Playwright Core and Chromium installed, the optional two-browser check take
 
 ```sh
 node checks/promenade.mjs http://127.0.0.1:8090/
+node checks/doom-multiplayer.mjs http://127.0.0.1:8090/ /tmp/hellcasino-proof
 ```
 
 The deck check traverses the binary BSP and verifies both table sectors and the passage anchors. The rules check enumerates all 2,598,960 five-card hands and plays 128 complete runs. The tournament check uses four real WebSocket/UDP sessions at each table, plays a hand, applies simultaneous upgrades and settles a tournament after a disconnect. For performance, the official referee judges five-minute holds. The accompanying shootout records the earlier server implementations and the separately tested production rendering codec. [Server shootout](research/shootout/README.md) · [Fanout measurements and capacity model](research/fanout/README.md)

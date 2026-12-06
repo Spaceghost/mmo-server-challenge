@@ -14,10 +14,11 @@
   </head>
   <body>
     <main id="voyage">
+      <canvas id="traced" aria-hidden="true" hidden></canvas>
       <canvas
         id="scene"
         tabindex="0"
-        aria-label="The Mississippi riverboat. Walk with WASD, select a table, or open the room directory."
+        aria-label="The Doom riverboat. Walk with WASD, select a table, or open the room directory."
       ></canvas>
       <div class="edge" aria-hidden="true"></div>
       <header class="hud">
@@ -90,7 +91,7 @@
         <nav aria-label="Deck controls">
           <span class="movement"><kbd>WASD</kbd> Walk</span
           ><button id="pop" disabled><kbd>Space</kbd> Use popper</button
-          ><button id="view" aria-label="Change camera">View</button
+          ><button id="view" aria-label="Toggle Doom automap">Automap</button
           ><button id="guide" aria-haspopup="dialog"><kbd>?</kbd> Guide</button>
         </nav>
       </div>
@@ -130,8 +131,9 @@
         </div>
         <p>
           Walk the promenade with WASD, the arrow keys, or a tap on the deck.
-          Tap the felt to approach a table. Press E to sit and choose your
-          opponent. A seat costs 25 play chips.
+          Welcome aboard, darlin’. The steward keeps your room after sunrise.
+          Tap a table sign to approach. Press E to sit and choose your opponent.
+          A seat costs 25 play chips.
         </p>
         <h3>Hold’em Keep</h3>
         <p>

@@ -14,7 +14,7 @@ import {
 } from "./lobby.js";
 import { landmarks } from "./rooms.js";
 import { createWorld, cardName } from "./world.js";
-import { paintedWorld } from "./painted.js";
+
 const $ = (id) => document.getElementById(id);
 const names = ["Hold’em Keep", "Five-Card Front"],
   lanes = ["Port", "Center", "Starboard"];
@@ -67,13 +67,12 @@ function interact(action, a, b) {
   if (action === "directory") openRegister();
 }
 try {
-  world = createWorld(canvas, interact);
+  world = await createWorld(canvas, interact);
 } catch (error) {
-  console.warn("Using the painted promenade", error.message);
-  const fresh = canvas.cloneNode(false);
-  canvas.replaceWith(fresh);
-  canvas = fresh;
-  world = paintedWorld(canvas, interact);
+  $("status").textContent = "Boarding failed";
+  $("feedback").textContent =
+    "The Doom engine could not load. Reload to board again.";
+  throw error;
 }
 document.addEventListener("world:floor", (e) => world.sync(e.detail));
 document.addEventListener("world:pop", (e) => world.emitBurst(e.detail));

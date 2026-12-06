@@ -24,7 +24,7 @@ main {
 }
 main {
   position: relative;
-  background: #32403c url(riverboat.webp) center/cover;
+  background: #170e14;
 }
 button {
   color: inherit;
@@ -656,4 +656,25 @@ body.at-table .lanes button {
   body.at-table .lanes button {
     font-size: 0.73rem;
   }
+}
+
+/* Doom emits 320 × 200 indexed-color frames. Preserve the shape of each texel. */
+
+#scene,
+#traced {
+  image-rendering: pixelated;
+}
+#traced {
+  height: 84%;
+  pointer-events: none;
+  transform: scaleX(-1);
+}
+#scene {
+  touch-action: none;
+}
+.edge {
+  background: none;
+}
+.hud {
+  pointer-events: none;
 }

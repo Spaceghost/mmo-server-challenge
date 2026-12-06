@@ -1,20 +1,24 @@
 # Four-way MMO shootout
 
-One official UDP referee drives four complete game servers. The frozen v1 contract, 20 Hz world, sixteen ports and 1,400-byte datagram limit apply to all of them. Meteor Relay's architecture can change independently of its theme and browser.
+The official UDP referee drives four complete game servers. All four use the frozen v1 contract, a 20 Hz world, sixteen ports and a 1,400-byte datagram limit. The final Hell Casino package has its own runs below.
 
 ## Local referee results
 
-These are the fixed participant builds measured before the casino rules and boarding salons were added. All runs below held the target for 300 seconds. The second round retained the three servers that passed 1,000. The native two-worker prototype is an additional architecture comparison.
+These are the fixed comparison builds from before the casino rules and boarding salons. Each cell gives the referee verdict and p99 tick jitter for a 300-second hold. The additional port-worker prototype reuses the native simulation and distributes outgoing snapshots across two CPU workers. [Executable hashes, judged latencies, traffic and failure reasons](results.json)
 
-| Implementation | 1,000 players, verdict / p99 | 1,500 players, verdict / p99 |
-| --- | --- | --- |
-| Upstream Nelua, single thread | Pass / 11 ms | Pass / 38 ms |
-| Nelua + Bend, single game thread | Pass / 17 ms | Pass / 16 ms |
-| Native Bend, Signal Drift initial snapshot | Fail / 2,001 ms | Eliminated |
-| Upstream Rust, Tidepool | Pass / 32 ms | Pass / 43 ms |
-| Nelua, two port workers | — | Pass / 26 ms |
+| Implementation | 1,000 players | 1,500 players | 2,000 players |
+| --- | --- | --- | --- |
+| Upstream Nelua, single thread | Pass / 11 ms | Pass / 38 ms | Fail / 294 ms |
+| Nelua + Bend, single game thread | Pass / 17 ms | Pass / 16 ms | Fail / 143 ms |
+| Native Bend, both Signal Drift builds | Fail / 2,001 ms each | — | — |
+| Upstream Rust, Tidepool | Pass / 32 ms | Pass / 43 ms | Fail / 197 ms |
+| Nelua, two port workers | — | Pass / 26 ms | Pass / 20 ms |
 
-The fixed pairing kernels tie. Plain Nelua and the hybrid exchanged the lead in the live holds. The hybrid remains a comparison tool. The normal casino build has no Bend dependency. The initial Bend game missed 63.37% of ticks at 1,000. Retain its packing experiments and Tidepool’s socket design as independent references.
+Hell Casino ships upstream Nelua with two port workers. At 2,000 the prototype passed with 13 ms p95 jitter, all visibility checks correct, zero missed ticks and zero dropped connections. It used 10,602 bytes/player/s during the hold and 9,400 over the whole run. The single-thread and hybrid exchanged the lead at smaller populations. The hybrid remains a comparison build. Both standalone Bend builds missed over 63% of ticks at 1,000 (63.37% initial, 63.67% packaged). We retired that server from higher-load trials. Bend's packing experiments and Tidepool's batched sockets remain independently useful. These verdicts apply to the measured programs and workload.
+
+## Final Hell Casino build
+
+The shipping server built on Ubuntu 24.04 with GCC 13.3 and upstream Nelua. The official referee passed every core check with 200 players over 120 seconds. In a five-minute hold, **1,500 passed** at 15 ms p95 and 25 ms p99 tick jitter, 57 ms p95 input latency, full visibility, zero missed ticks and zero drops. The held traffic was 7,288 bytes/player/s (6,584 across ramp and hold). **2,000 failed** at 117 ms p95 and 136 ms p99 tick jitter. That run also had full visibility, zero missed ticks and zero drops. The compiled server hash begins `9ec2a994d3dd`. These are local measurements of the playable game. The WebAssembly and WebGPU renderers run on clients. [Full referee measurements](results.json)
 
 ## Entrants
 
@@ -25,13 +29,13 @@ The fixed pairing kernels tie. Plain Nelua and the hybrid exchanged the lead in 
 | Bend | Signal Drift, a separate real game built with upstream Bend's native backend. This tests the complete session, simulation, replication and UDP implementation. |
 | Upstream fishing game | The release build of the original Rust Tidepool, with its own gameplay extensions, layers, spawn policy and terrain file on both server and referee. |
 
-The official compiler, original fishing game and CPU benchmark settings are included in the provenance. [Upstream Nelua](https://nelua.io/) · [Bend 2.0.40](https://github.com/bendlang/bend/tree/v2.0.40) · [Pinned challenge](https://github.com/arjaythedev/mmo-server-challenge/tree/39fd6b042a6052dd4273ca612b23392121e29270)
+The official compiler and original fishing game are pinned. [Upstream Nelua](https://nelua.io/) · [Bend 2.0.40](https://github.com/bendlang/bend/tree/v2.0.40) · [Pinned challenge](https://github.com/arjaythedev/mmo-server-challenge/tree/39fd6b042a6052dd4273ca612b23392121e29270)
 
 ## Method
 
 The local host ran Fedora Linux 7.1.10 on an i7-9700K. Four physical cores were available to the batch. Servers got CPUs 0 and 1, and the two referee threads got CPUs 2 and 3. One hold ran at a time with a fresh process, hotspot seed 42 and bot seed 718. The referee used the normal join ramp, then judged 300 s at the target count. The v1 seeds control hotspot and bot behavior. The games choose their own spawns and gameplay RNG, and scheduling affects movement. Tidepool and Signal Drift do different game work. The Nelua/hybrid pair controls those implementation differences more closely.
 
-Read `valid`, `void`, the whole-run odds result and the judged step verdict together. A failed step can have a zero referee process exit code. Rank by highest passing hold, then held tick-jitter p99, then the referee's traffic tie-break. The table uses **judged window** bytes/player/s for comparing workload. The stored report includes the whole-run traffic value as well. For a failing server that misses ticks, low traffic does not constitute bandwidth savings. CPU cores are process CPU seconds divided by wall seconds including warmup. RSS is the server's peak resident KiB. This shared loopback profile does not establish an AWS score. Upstream reports a 13,000-player confirmation on its earlier pre-terrain build. [Scoring method and historical reference](https://github.com/arjaythedev/mmo-server-challenge/blob/39fd6b042a6052dd4273ca612b23392121e29270/README.md#tidepool-the-reference-entry)
+Read `valid`, `void`, the whole-run odds result and the judged step verdict together. A failed step can have a zero referee process exit code. Upstream ranks the highest passing five-minute hold, then lower held tick-jitter p99, then fewer bytes/player/s. The results include bytes/player/s over the judged window and over the whole run. A server that misses ticks also sends fewer updates. Mean CPU cores are process CPU seconds divided by wall seconds including warmup. RSS is the server's peak resident KiB. Official scoring requires the designated AWS machine. Upstream reports a 13,000-player confirmation on its earlier pre-terrain build. [Scoring method and historical reference](https://github.com/arjaythedev/mmo-server-challenge/blob/39fd6b042a6052dd4273ca612b23392121e29270/README.md#tidepool-the-reference-entry)
 
 ## Matched visibility kernel
 
@@ -47,7 +51,7 @@ The native predicate earns Bend a place for further batch experiments. It buys n
 
 ## Reproduction
 
-Use the full checkout of the pinned challenge above and upstream Nelua and Bend. The sample paths below run from the Meteor Relay submission directory. The fair pair build emits both variants through the same Clang front end with `-O3 -flto -ffp-contract=off`. The independent shipping build uses `./install.sh` and `./build.sh` on stock Ubuntu 24.04. Run each hold against an unused range of sixteen UDP ports. Adjust the CPU masks if the host's allowed CPUs differ.
+Use the full checkout of the pinned challenge above and upstream Nelua and Bend. Run the examples from the submission directory. The paired build emits both variants through the same Clang front end with `-O3 -flto -ffp-contract=off`. The independent shipping build uses `./install.sh` and `./build.sh` on stock Ubuntu 24.04. Run each hold against an unused range of sixteen UDP ports. Adjust the CPU masks if the host's allowed CPUs differ.
 
 ```sh
 CC=clang NELUA=/path/to/upstream/nelua BEND=/path/to/bend ./research/shootout/build.sh
