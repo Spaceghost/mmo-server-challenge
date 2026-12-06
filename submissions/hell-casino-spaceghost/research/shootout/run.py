@@ -76,9 +76,15 @@ def run(args):
                 metadata["valid"] = report.get("valid")
                 metadata["void"] = report.get("void")
                 metadata["odds_pass"] = report.get("odds_pass")
+            if args.mode == "check":
+                # The upstream check mode prints text and does not emit --out JSON.
+                bot_log.flush()
+                metadata["conformant"] = result.returncode == 0 and "CONFORMANT: every core check passed." in (args.output / "referee.log").read_text()
             (args.output / "run.json").write_text(json.dumps(metadata, indent=2) + "\n")
             print(json.dumps(metadata), flush=True)
-            if not verdict_file.exists():
+            if args.mode == "check" and not metadata["conformant"]:
+                raise SystemExit("Conformance check failed; inspect referee.log")
+            if args.mode != "check" and not verdict_file.exists():
                 raise SystemExit("Referee did not write a report; inspect referee.log")
         finally:
             if server.poll() is None:

@@ -46,6 +46,9 @@ local Player = @record{
   joined: boolean, closing: boolean, move_seq: uint32, hello_due: uint32,
   x: float32, y: float32, dx: float32, dy: float32,
   used: boolean, last_use: uint32, balance: uint64, wallet: game.Wallet, command: uint32, table_slot: cint, queue_mode: uint8, queue_kind: uint8, circuit: cint,
+  popped: boolean, hit: boolean, last_pop: uint32, last_hit: uint32,
+  pop_from: uint32, pop_to: uint32,
+  aimed: boolean, aim_id: uint32, aim_tick: uint32,
   name: [16]uint8, name_len: cint,
   incoming: uint32, acked: uint32, next_out: uint32, sent: uint32,
   staged: [REL_MAX]uint8, staged_size: cint,
@@ -189,6 +192,23 @@ local function live_player(id: uint32): *Player
   local p=&players[id%CAPACITY]
   if p.id~=id or not p.joined or p.closing then return nilptr end
   return p
+end
+
+local function on_promenade(p: *Player): boolean
+  return p.table_slot == 0 and p.circuit == 0
+end
+
+local function pop_confetti(p: *Player, target_id: uint32)
+  local q = live_player(target_id)
+  if q == nilptr or q == p or not on_promenade(p) or not on_promenade(q) then return end
+  if p.pop_from ~= 0 or q.pop_from ~= 0 then return end
+  if (p.popped and tick - p.last_pop < 8) or (q.hit and tick - q.last_hit < 4) then return end
+  local dx, dy = q.x - p.x, q.y - p.y
+  if dx * dx + dy * dy > 150 * 150 then return end
+  p.popped, p.last_pop = true, tick
+  q.hit, q.last_hit = true, tick
+  p.pop_from, p.pop_to = p.id, q.id
+  q.pop_from, q.pop_to = p.id, q.id
 end
 
 -- Status contains event code, game, queue size, required seats and current balance.
@@ -410,6 +430,8 @@ end
 
 
 local function do_use(p: *Player, seq: uint32)
+  local aimed, aim = p.aimed and tick - p.aim_tick < 40, p.aim_id
+  p.aimed = false
   if p.used and tick - p.last_use < 20 then reject(p, 3, 15); return end
   p.used, p.last_use = true, tick
   local outcome, reward = game.free_pull(cint(draw(&use_rng) * 1000.0))
@@ -419,8 +441,26 @@ local function do_use(p: *Player, seq: uint32)
   write_le(b, seq, 4)
   write_le(Bytes(&b[4]), outcome, 2)
   write_le(Bytes(&b[6]), p.balance, 8)
-  game.credit(&p.wallet, uint32(reward))
-  wallet_update(p)
+  if aimed and aim == 0xffffffff_u32 then
+    game.credit(&p.wallet, uint32(reward))
+    wallet_update(p)
+  elseif on_promenade(p) then
+    -- A plain v1 USE fires at the nearest eligible neighbor. An explicit aim
+    -- of zero fires into the air or leaves the cosmetic hit to the WebRTC floor.
+    if not aimed then
+      local nearest: float32 = 150 * 150
+      aim = 0
+      for i: cint = 0, p.visible_size - 1 do
+        local q = live_player(p.visible[i])
+        if q ~= nilptr and on_promenade(q) then
+          local dx,dy = q.x-p.x,q.y-p.y
+          local d = dx*dx + dy*dy
+          if d <= nearest then nearest,aim = d,q.id end
+        end
+      end
+    end
+    if aim ~= 0 then pop_confetti(p, aim) end
+  end
 end
 
 local function join(p: *Player, name: Bytes, size: cint)
@@ -481,6 +521,8 @@ local function deliver(p: *Player, data: Bytes, size: cint): boolean
       if b[4] ~= 0 then reject(p, 4, 16) end
     elseif op == 0xA0 and length == 12 then
       table_command(p, b)
+    elseif op == 0xA4 and length == 5 then
+      p.aimed, p.aim_id, p.aim_tick = true, uint32(read_le(b, 4)), tick
     elseif op < 0xA0 then
       return false
     end
@@ -769,6 +811,20 @@ local function emit_snapshot(w: *Fanout, p: *Player)
   if p.closing then return end
   w.packet_count = 0
   local s = emit_state(w, p, emit_reliable(w, p))
+  if p.pop_from ~= 0 then
+    -- Seating can change after the request and before this tick is sent.
+    local a, z = &players[p.pop_from % CAPACITY], &players[p.pop_to % CAPACITY]
+    if a.id == p.pop_from and z.id == p.pop_to and on_promenade(a) and on_promenade(z) then
+      if s.size + 15 > 1400 then s = open_segment(w) end
+      local event = Bytes(&s.bytes[s.size])
+      frame(event, 0xA5, 12)
+      write_le(Bytes(&event[3]), p.pop_from, 4)
+      write_le(Bytes(&event[7]), p.pop_to, 4)
+      write_le(Bytes(&event[11]), tick, 4)
+      s.size = s.size + 15
+    end
+    p.pop_from = 0
+  end
   if s.size + 21 > 1400 then s = open_segment(w) end
   local b = Bytes(&s.bytes[s.size])
   frame(b, 0x87, 18)

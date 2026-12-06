@@ -23,16 +23,21 @@ const seats = 32
 var roomName = regexp.MustCompile("^[a-z0-9-]{1,32}$")
 
 type guest struct {
-	id     uint32
-	pc     *webrtc.PeerConnection
-	dc     *webrtc.DataChannel
-	x, y   float64
-	dx, dy int8
-	seq    uint16
-	seen   bool
-	input  time.Time
+	id               uint32
+	pc               *webrtc.PeerConnection
+	dc               *webrtc.DataChannel
+	x, y             float64
+	dx, dy           int8
+	seq              uint16
+	seen             bool
+	input            time.Time
+	seatSeen         bool
+	seated           bool
+	seatSeq          uint32
+	lastPop, lastHit time.Time
 }
 type room struct {
+	deck   int
 	name   string
 	guests map[uint32]*guest
 	dirty  bool
@@ -46,24 +51,38 @@ type gateway struct {
 	origin       string
 }
 
-func (g *gateway) reserve(name string, pc *webrtc.PeerConnection) (*room, *guest) {
+func (g *gateway) reserve(name string, requested int, pc *webrtc.PeerConnection) (*room, *guest) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.total >= g.limit {
 		return nil, nil
 	}
 	base := name
-	r := g.rooms[name]
-	for deck := 2; r != nil && len(r.guests) >= seats; deck++ {
-		name = base + "/" + strconv.Itoa(deck)
+	deck := requested
+	if deck == 0 {
+		deck = 1
+	}
+	var r *room
+	for {
+		name = base
+		if deck > 1 {
+			name += "/" + strconv.Itoa(deck)
+		}
 		r = g.rooms[name]
+		if r == nil || len(r.guests) < seats {
+			break
+		}
+		if requested != 0 {
+			return r, nil
+		}
+		deck++
 	}
 	if r == nil {
-		r = &room{name: name, guests: make(map[uint32]*guest)}
+		r = &room{name: name, deck: deck, guests: make(map[uint32]*guest)}
 		g.rooms[name] = r
 	}
 	g.next++
-	p := &guest{id: g.next, pc: pc, x: float64(300 + g.next*71%360), y: float64(150 + g.next*43%180)}
+	p := &guest{id: g.next, pc: pc, x: float64(445 + g.next*31%70), y: float64(240 + g.next*23%45)}
 	r.guests[p.id] = p
 	g.total++
 	return r, p
@@ -80,6 +99,36 @@ func (g *gateway) remove(name string, r *room, p *guest) {
 	g.total--
 	if len(r.guests) == 0 {
 		delete(g.rooms, r.name)
+	}
+}
+
+// A pop belongs to the two passengers on this floor. It never enters the table connection.
+func (g *gateway) pop(r *room, p *guest, dc *webrtc.DataChannel, id uint32) {
+	g.mu.Lock()
+	q := r.guests[id]
+	if r.guests[p.id] != p || p.dc != dc || q == nil || q == p || q.dc == nil ||
+		!p.seatSeen || !q.seatSeen || p.seated || q.seated {
+		g.mu.Unlock()
+		return
+	}
+	dx, dy := q.x-p.x, q.y-p.y
+	now := time.Now()
+	if dx*dx+dy*dy > 150*150 || now.Sub(p.lastPop) < time.Second || now.Sub(q.lastHit) < 200*time.Millisecond {
+		g.mu.Unlock()
+		return
+	}
+	p.lastPop, q.lastHit = now, now
+	other := q.dc
+	g.mu.Unlock()
+	var event [9]byte
+	event[0] = 0xf1
+	binary.LittleEndian.PutUint32(event[1:5], p.id)
+	binary.LittleEndian.PutUint32(event[5:], id)
+	if dc.BufferedAmount() <= 2048 {
+		_ = dc.Send(event[:])
+	}
+	if other.BufferedAmount() <= 2048 {
+		_ = other.Send(event[:])
 	}
 }
 
@@ -119,10 +168,24 @@ func (g *gateway) offer(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, "ICE unavailable", 503)
 		return
 	}
-	r, p := g.reserve(name, pc)
+	deck := 0
+	if raw := req.URL.Query().Get("deck"); raw != "" {
+		deck, err = strconv.Atoi(raw)
+		if err != nil || deck < 1 || deck > 999999 {
+			pc.Close()
+			http.Error(w, "invalid annex", 400)
+			return
+		}
+	}
+	r, p := g.reserve(name, deck, pc)
 	if r == nil {
 		pc.Close()
-		http.Error(w, "room full", 409)
+		http.Error(w, "gateway full", 503)
+		return
+	}
+	if p == nil {
+		pc.Close()
+		http.Error(w, "annex full", 409)
 		return
 	}
 	keep := false
@@ -166,7 +229,23 @@ func (g *gateway) offer(w http.ResponseWriter, req *http.Request) {
 			}
 		})
 		d.OnMessage(func(msg webrtc.DataChannelMessage) {
-			if msg.IsString || len(msg.Data) != 4 {
+			if msg.IsString {
+				return
+			}
+			if len(msg.Data) == 5 && msg.Data[0] == 1 {
+				g.pop(r, p, d, binary.LittleEndian.Uint32(msg.Data[1:]))
+				return
+			}
+			if len(msg.Data) == 6 && msg.Data[0] == 2 && msg.Data[5] <= 1 {
+				seq := binary.LittleEndian.Uint32(msg.Data[1:])
+				g.mu.Lock()
+				if p.dc == d && (!p.seatSeen || int32(seq-p.seatSeq) > 0) {
+					p.seatSeen, p.seated, p.seatSeq = true, msg.Data[5] != 0, seq
+				}
+				g.mu.Unlock()
+				return
+			}
+			if len(msg.Data) != 4 {
 				return
 			}
 			seq := binary.LittleEndian.Uint16(msg.Data)
@@ -216,8 +295,9 @@ func (g *gateway) offer(w http.ResponseWriter, req *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	if json.NewEncoder(w).Encode(struct {
 		ID     uint32                     `json:"id"`
+		Deck   int                        `json:"deck"`
 		Answer *webrtc.SessionDescription `json:"answer"`
-	}{p.id, pc.LocalDescription()}) == nil {
+	}{p.id, r.deck, pc.LocalDescription()}) == nil {
 		keep = true
 	}
 }

@@ -2,135 +2,154 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <meta name="theme-color" content="#321715" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#172724" />
     <link rel="icon" href="data:," />
     <link rel="stylesheet" href="style.css" />
     <script type="module" src="game.js"></script>
     <title>Hell Casino</title>
   </head>
   <body>
-    <header class="mast">
-      <div class="wrap mast-inner">
-        <div class="brand">
-          <span class="club" aria-hidden="true">♠</span>
+    <main id="voyage">
+      <canvas
+        id="scene"
+        tabindex="0"
+        aria-label="The Mississippi riverboat. Walk with WASD, select a table, or open the room directory."
+      ></canvas>
+      <div class="edge" aria-hidden="true"></div>
+      <header class="hud">
+        <div class="wordmark">
+          <span class="crest" aria-hidden="true">♠</span>
           <div>
             <h1>Hell Casino</h1>
-            <p>There’s always room for one more.</p>
+            <span id="locationName">Grand Saloon</span>
           </div>
         </div>
         <div class="rack">
-          <span>Chip rack</span><strong id="bank">—</strong>
+          <span class="coin" aria-hidden="true"></span>
+          <div><strong id="bank">—</strong><small>play chips</small></div>
         </div>
+      </header>
+      <div class="world-labels" aria-label="Destinations on deck">
+        <button class="pin table-pin" id="holdTab">
+          <span>♜</span> Hold’em Keep
+        </button>
+        <button class="pin table-pin" id="studTab">
+          <span>♠</span> Five-Card Front
+        </button>
+        <button class="pin door-pin" id="nextDoor">Next salon</button
+        ><button class="pin door-pin" id="mirrorDoor">Mirror passage</button>
+        <button id="bell" class="pin bell-pin" aria-label="Ring the comp bell">
+          ♢
+        </button>
       </div>
-    </header>
-    <main class="wrap">
-      <form id="join" class="join">
-        <label
-          >Passenger name
-          <input
-            id="name"
-            maxlength="16"
-            value="Lucky"
-            required
-            autocomplete="off" /></label
-        ><button id="joinButton">Board the boat</button
-        ><span id="status" role="status">Gangplank open</span>
-      </form>
-      <div class="layout">
-        <section class="table card">
-          <div class="tabs" aria-label="Walk to a table">
-            <button id="holdTab" aria-pressed="true">Hold’em Keep</button
-            ><button id="studTab" aria-pressed="false">Five-Card Front</button>
-          </div>
-          <div class="felt">
+      <div class="top-tools">
+        <button id="directory" aria-haspopup="dialog">
+          <span aria-hidden="true">⌘</span> Room <b id="roomNo">1</b></button
+        ><span id="guests">0 guests</span>
+      </div>
+      <div class="notices" aria-live="polite">
+        <p id="feedback"></p>
+        <p id="popStatus"></p>
+        <p id="compResult"></p>
+        <p id="passage"></p>
+      </div>
+      <section id="seat" class="seat" hidden aria-label="Table rail">
+        <div class="railtitle">
+          <div>
+            <span id="subtitle"></span>
             <h2 id="tableName">Hold’em Keep</h2>
-            <p id="subtitle">
-              Your chip stack is the fortress. The river sends a raid on every
-              street.
-            </p>
-            <div id="board">
-              <p class="cardlabel" id="cardcaption">Community cards</p>
-              <div class="cards" id="community"></div>
-              <div class="hands">
-                <div>
-                  <p class="cardlabel">Your hand</p>
-                  <div class="cards" id="mine"></div>
-                </div>
-                <div>
-                  <p class="cardlabel">Across the felt</p>
-                  <div class="cards" id="theirs"></div>
-                </div>
-              </div>
-            </div>
-            <p id="result" role="status">Board to walk to a table.</p>
           </div>
-          <div class="controls">
-            <div id="entrance">
-              <div class="field">
-                <small>25 play chips buy a seat</small
-                ><button id="walk" type="button">Walk to table</button>
-              </div>
-              <div class="modes">
-                <button id="solo">Play the house</button
-                ><button id="duel">Find a rival</button
-                ><button id="tournament">Enter tournament</button>
-              </div>
-              <p>
-                Four passengers make a bracket. Win a semifinal and the final to
-                take the 100-chip purse.
-              </p>
-            </div>
-            <div id="round" hidden>
-              <p id="matchInfo"></p>
-              <div id="lanes" class="buttons"></div>
-              <div id="actions" class="modes"></div>
-              <p id="tip"></p>
-            </div>
-            <button id="leave" hidden>Leave table</button>
-            <p id="feedback" role="status"></p>
-          </div>
-        </section>
-        <aside>
-          <section class="card room">
-            <div class="sectionheading">
-              <h2>Promenade</h2>
-              <span id="floorStatus" role="status">Waiting</span>
-            </div>
-            <canvas
-              id="floor"
-              width="640"
-              height="330"
-              tabindex="0"
-              aria-label="Casino promenade. Click a table or walk using the arrow keys."
-            ></canvas>
-            <div class="walk">
-              <span id="guests">0 on this floor</span>
-              <div id="pad">
-                <button data-key="a" aria-label="Walk left">←</button
-                ><button data-key="w" aria-label="Walk up">↑</button
-                ><button data-key="s" aria-label="Walk down">↓</button
-                ><button data-key="d" aria-label="Walk right">→</button>
-              </div>
-            </div>
-            <p>Click a table to walk there, or use WASD and the arrows.</p>
-          </section>
-          <section class="card comp">
-            <h2>The chip cart</h2>
-            <p>The house offers a free comp once a second.</p>
-            <button id="free" disabled>Draw a comp</button>
-            <p id="compResult" role="status"></p>
-          </section>
-          <section class="card bulletin">
-            <h2>House rules</h2>
-            <p id="rules"></p>
-          </section>
-        </aside>
+          <button id="leave" hidden>Leave table</button>
+        </div>
+        <p id="result" role="status"></p>
+        <button id="sit" class="take-seat">Sit down <kbd>E</kbd></button>
+        <div id="entrance" class="commands">
+          <button id="solo">Play the house</button
+          ><button id="duel">Find a rival</button
+          ><button id="tournament">Enter tournament</button>
+        </div>
+        <div id="round" hidden>
+          <p id="matchInfo"></p>
+          <div id="lanes" class="lanes"></div>
+          <div id="actions" class="commands"></div>
+          <p id="tip"></p>
+          <p id="spokenCards" class="sr"></p>
+        </div>
+        <button id="stand" hidden>Back to the promenade</button>
+      </section>
+      <div class="foot-hud">
+        <div class="place">
+          <span class="live-dot"></span
+          ><span id="floorStatus">Opening the gangway</span
+          ><span id="status" class="sr">Boarding</span>
+        </div>
+        <nav aria-label="Deck controls">
+          <span class="movement"><kbd>WASD</kbd> Walk</span
+          ><button id="pop" disabled><kbd>Space</kbd> Use popper</button
+          ><button id="view" aria-label="Change camera">View</button
+          ><button id="guide" aria-haspopup="dialog"><kbd>?</kbd> Guide</button>
+        </nav>
       </div>
-      <footer>
-        Mississippi riverboat roguelites · Play chips only · Your rack lasts for
-        this boarding.
-      </footer>
+      <div id="pad" aria-label="Walk">
+        <button data-key="w" aria-label="Walk up">↑</button
+        ><button data-key="a" aria-label="Walk left">←</button
+        ><button data-key="s" aria-label="Walk down">↓</button
+        ><button data-key="d" aria-label="Walk right">→</button>
+      </div>
+      <dialog id="register">
+        <div class="dialoghead">
+          <h2>The passage register</h2>
+          <button class="close" aria-label="Close directory">×</button>
+        </div>
+        <p>Every door opens somewhere. Dial a room to meet a friend.</p>
+        <div id="landmarks" class="destinations"></div>
+        <div class="dial">
+          <output id="dialed">1</output
+          ><button id="erase" aria-label="Erase a digit">⌫</button>
+        </div>
+        <div id="digits"></div>
+        <div class="registerActions">
+          <button id="goRoom">Take passage</button
+          ><button id="shareRoom">Copy this room’s link</button>
+        </div>
+        <p id="registryStatus" role="status"></p>
+      </dialog>
+      <dialog id="guidebook">
+        <div class="dialoghead">
+          <h2>Passenger guide</h2>
+          <button class="close" aria-label="Close guide">×</button>
+        </div>
+        <p>
+          Walk the promenade with WASD, the arrow keys, or a tap on the deck.
+          Tap the felt to approach a table. Press E to sit and choose your
+          opponent. A seat costs 25 play chips.
+        </p>
+        <h3>Hold’em Keep</h3>
+        <p>
+          Your stack is a fortress. Guard one of three gates, build a sentry or
+          raise. Win the pot with the best five-card hand.
+        </p>
+        <h3>Five-Card Front</h3>
+        <p>
+          One card down, four up. Guard a tower or push a lane. An open lane
+          costs your rival chips. Tap the felt to choose a lane.
+        </p>
+        <p>
+          Beat the house, duel another passenger, or enter a four-seat bracket
+          for a 100-chip purse. Between hands, choose an upgrade. At one chip or
+          after five hands the run settles.
+        </p>
+        <p>
+          The brass bell grants a comp. Click a nearby guest or press F for
+          confetti. At a table, guests are protected. R opens the room
+          directory.
+        </p>
+      </dialog>
+      <noscript>Enable JavaScript to board Hell Casino.</noscript>
     </main>
   </body>
 </html>

@@ -1,4 +1,20 @@
-import { openFloor, closeFloor, coreFloor, walkTo } from "./lobby.js";
+import {
+  openFloor,
+  closeFloor,
+  coreFloor,
+  setSeated,
+  walkTo,
+  walkOnDeck,
+  tryPop,
+  travel,
+  destinations,
+  currentRoom,
+  roomLimit,
+  separate,
+} from "./lobby.js";
+import { landmarks } from "./rooms.js";
+import { createWorld, cardName } from "./world.js";
+import { paintedWorld } from "./painted.js";
 const $ = (id) => document.getElementById(id);
 const names = ["Hold’em Keep", "Five-Card Front"],
   lanes = ["Port", "Center", "Starboard"];
@@ -27,10 +43,138 @@ let ws,
   lane = 1,
   near = -1,
   queued = false,
+  finalist = false,
   table = null,
   waiting = false,
   chipTime = 0,
   confirmQuit = false;
+let previewSeat = false,
+  compSeq = 0;
+let world,
+  queueMessage = "",
+  roomDigits = "",
+  replaceDigit = true;
+let canvas = $("scene");
+function interact(action, a, b) {
+  if (action === "table") select(a);
+  if (action === "walk" && !table) walkOnDeck(a, b);
+  if (action === "pop") tryPop(a);
+  if (action === "fire") tryPop();
+  if (action === "lane") {
+    lane = a;
+    render();
+  }
+  if (action === "directory") openRegister();
+}
+try {
+  world = createWorld(canvas, interact);
+} catch (error) {
+  console.warn("Using the painted promenade", error.message);
+  const fresh = canvas.cloneNode(false);
+  canvas.replaceWith(fresh);
+  canvas = fresh;
+  world = paintedWorld(canvas, interact);
+}
+document.addEventListener("world:floor", (e) => world.sync(e.detail));
+document.addEventListener("world:pop", (e) => world.emitBurst(e.detail));
+document.addEventListener("world:clearPops", () => world.clearPops());
+function roomSigns(info) {
+  $("roomNo").textContent =
+    String(info.number) + (info.annex > 1 ? " · " + info.annex : "");
+  $("locationName").textContent = info.name;
+  const [next, mirror] = destinations();
+  $("nextDoor").textContent = "Door " + next + "  ›";
+  $("mirrorDoor").textContent = "Mirror " + mirror + "  ◇";
+}
+document.addEventListener("floorroom", (e) => roomSigns(e.detail));
+$("nextDoor").onclick = () => travel(destinations()[0]);
+$("mirrorDoor").onclick = () => travel(destinations()[1]);
+function openRegister() {
+  if (!online || table?.phase === 1 || table?.phase === 2 || finalist) return;
+  roomDigits = String(currentRoom().number);
+  replaceDigit = true;
+  $("dialed").textContent = roomDigits;
+  $("registryStatus").textContent = "";
+  $("register").showModal();
+}
+$("directory").onclick = openRegister;
+$("guide").onclick = () => $("guidebook").showModal();
+for (const dialog of document.querySelectorAll("dialog"))
+  dialog.querySelector(".close").onclick = () => dialog.close();
+function go(n) {
+  if (n < 1n || n > roomLimit()) {
+    $("registryStatus").textContent =
+      "Choose a room from 1 to " + roomLimit() + ".";
+    return;
+  }
+  $("register").close();
+  travel(n);
+}
+for (const [n, label] of landmarks)
+  button($("landmarks"), label, false, () => go(n));
+function digit(d) {
+  roomDigits = (replaceDigit ? "" : roomDigits) + d;
+  replaceDigit = false;
+  roomDigits = roomDigits.replace(/^0+(?=.)/, "").slice(0, 18);
+  $("dialed").textContent = roomDigits;
+}
+for (const d of "1234567890") button($("digits"), d, false, () => digit(d));
+$("erase").onclick = () => {
+  roomDigits = roomDigits.slice(0, -1);
+  replaceDigit = false;
+  $("dialed").textContent = roomDigits || "—";
+};
+$("goRoom").onclick = () => go(BigInt(roomDigits || 0));
+$("shareRoom").onclick = async () => {
+  try {
+    await navigator.clipboard.writeText(location.href);
+    $("registryStatus").textContent = "Room link copied.";
+  } catch {
+    $("registryStatus").textContent = location.href;
+  }
+};
+document.addEventListener("floorfull", () => {
+  $("feedback").replaceChildren("That annex is full. ");
+  button($("feedback"), "Board the next annex", false, () => {
+    travel(currentRoom().number, true);
+    $("feedback").textContent = "";
+  });
+});
+document.addEventListener("keydown", (e) => {
+  if (e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
+  if ($("register").open) {
+    if (/^\d$/.test(e.key)) {
+      e.preventDefault();
+      digit(e.key);
+    } else if (e.key === "Backspace") {
+      e.preventDefault();
+      $("erase").click();
+    } else if (e.key === "Enter" && e.target.tagName !== "BUTTON") {
+      e.preventDefault();
+      $("goRoom").click();
+    }
+    return;
+  }
+  if ($("guidebook").open) return;
+  if (e.key.toLowerCase() === "r") {
+    e.preventDefault();
+    openRegister();
+  }
+  if (e.key === "?") $("guidebook").showModal();
+  if (e.key.toLowerCase() === "e" && !table && near >= 0 && online && !queued)
+    $("sit").click();
+});
+$("sit").onclick = () => {
+  if (near === choice && online) {
+    previewSeat = true;
+    render();
+  }
+};
+$("stand").onclick = () => {
+  previewSeat = false;
+  table = null;
+  render();
+};
 function send(op, size, write) {
   if (ws?.readyState !== WebSocket.OPEN) return;
   const d = new DataView(new ArrayBuffer(size + 3));
@@ -62,10 +206,11 @@ function select(id, walk = true) {
 }
 $("holdTab").onclick = () => select(0);
 $("studTab").onclick = () => select(1);
-$("walk").onclick = () => walkTo(choice);
+
 document.addEventListener("floortarget", (e) => select(e.detail, false));
 document.addEventListener("floorreach", (e) => {
   near = e.detail;
+  if (near < 0 && !table) previewSeat = false;
   if (!queued && (!table || table.phase === 3) && near >= 0) {
     choice = near;
   }
@@ -84,50 +229,22 @@ $("leave").onclick = () => {
   }
   command(6);
 };
-$("free").onclick = () => {
-  if (performance.now() < chipTime) return;
+function use(aim) {
+  if (!online || performance.now() < chipTime) return false;
   chipTime = performance.now() + 1050;
-  send(3, 4, (d, i) => d.setUint32(i, ++coreSeq, true));
-};
-function hand(target, cards) {
-  const root = $(target);
-  root.replaceChildren();
-  for (const id of cards) {
-    const el = document.createElement("span");
-    el.className = "playing";
-    if (id === 255) {
-      el.classList.add("back");
-      el.setAttribute("aria-label", "Face down");
-    } else {
-      const rank = [
-          "2",
-          "3",
-          "4",
-          "5",
-          "6",
-          "7",
-          "8",
-          "9",
-          "10",
-          "J",
-          "Q",
-          "K",
-          "A",
-        ][id % 13],
-        suit = Math.floor(id / 13);
-      if (suit === 1 || suit === 2) el.classList.add("red");
-      el.textContent = rank;
-      const i = document.createElement("i");
-      i.textContent = ["♣", "♦", "♥", "♠"][suit];
-      el.append(i);
-      el.setAttribute(
-        "aria-label",
-        rank + " of " + ["clubs", "diamonds", "hearts", "spades"][suit],
-      );
-    }
-    root.append(el);
-  }
+  const seq = ++coreSeq;
+  const d = new DataView(new ArrayBuffer(14));
+  d.setUint16(0, 5, true);
+  d.setUint8(2, 0xa4);
+  d.setUint32(3, aim, true);
+  d.setUint16(7, 5, true);
+  d.setUint8(9, 3);
+  d.setUint32(10, seq, true);
+  ws.send(d.buffer);
+  if (aim === 0xffffffff) compSeq = seq;
+  return true;
 }
+$("bell").onclick = () => use(0xffffffff);
 function button(root, label, disabled, fn) {
   const b = document.createElement("button");
   b.textContent = label;
@@ -141,33 +258,25 @@ function render() {
     kind = t?.kind ?? choice,
     playing = !!t && t.phase !== 3,
     atTable = online && near === choice;
+  setSeated(playing || finalist || previewSeat);
+  world.setTable(t, lane, previewSeat ? choice : null);
+  document.body.classList.toggle("at-table", !!t || previewSeat);
+  $("seat").hidden = !(t || queued || atTable);
   $("bank").textContent = online ? wallet.toLocaleString() : "—";
   $("tableName").textContent = names[kind];
-  $("holdTab").setAttribute("aria-pressed", String(kind === 0));
-  $("studTab").setAttribute("aria-pressed", String(kind === 1));
+  $("subtitle").textContent = t
+    ? kind
+      ? "Five-card stud · lane defense"
+      : "Texas hold’em · fortress defense"
+    : "25 play chips per seat";
+  $("directory").disabled = !online || playing || finalist;
   $("holdTab").disabled = $("studTab").disabled = playing || queued;
-  $("subtitle").textContent = kind
-    ? "Five stud cards. Three lanes. Pick where to defend and where to push."
-    : "Your chips are the fortress. Defend its three gates through four streets of hold’em.";
-  $("rules").textContent = kind
-    ? "One down, four up. Send minions into a lane or guard against a push. Breaking a tower damages the enemy stack. The showdown winner gets the pot and a two-point push."
-    : "Two private cards and five shared cards. A sentry costs two chips and stays for the run. Guard absorbs two extra raiders on its gate. The best five-card hand takes the pot.";
-  $("cardcaption").textContent = kind ? "Stud board" : "Community cards";
-  $("cardcaption").hidden = $("community").hidden = !!kind;
-  hand("community", t ? t.board : Array(5).fill(255));
-  hand(
-    "mine",
-    t ? t.mine.slice(0, kind ? 5 : 2) : Array(kind ? 5 : 2).fill(255),
-  );
-  hand(
-    "theirs",
-    t ? t.foe.slice(0, kind ? 5 : 2) : Array(kind ? 5 : 2).fill(255),
-  );
-  $("free").disabled = !online;
-  $("entrance").hidden = playing || queued;
+  $("bell").disabled = !online;
+  $("sit").hidden = !!t || queued || previewSeat;
+  $("entrance").hidden = !previewSeat || !!t || queued;
   $("round").hidden = !t;
-  $("walk").disabled = !online || atTable;
-  $("walk").textContent = atTable ? "At this table" : "Walk to table";
+  $("stand").hidden =
+    (!previewSeat && t?.phase !== 3) || playing || finalist || queued;
   for (const id of ["solo", "duel", "tournament"])
     $(id).disabled = !atTable || waiting || wallet < 25;
   $("leave").hidden = !playing && !queued;
@@ -177,14 +286,22 @@ function render() {
       ? "Leave queue"
       : "Leave table";
   if (!t) {
-    if (!queued)
-      $("result").textContent = !online
-        ? "Board to walk to a table."
-        : atTable
-          ? "You’ve reached the felt. Choose your seat."
-          : "Walk to the felt to buy in.";
+    $("result").textContent = queued ? queueMessage : "";
     return;
   }
+  $("spokenCards").textContent =
+    "Your hand " +
+    t.mine
+      .slice(0, kind ? 5 : 2)
+      .map(cardName)
+      .join(", ") +
+    ". Opponent " +
+    t.foe
+      .slice(0, kind ? 5 : 2)
+      .map(cardName)
+      .join(", ") +
+    ". " +
+    (kind ? "" : "Board " + t.board.map(cardName).join(", "));
   const my = t.who === t.turn,
     locked = waiting || !online;
   $("matchInfo").textContent =
@@ -278,19 +395,24 @@ function processFrame(op, b) {
     v = (i) => b.getUint8(i);
   if (op === 0x81) {
     online = true;
+    $("feedback").textContent = "";
     $("status").textContent = "Aboard";
-    $("joinButton").disabled = true;
-    $("name").disabled = true;
-    openFloor(u(0), b.getFloat32(8, true), b.getFloat32(12, true), (x, y) =>
-      send(2, 12, (o, i) => {
-        o.setUint32(i, ++coreSeq, true);
-        o.setFloat32(i + 4, x, true);
-        o.setFloat32(i + 8, y, true);
-      }),
+
+    openFloor(
+      u(0),
+      b.getFloat32(8, true),
+      b.getFloat32(12, true),
+      (x, y) =>
+        send(2, 12, (o, i) => {
+          o.setUint32(i, ++coreSeq, true);
+          o.setFloat32(i + 4, x, true);
+          o.setFloat32(i + 8, y, true);
+        }),
+      use,
     );
     render();
-  } else if (op >= 0x82 && op <= 0x87) {
-    if (op === 0x85) {
+  } else if ((op >= 0x82 && op <= 0x87) || op === 0xa5) {
+    if (op === 0x85 && u(0) === compSeq) {
       $("compResult").textContent =
         "The house sent " + [1, 5, 25, 100, 1000, 10000][s(4)] + " chips.";
     }
@@ -299,6 +421,7 @@ function processFrame(op, b) {
     wallet = u(0);
     render();
   } else if (op === 0xa2 && b.byteLength === 56) {
+    previewSeat = false;
     table = {
       rev: u(0),
       kind: v(4),
@@ -328,6 +451,7 @@ function processFrame(op, b) {
       folded: v(47),
     };
     wallet = u(52);
+    finalist = false;
     choice = table.kind;
     queued = false;
     waiting = false;
@@ -338,6 +462,8 @@ function processFrame(op, b) {
     confirmQuit = false;
     wallet = u(4);
     const code = v(0);
+    if (code <= 6 || code === 8) previewSeat = false;
+    if (code <= 6 || code === 8) finalist = code === 4;
     if (code === 0) {
       queued = false;
       table = null;
@@ -346,7 +472,7 @@ function processFrame(op, b) {
     if (code === 1 || code === 2 || code === 4) {
       queued = true;
       table = null;
-      $("result").textContent =
+      queueMessage =
         code === 4
           ? "Semifinal won. Waiting for the other finalist."
           : (code === 1 ? "Duel queue" : "Tournament entry") +
@@ -375,8 +501,7 @@ function processFrame(op, b) {
     render();
   }
 }
-$("join").onsubmit = (e) => {
-  e.preventDefault();
+function board() {
   if (ws && ws.readyState < WebSocket.CLOSING) return;
   const u = new URL("ws", location.href);
   u.protocol = location.protocol === "https:" ? "wss:" : "ws:";
@@ -387,15 +512,17 @@ $("join").onsubmit = (e) => {
   waiting = false;
   table = null;
   queued = false;
+  finalist = false;
   ws = new WebSocket(u);
   ws.binaryType = "arraybuffer";
   $("status").textContent = "Boarding";
   ws.onopen = () => {
-    const n = new TextEncoder().encode(
-      $("name")
-        .value.replace(/[^a-zA-Z0-9 _.-]/g, "")
-        .slice(0, 16) || "Passenger",
-    );
+    const requested = new URLSearchParams(location.search).get("name");
+    const alias =
+      (requested || "Guest " + Math.floor(1000 + Math.random() * 9000))
+        .replace(/[^a-zA-Z0-9 _.-]/g, "")
+        .slice(0, 16) || "Passenger";
+    const n = new TextEncoder().encode(alias);
     send(1, n.length + 1, (d, i) => {
       d.setUint8(i, n.length);
       new Uint8Array(d.buffer, i + 1).set(n);
@@ -422,14 +549,18 @@ $("join").onsubmit = (e) => {
   };
   ws.onclose = () => {
     online = false;
+    previewSeat = false;
     table = null;
     queued = false;
+    finalist = false;
     waiting = false;
     near = -1;
     closeFloor();
     $("status").textContent = "Disconnected";
-    $("joinButton").disabled = $("name").disabled = false;
+    $("feedback").textContent = "The gangway is reconnecting.";
+    setTimeout(board, 2500);
     render();
   };
-};
+}
 render();
+board();
