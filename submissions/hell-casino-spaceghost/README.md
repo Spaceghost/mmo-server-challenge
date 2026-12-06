@@ -7,7 +7,7 @@ Hell Casino is an endless Mississippi steamboat built around an original Doom II
 | WASD or on-screen arrows | Walk. Drag to look around in first person. Q and X turn in steps. |
 | Click the felt, then E or **Sit down** | Walk to the table and take a seat. Choose the house, a duel or a tournament. |
 | Space, F, or a click on a passenger | Use the confetti popper. Only the shooter and nearby recipient see a hit. A seated passenger is protected. Hits cost neither player chips or movement. |
-| R or the room-number plaque | Open the directory, dial a room, visit a landmark, or copy the current room link for a friend. A mirror door leads back through its pair. |
+| R or the room-number plaque | Open the directory to walk to either table, dial a room, visit a landmark, or copy your room link. A mirror door leads back through its pair. |
 | V or **View** | Switch between first-person and an overhead view of the deck. |
 | Brass bell | Ring for a play-chip comp. Shooting and the bell share the v1 USE cooldown. |
 
@@ -71,6 +71,12 @@ A plain core USE chooses the nearest eligible visible passenger within 150 units
 node checks/deck.mjs
 nelua --release checks/rules.nelua
 node checks/tournament.mjs http://127.0.0.1:8090/
+```
+
+With Playwright Core and Chromium installed, the optional two-browser check takes one or more game URLs. Set `CHROME_BIN` if Chromium is installed separately. It checks both directions of confetti, protections at the table, and a real hand. In WebRTC mode it also checks room travel, play through a gateway interruption, and return to the same salon on reload.
+
+```sh
+node checks/promenade.mjs http://127.0.0.1:8090/
 ```
 
 The deck check traverses the binary BSP and verifies both table sectors and the passage anchors. The rules check enumerates all 2,598,960 five-card hands and plays 128 complete runs. The tournament check uses four real WebSocket/UDP sessions at each table, plays a hand, applies simultaneous upgrades and settles a tournament after a disconnect. For performance, the official referee judges five-minute holds. The accompanying shootout records the earlier server implementations and the separately tested production rendering codec. [Server shootout](research/shootout/README.md) · [Fanout measurements and capacity model](research/fanout/README.md)

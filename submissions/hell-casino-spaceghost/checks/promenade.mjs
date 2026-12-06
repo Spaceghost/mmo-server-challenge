@@ -27,6 +27,9 @@ async function board(url, name) {
       animate((now) => setTimeout(() => callback(performance.now()), 85));
     // Observe the real browser transports while leaving game messages untouched.
     window.gameTraffic = { aims: [], uses: 0, moves: 0, deals: 0, joins: 0 };
+    document.addEventListener("world:floor", ({ detail }) => {
+      window.lastFloorPosition = detail.self;
+    });
     const Socket = window.WebSocket;
     window.WebSocket = class extends Socket {
       constructor(...args) {
@@ -169,8 +172,25 @@ try {
       for (const p of [a, b])
         assert.equal(await p.locator("#bank").innerText(), "100");
       for (const p of [a, b]) {
-        await p.locator("#holdTab").dispatchEvent("click");
-        await p.locator("#sit:visible").waitFor({ timeout: 25000 });
+        await p.bringToFront();
+        await p.locator("#directory").click();
+        await p.getByRole("button", { name: "Walk to Hold’em Keep" }).click();
+        try {
+          await p.locator("#sit:visible").waitFor({ timeout: 20000 });
+        } catch (error) {
+          console.error(
+            "Waiting at table",
+            await p.evaluate(() => ({
+              position: window.lastFloorPosition,
+              traffic: window.gameTraffic,
+              seat: document.querySelector("#seat").hidden,
+              feedback: document.querySelector("#feedback").textContent,
+              room: document.querySelector("#roomNo").textContent,
+              connection: document.querySelector("#floorStatus").textContent,
+            })),
+          );
+          throw error;
+        }
       }
       await a.locator("#sit").dispatchEvent("click");
       await a.locator("#solo:visible:enabled").waitFor();

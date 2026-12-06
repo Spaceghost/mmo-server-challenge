@@ -112,6 +112,11 @@ function go(n) {
 }
 for (const [n, label] of landmarks)
   button($("landmarks"), label, false, () => go(n));
+for (const [id, name] of names.entries())
+  button($("tableRoutes"), "Walk to " + name, false, () => {
+    $("register").close();
+    select(id);
+  });
 function digit(d) {
   roomDigits = (replaceDigit ? "" : roomDigits) + d;
   replaceDigit = false;
