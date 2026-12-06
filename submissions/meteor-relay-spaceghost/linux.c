@@ -40,9 +40,15 @@ uint64_t world_seed(void) { return env_uint("HOTSPOT_SEED", 42, UINT64_MAX); }
 int net_open(void) {
     int base = (int)env_uint("PORT", 7000, 65520);
     if (!base || getrandom(secret, sizeof secret, 0) != sizeof secret) return -1;
+    struct in_addr bind_addr = {.s_addr = htonl(INADDR_ANY)};
+    const char *address = getenv("BIND_ADDRESS");
+    if (address && inet_pton(AF_INET, address, &bind_addr) != 1) {
+        fprintf(stderr, "Invalid IPv4 BIND_ADDRESS\n");
+        return -1;
+    }
     for (int i = 0; i < PORTS; ++i) {
         fds[i] = socket(AF_INET, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
-        struct sockaddr_in addr = {.sin_family = AF_INET, .sin_port = htons(base + i)};
+        struct sockaddr_in addr = {.sin_family = AF_INET, .sin_port = htons(base + i), .sin_addr = bind_addr};
         if (fds[i] < 0 || bind(fds[i], (struct sockaddr *)&addr, sizeof addr) < 0) {
             perror("bind UDP");
             return -1;

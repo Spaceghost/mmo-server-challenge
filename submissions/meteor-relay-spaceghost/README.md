@@ -27,14 +27,13 @@ Open `http://127.0.0.1:8090`. The browser bundle contains just HTML and JavaScri
 - The Linux shim batches UDP across the sixteen ordinary sockets with `recvmmsg` and `sendmmsg`. Nelua handles packet framing and state. The server uses a stateless keyed cookie for the handshake, ordered reliable messages with cumulative ACKs and retransmission, and segmented unreliable snapshots. Packets stay at or below 1,400 bytes. Under send queue pressure, reliable frames remain queued for retry and the next snapshot replaces unreliable data.
 - This baseline is single-threaded and caps concurrent sessions at 16,384. It intentionally exposes the costs of discovering neighbors, writing records, and sending packets.
 
-## Scaling the tick
+## Changing the game
 
-1. Profile an actual hotspot hold on the scoring machine. Record receive, simulation, visibility, serialization, and send time separately, plus near/far records, bytes and datagrams per player, and send queue pressure. Use the referee's p99 jitter alongside server phase timing.
-2. Parallelize by recipient. Have the simulation publish an immutable position/grid view for each tick. Give workers exclusive ownership of connection state, visibility history, and send queues by port group. Each reads the entire published world, so affinity to a port or worker has no effect on which other players are visible. Start with one simulation core, six visibility/network workers, and capacity for kernel networking on the remaining vCPU, then measure other layouts.
-3. Pre-encode each player's 13-byte STATE record once per tick. Benchmark exact filtering with contiguous position arrays and tighter tiles at the hotspot. Fully included cells can share contiguous record spans. Candidate cells that cross a distance boundary still need exact filtering. This reduces work per recipient while preserving individual datagrams and their required frame order.
-4. Compare `sendmmsg` against `sendmmsg` with UDP GSO and against `io_uring` multishot `recvmsg` with provided buffers. GSO fits multiple same-destination, equal-size datagrams into one send and needs a legal final on-wire segment size. Include padding in byte counts. Compare on the stock host as the normal scoring user and retain the baseline if the ring or offload path does not improve held capacity. The challenge permits these kernel socket APIs and forbids AF_XDP.
+The spawn policy and the server-decided salvage table live in `game.nelua`. The server calls them on join or an accepted action. The protocol owns the published cooldown, ledger, movement and rewards. A new theme, collectible or one-shot interaction can update the browser or action handler without running game logic once for every observing player. Keep new per-player state changes at input or simulation time and encode each subject's public state once after movement.
 
-The hotspot makes delivery scale with visible pairs. In a tight crowd of 1,000 players all within 50 units, each client needs about 260 kB/s of STATE record payload alone, before framing and headers. I/O batching reduces syscall cost, but that payload still matters. Treat dense crowd visibility, bandwidth, and tick jitter as separate limits.
+The replication pass reads the post-movement grid. It classifies each candidate with the inclusive f32 thresholds in `visibility.nelua`, retains near/far information for that viewer, and copies each subject's pre-encoded record into eligible recipients' snapshots. All players traverse the same path. The normal build uses the upstream Nelua compiler and Linux sockets.
+
+For a private bridge on the same machine, set `BIND_ADDRESS=127.0.0.1` on the game process. The default bind address for the challenge is all IPv4 interfaces.
 
 ## Verification
 

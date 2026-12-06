@@ -3,6 +3,9 @@
 ## cinclude '<string.h>'
 ## cinclude '<math.h>'
 
+local game = require 'game'
+local visibility = require 'visibility'
+
 local Bytes = @*[0]uint8
 
 local function net_open(): cint <cimport, nodecl> end
@@ -58,6 +61,8 @@ local generation: [CAPACITY]uint32
 local cell_head: [GRID * GRID]cint
 local cell_next: [CAPACITY]cint
 local known: [CAPACITY]uint64
+local close_by: [CAPACITY]boolean
+local state_rows: [CAPACITY][13]uint8
 local visit: uint64
 local packets: [255]Segment
 local packet_count: cint
@@ -156,14 +161,7 @@ end
 local function do_use(p: *Player, seq: uint32)
   if p.used and tick - p.last_use < 20 then reject(p, 3, 15); return end
   p.used, p.last_use = true, tick
-  local roll = cint(draw(&use_rng) * 1000.0)
-  local outcome: uint16 = 0
-  local reward: uint64 = 1
-  if roll >= 999 then outcome, reward = 5, 10000
-  elseif roll >= 990 then outcome, reward = 4, 1000
-  elseif roll >= 950 then outcome, reward = 3, 100
-  elseif roll >= 850 then outcome, reward = 2, 25
-  elseif roll >= 600 then outcome, reward = 1, 5 end
+  local outcome, reward = game.salvage(cint(draw(&use_rng) * 1000.0))
   p.balance = p.balance + reward
   local b = queue(p, 0x85, 14)
   if b == nilptr then return end
@@ -189,7 +187,7 @@ local function join(p: *Player, name: Bytes, size: cint)
   p.name_len = length
   p.joined = true
   -- Spawn all players by the same policy. Gameplay RNG is independent of the hotspot.
-  p.x, p.y = float32(10000.0 * draw(&use_rng)), float32(10000.0 * draw(&use_rng))
+  p.x, p.y = game.spawn_axis(draw(&use_rng)), game.spawn_axis(draw(&use_rng))
   local b = queue(p, 0x81, 17 + length)
   if b == nilptr then return end
   write_le(b, p.id, 4)
@@ -366,6 +364,11 @@ local function move_and_index()
       if p.joined then
         p.x = clamp(p.x + 5.0_f32 * p.dx)
         p.y = clamp(p.y + 5.0_f32 * p.dy)
+        local row = Bytes(&state_rows[slot][0])
+        write_le(row, p.id, 4)
+        put_float(Bytes(&row[4]), p.x)
+        put_float(Bytes(&row[8]), p.y)
+        row[12] = 0
         local bin = cell(p.y) * GRID + cell(p.x)
         cell_next[slot] = cell_head[bin]
         cell_head[bin] = slot
@@ -373,11 +376,6 @@ local function move_and_index()
       i = i + 1
     end
   end
-end
-
-local function distance2(p: *Player, q: *Player): float32
-  local dx, dy = q.x - p.x, q.y - p.y
-  return dx * dx + dy * dy
 end
 
 local function leave(p: *Player, id: uint32)
@@ -411,7 +409,10 @@ local function retain_visible(p: *Player)
     local id = p.visible[i]
     local slot = cint(id % CAPACITY)
     local q = &players[slot]
-    if q.id == id and q.joined and distance2(p, q) <= 24025.0 then
+    local band: uint8 = 0
+    if q.id == id and q.joined then band = visibility.band(q.x - p.x, q.y - p.y) end
+    if band > 0 then
+      close_by[slot] = band == 3
       known[slot] = visit
       p.visible[kept] = id
       kept = kept + 1
@@ -428,7 +429,7 @@ local function add_visible(p: *Player)
       local slot = cell_head[y * GRID + x]
       while slot >= 0 do
         local q = &players[slot]
-        if q.id ~= p.id and known[slot] ~= visit and distance2(p, q) <= 22500.0 then
+        if q.id ~= p.id and known[slot] ~= visit and visibility.band(q.x - p.x, q.y - p.y) >= 2 then
           info(p, q)
         end
         slot = cell_next[slot]
@@ -483,8 +484,7 @@ local function emit_state(p: *Player, s: *Segment): *Segment
   for i: cint = 0, p.visible_size - 1 do
     local id = p.visible[i]
     local slot = cint(id % CAPACITY)
-    local q = &players[slot]
-    if known[slot] ~= visit or ((tick + p.id) % 4 == 0) or distance2(p, q) <= 2500.0 then
+    if known[slot] ~= visit or ((tick + p.id) % 4 == 0) or close_by[slot] then
       if header == nilptr or s.size + 13 > 1400 then
         finish_state(header, count)
         if s.size + 22 > 1400 then s = open_segment() end
@@ -492,11 +492,7 @@ local function emit_state(p: *Player, s: *Segment): *Segment
         s.size = s.size + 9
         count = 0
       end
-      local b = Bytes(&s.bytes[s.size])
-      write_le(b, id, 4)
-      put_float(Bytes(&b[4]), q.x)
-      put_float(Bytes(&b[8]), q.y)
-      b[12] = 0
+      memcpy(&s.bytes[s.size], &state_rows[slot][0], 13)
       s.size = s.size + 13
       count = count + 1
     end
