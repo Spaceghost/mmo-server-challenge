@@ -1,0 +1,843 @@
+## cinclude '"linux.h"'
+## cinclude '<stdlib.h>'
+## cinclude '<string.h>'
+## cinclude '<math.h>'
+
+local game = require 'game'
+local visibility = require 'visibility'
+local tables = require 'tables'
+
+local Bytes = @*[0]uint8
+
+local function net_open(): cint <cimport, nodecl> end
+local function net_read(port: cint): cint <cimport, nodecl> end
+local function net_bytes(index: cint): Bytes <cimport, nodecl> end
+local function net_size(index: cint): cint <cimport, nodecl> end
+local function net_peer(index: cint): uint64 <cimport, nodecl> end
+local function net_send(port: cint, peer: uint64, bytes: Bytes, size: cint) <cimport, nodecl> end
+local function net_flush_port(port: cint) <cimport, nodecl> end
+local function net_fanout(job: function(cint, cint), online: cint) <cimport, nodecl> end
+local function net_cookie(port: cint, peer: uint64, nonce: uint64, epoch: uint64): uint64 <cimport, nodecl> end
+local function world_seed(): uint64 <cimport, nodecl> end
+local function net_now(): uint64 <cimport, nodecl> end
+local function net_wait(deadline: uint64) <cimport, nodecl> end
+local function get_float(bytes: Bytes): float32 <cimport, nodecl> end
+local function put_float(bytes: Bytes, value: float32) <cimport, nodecl> end
+local function malloc(size: csize): pointer <cimport, nodecl> end
+local function realloc(mem: pointer, size: csize): pointer <cimport, nodecl> end
+local function free(mem: pointer) <cimport, nodecl> end
+local function memcpy(dst: pointer, src: pointer, size: csize): pointer <cimport, nodecl> end
+local function sqrtf(n: float32): float32 <cimport, nodecl> end
+local function isfinite(n: float32): boolean <cimport, nodecl> end
+local function cos(n: float64): float64 <cimport, nodecl> end
+local function sin(n: float64): float64 <cimport, nodecl> end
+local function exit(code: cint) <cimport, nodecl> end
+
+local CAPACITY <comptime> = 16384
+local GRID <comptime> = 65  -- 155-unit bins cover [0,10000].
+local REL_QUEUE <comptime> = 64
+local REORDER <comptime> = 32
+local TICK_NS <comptime> = 50000000
+local REL_MAX <comptime> = 1300
+
+local Chunk = @record{size: cint, last: uint32, bytes: [REL_MAX]uint8}
+local Player = @record{
+  id: uint32, peer: uint64, port: cint, nonce: uint64, heard: uint32,
+  joined: boolean, closing: boolean, move_seq: uint32, hello_due: uint32,
+  x: float32, y: float32, dx: float32, dy: float32,
+  used: boolean, last_use: uint32, balance: uint64, wallet: game.Wallet, command: uint32, table_slot: cint, queue_mode: uint8, queue_kind: uint8, circuit: cint,
+  name: [16]uint8, name_len: cint,
+  incoming: uint32, acked: uint32, next_out: uint32, sent: uint32,
+  staged: [REL_MAX]uint8, staged_size: cint,
+  outgoing: [REL_QUEUE]*Chunk, ahead: [REORDER]*Chunk,
+  visible: *[0]uint32, visible_size: cint, visible_capacity: cint
+}
+local Segment = @record{size: cint, bytes: [1400]uint8}
+
+local players: [CAPACITY]Player
+local active: [CAPACITY]cint
+local active_count: cint
+local free_slots: [CAPACITY]cint
+local free_count: cint = CAPACITY
+local generation: [CAPACITY]uint32
+local cell_head: [GRID * GRID]cint
+local cell_next: [CAPACITY]cint
+local state_rows: [CAPACITY][13]uint8
+local port_head: [16]cint
+local port_next: [CAPACITY]cint
+-- Each dispatch worker owns its own stamps and UDP segmentation scratch.
+local Fanout = @record{
+  known: [CAPACITY]uint64, close_by: [CAPACITY]boolean, visit: uint64,
+  packets: [255]Segment, packet_count: cint
+}
+local fanout: [16]Fanout
+local tick: uint32
+local hotspot_rng = world_seed()
+local use_rng: uint64 = net_now()
+local casino_rng: uint64 = net_now() ~ 0xA341316C_u64
+local joins: uint32
+local salon_x: float32
+local salon_y: float32
+local MatchSlot = @record{m: tables.Match, circuit: cint, leg: uint8}
+local Circuit = @record{kind: uint8, arrived: [2]boolean, finalists: [2]uint32}
+local booked: [CAPACITY]MatchSlot
+local rings: [CAPACITY]Circuit
+local available_matches: [CAPACITY]cint
+local available_rings: [CAPACITY]cint
+local active_matches: [CAPACITY]cint
+local match_free: cint
+local ring_free: cint
+local match_count: cint
+local waiting: [2][2][4]uint32
+local wait_count: [2][2]uint8
+local hotspot_x, hotspot_y: float64
+
+local function read_le(b: Bytes, size: cint): uint64
+  local value: uint64 = 0
+  for i: cint = 0, size - 1 do
+    value = value | (uint64(b[i]) << (8 * i))
+  end
+  return value
+end
+
+local function write_le(b: Bytes, value: uint64, size: cint)
+  for i: cint = 0, size - 1 do
+    b[i] = uint8(value >> (8 * i))
+  end
+end
+
+local function frame(b: Bytes, op: uint8, payload: cint)
+  write_le(b, uint64(payload + 1), 2)
+  b[2] = op
+end
+
+local function random64(state: *uint64): uint64
+  $state = $state + 0x9E3779B97F4A7C15_u64
+  local z = $state
+  z = (z ~ (z >> 30)) * 0xBF58476D1CE4E5B9_u64
+  z = (z ~ (z >> 27)) * 0x94D049BB133111EB_u64
+  return z ~ (z >> 31)
+end
+
+local function draw(state: *uint64): float64
+  return float64(random64(state) >> 11) * (1.0 / 9007199254740992.0)
+end
+
+local function reflect(x: float64): float64
+  if x < 500.0 then return 1000.0 - x end
+  if x > 9500.0 then return 19000.0 - x end
+  return x
+end
+
+local function advance_hotspot()
+  if tick == 0 then
+    hotspot_x = 500.0 + 9000.0 * draw(&hotspot_rng)
+    hotspot_y = 500.0 + 9000.0 * draw(&hotspot_rng)
+  else
+    local angle = 6.283185307179586 * draw(&hotspot_rng)
+    hotspot_x = reflect(hotspot_x + 3000.0 * cos(angle))
+    hotspot_y = reflect(hotspot_y + 3000.0 * sin(angle))
+  end
+end
+
+local function commit_reliable(p: *Player)
+  if p.staged_size == 0 or p.closing then return end
+  if p.next_out - p.acked == REL_QUEUE then
+    p.closing = true
+    return
+  end
+  local chunk = (@*Chunk)(malloc(#Chunk))
+  if chunk == nilptr then p.closing = true; return end
+  chunk.size = p.staged_size
+  chunk.last = 0xffffffff_u32
+  memcpy(Bytes(&chunk.bytes[0]), Bytes(&p.staged[0]), csize(chunk.size))
+  p.outgoing[p.next_out % REL_QUEUE] = chunk
+  p.next_out = p.next_out + 1
+  p.staged_size = 0
+end
+
+local function queue(p: *Player, op: uint8, payload: cint): Bytes
+  if p.staged_size + payload + 3 > REL_MAX then commit_reliable(p) end
+  if p.closing then return nilptr end
+  local out = Bytes(&p.staged[p.staged_size])
+  frame(out, op, payload)
+  p.staged_size = p.staged_size + payload + 3
+  return Bytes(&out[3])
+end
+
+local function hotspot(p: *Player)
+  local b = queue(p, 0x86, 16)
+  if b == nilptr then return end
+  write_le(b, tick, 4)
+  put_float(Bytes(&b[4]), float32(hotspot_x))
+  put_float(Bytes(&b[8]), float32(hotspot_y))
+  put_float(Bytes(&b[12]), 200.0)
+end
+
+local function reject(p: *Player, op: uint8, reason: uint8)
+  local b = queue(p, 0x88, 2)
+  if b ~= nilptr then b[0] = op; b[1] = reason end
+end
+
+local function wallet_update(p: *Player)
+  local b = queue(p, 0xA1, 4)
+  if b ~= nilptr then write_le(b, p.wallet.chips, 4) end
+end
+
+local function live_player(id: uint32): *Player
+  if id==0 then return nilptr end
+  local p=&players[id%CAPACITY]
+  if p.id~=id or not p.joined or p.closing then return nilptr end
+  return p
+end
+
+-- Status contains event code, game, queue size, required seats and current balance.
+local function table_status(p: *Player, code: uint8, kind: uint8, count: uint8, cap: uint8)
+  local b=queue(p,0xA3,8)
+  if b==nilptr then return end
+  b[0],b[1],b[2],b[3]=code,kind,count,cap
+  write_le(Bytes(&b[4]),p.wallet.chips,4)
+end
+
+-- One private 56-byte snapshot per seat per decision. 255 means hidden card.
+local function bit_value(v: boolean): uint8
+  if v then return 1 end
+  return 0
+end
+
+local function table_state(slot: cint)
+  local t=&booked[slot]; local m=&t.m
+  for who: uint8=0,1 do
+    local p=live_player(m.players[who])
+    if p~=nilptr then
+      local b=queue(p,0xA2,56)
+      if b~=nilptr then
+        local me,foe=&m.sides[who],&m.sides[1-who]
+        write_le(b,m.rev,4)
+        b[4],b[5],b[6],b[7],b[8]=m.kind,m.phase,m.hand,m.street,who
+        b[9],b[10],b[11],b[12],b[13]=m.turn,bit_value(m.raised),m.ready,m.winner,m.raid_lane
+        b[14],b[15]=m.raid,me.perk
+        write_le(Bytes(&b[16]),me.chips,2);write_le(Bytes(&b[18]),foe.chips,2);write_le(Bytes(&b[20]),m.pot,2)
+        for i:cint=0,2 do b[22+i],b[25+i]=me.structures[i],foe.structures[i] end
+        local revealed:cint=0
+        if m.street>0 then revealed=m.street+2 end
+        local show=m.phase~=1 and not m.folded
+        if show then revealed=5 end
+        for i:cint=0,4 do
+          b[28+i],b[33+i],b[38+i]=255,255,255
+          if m.kind==0 then
+            if i<revealed then b[28+i]=m.board[i] end
+            if i<2 then b[33+i]=me.cards[i]; if show then b[38+i]=foe.cards[i] end end
+          elseif i<m.street+2 or show then
+            b[33+i]=me.cards[i]
+            if i>0 or show then b[38+i]=foe.cards[i] end
+          end
+        end
+        b[43]=bit_value(m.players[1]~=0)
+        b[44]=0; if t.circuit>0 then b[44]=1+t.leg//2 end
+        b[45]=uint8(me.rank//759375); b[46]=uint8(foe.rank//759375)
+        b[47]=bit_value(m.folded)
+        write_le(Bytes(&b[48]),m.players[1-who],4);write_le(Bytes(&b[52]),p.wallet.chips,4)
+      end
+    end
+  end
+end
+
+local function house_turn(m: *tables.Match)
+  if m.players[1]==0 then
+    while (m.phase==1 and m.turn==1) or (m.phase==2 and (m.ready & 2)==0) do
+      if not tables.automate(m,1) then break end
+    end
+  end
+  m.deadline=tick+600
+end
+
+local function seat(kind:uint8, a:uint32, b:uint32, circuit:cint, leg:uint8)
+  match_free=match_free-1
+  local slot=available_matches[match_free]; local t=&booked[slot]
+  t.circuit,t.leg=circuit,leg
+  t.m.active_index=match_count; active_matches[match_count]=slot; match_count=match_count+1
+  tables.start(&t.m,kind,a,b,random64(&casino_rng))
+  for who:uint8=0,1 do
+    local p=live_player(t.m.players[who])
+    if p~=nilptr then p.table_slot=slot+1; p.queue_mode=0; p.circuit=circuit end
+  end
+  house_turn(&t.m); table_state(slot)
+end
+
+local function release_table(slot:cint)
+  local m=&booked[slot].m
+  match_count=match_count-1
+  local last=active_matches[match_count]
+  active_matches[m.active_index]=last; booked[last].m.active_index=m.active_index
+  for who:uint8=0,1 do
+    local p=live_player(m.players[who]); if p~=nilptr then p.table_slot=0 end
+  end
+  available_matches[match_free]=slot; match_free=match_free+1
+end
+local function prize(circuit:cint,id:uint32)
+  local p=live_player(id)
+  if p~=nilptr then
+    p.circuit,p.queue_mode=0,0; game.credit(&p.wallet,100)
+    table_status(p,6,rings[circuit-1].kind,0,4)
+  end
+  available_rings[ring_free]=circuit-1;ring_free=ring_free+1
+end
+local function final_pair(circuit:cint)
+  local r=&rings[circuit-1]
+  if not r.arrived[0] or not r.arrived[1] then return end
+  local a,b=live_player(r.finalists[0]),live_player(r.finalists[1])
+  if a~=nilptr and b~=nilptr then seat(r.kind,a.id,b.id,circuit,2)
+  elseif a~=nilptr then prize(circuit,a.id)
+  elseif b~=nilptr then prize(circuit,b.id)
+  else prize(circuit,0) end
+end
+local function finish(slot:cint)
+  local t=&booked[slot]; local m=&t.m
+  local circuit,leg=t.circuit,t.leg
+  if circuit>0 and m.winner==2 then m.winner=uint8(random64(&casino_rng)%2) end
+  table_state(slot)
+  local winner:uint32=0
+  if m.winner<2 then winner=m.players[m.winner] end
+  for who:uint8=0,1 do
+    local p=live_player(m.players[who])
+    if p~=nilptr then
+      if circuit==0 then game.credit(&p.wallet,m.sides[who].chips);wallet_update(p)
+      elseif who~=m.winner then p.circuit=0;p.queue_mode=0;table_status(p,5,m.kind,0,4) end
+    end
+  end
+  release_table(slot)
+  if circuit==0 then return end
+  if leg==2 then prize(circuit,winner);return end
+  local r=&rings[circuit-1]; r.arrived[leg]=true;r.finalists[leg]=winner
+  local p=live_player(winner)
+  if p~=nilptr then p.queue_mode=3;table_status(p,4,r.kind,1,2) end
+  final_pair(circuit)
+end
+local function after_action(slot:cint)
+  local m=&booked[slot].m
+  house_turn(m)
+  if m.phase==3 then finish(slot) else table_state(slot) end
+end
+local function announce_queue(kind:uint8,mode:uint8)
+  local q=&waiting[kind][mode-1];local n=wait_count[kind][mode-1]
+  for i:cint=0,cint(n)-1 do
+    local p=live_player(q[i])
+    if p~=nilptr then table_status(p,mode,kind,n,mode*2) end
+  end
+end
+local function leave_tables(p:*Player)
+  if p.table_slot>0 then
+    local slot=p.table_slot-1;local m=&booked[slot].m
+    local who:uint8=0;if m.players[1]==p.id then who=1 end
+    m.folded=true;m.phase=3;m.winner=1-who;m.rev=m.rev+1
+    m.sides[1-who].chips=m.sides[1-who].chips+m.sides[who].chips+m.pot
+    m.sides[who].chips=0;m.pot=0;finish(slot);p.table_slot=0
+  elseif p.queue_mode==3 and p.circuit>0 then
+    local circuit=p.circuit;local r=&rings[circuit-1]
+    for i:cint=0,1 do if r.finalists[i]==p.id then r.finalists[i]=0 end end
+    p.circuit,p.queue_mode=0,0;final_pair(circuit)
+  elseif p.queue_mode>0 then
+    local kind,mode=p.queue_kind,p.queue_mode
+    local q=&waiting[kind][mode-1];local n=wait_count[kind][mode-1]
+    for i:cint=0,cint(n)-1 do
+      if q[i]==p.id then
+        for j:cint=i,cint(n)-2 do q[j]=q[j+1] end
+        wait_count[kind][mode-1]=n-1;break
+      end
+    end
+    p.queue_mode=0;announce_queue(kind,mode)
+  end
+end
+local function book(p:*Player,kind:uint8,mode:uint8)
+  if kind>1 or p.table_slot~=0 or p.queue_mode~=0 or p.wallet.chips<25 then
+    table_status(p,7,kind,0,0);return
+  end
+  if mode==0 then
+    p.wallet.chips=p.wallet.chips-25;wallet_update(p);seat(kind,p.id,0,0,0);return
+  end
+  local q=&waiting[kind][mode-1];local n=wait_count[kind][mode-1]
+  q[n]=p.id;n=n+1;wait_count[kind][mode-1]=n;p.queue_mode=mode;p.queue_kind=kind
+  if n<mode*2 then announce_queue(kind,mode);return end
+  -- A player can be in one queue only. Disconnects remove their reserved seat.
+  for i:cint=0,cint(n)-1 do
+    local member=live_player(q[i])
+    if member==nilptr then
+      for j:cint=0,cint(n)-1 do local other=live_player(q[j]);if other~=nilptr then other.queue_mode=0;table_status(other,8,kind,0,0) end end
+      wait_count[kind][mode-1]=0;return
+    end
+  end
+  for i:cint=0,cint(n)-1 do local member=live_player(q[i]);member.wallet.chips=member.wallet.chips-25;wallet_update(member) end
+  wait_count[kind][mode-1]=0
+  if mode==1 then seat(kind,q[0],q[1],0,0);return end
+  ring_free=ring_free-1; local idx=available_rings[ring_free]
+  rings[idx]=(@Circuit){kind=kind}
+  seat(kind,q[0],q[1],idx+1,0);seat(kind,q[2],q[3],idx+1,1)
+end
+local function table_command(p:*Player,b:Bytes)
+  local seq=uint32(read_le(b,4))
+  if seq==0 or seq<=p.command then return end
+  p.command=seq
+  local verb,arg,lane=b[4],b[5],b[6]
+  if verb>=1 and verb<=3 then book(p,arg,verb-1);return end
+  if verb==6 then leave_tables(p);table_status(p,0,0,0,0);return end
+  if p.table_slot==0 then table_status(p,7,0,0,0);return end
+  local slot=p.table_slot-1;local m=&booked[slot].m
+  local who:uint8=0;if m.players[1]==p.id then who=1 end
+  -- An upgrade is per seat. A second seat may have the revision preceding its opponent's upgrade.
+  local revision=uint32(read_le(Bytes(&b[7]),4))
+  local current=revision==m.rev or (verb==5 and m.phase==2 and m.ready~=0 and revision+1==m.rev)
+  if current and ((verb==4 and tables.act(m,who,arg,lane)) or (verb==5 and tables.upgrade(m,who,arg,lane))) then
+    after_action(slot)
+  else table_status(p,9,m.kind,0,0);table_state(slot) end
+end
+local function service_tables()
+  if tick%20~=0 then return end
+  -- Only occupied tables participate. The 1 Hz sweep bounds idle turn and upgrade time.
+  local i:cint=match_count-1
+  while i>=0 do
+    local slot=active_matches[i];local m=&booked[slot].m
+    if int32(tick-m.deadline)>=0 then
+      if m.phase==2 then
+        local hand=m.hand
+        for who:uint8=0,1 do if m.phase==2 and m.hand==hand then tables.automate(m,who) end end
+      else tables.automate(m,m.turn) end
+      after_action(slot)
+    end
+    i=i-1
+  end
+end
+
+
+local function do_use(p: *Player, seq: uint32)
+  if p.used and tick - p.last_use < 20 then reject(p, 3, 15); return end
+  p.used, p.last_use = true, tick
+  local outcome, reward = game.free_pull(cint(draw(&use_rng) * 1000.0))
+  p.balance = p.balance + reward
+  local b = queue(p, 0x85, 14)
+  if b == nilptr then return end
+  write_le(b, seq, 4)
+  write_le(Bytes(&b[4]), outcome, 2)
+  write_le(Bytes(&b[6]), p.balance, 8)
+  game.credit(&p.wallet, uint32(reward))
+  wallet_update(p)
+end
+
+local function join(p: *Player, name: Bytes, size: cint)
+  local length: cint = 0
+  for i: cint = 0, size - 1 do
+    local c = name[i]
+    if (c >= 65 and c <= 90) or (c >= 97 and c <= 122) or
+       (c >= 48 and c <= 57) or c == 32 or c == 95 or c == 45 or c == 46 then
+      if length < 16 then p.name[length] = c end
+      length = length + 1
+    end
+  end
+  if length == 0 or length > 16 then
+    memcpy(Bytes(&p.name[0]), cstring('Passenger'), 9)
+    length = 9
+  end
+  p.name_len = length
+  p.joined = true
+  -- Spawn all players by the same policy. Gameplay RNG is independent of the hotspot.
+  if joins % 12 == 0 then salon_x, salon_y = game.salon(draw(&use_rng)), game.salon(draw(&use_rng)) end
+  joins = joins + 1
+  p.x, p.y = game.spawn_axis(salon_x, draw(&use_rng)), game.spawn_axis(salon_y, draw(&use_rng))
+  local b = queue(p, 0x81, 17 + length)
+  if b == nilptr then return end
+  write_le(b, p.id, 4)
+  write_le(Bytes(&b[4]), tick, 4)
+  put_float(Bytes(&b[8]), p.x)
+  put_float(Bytes(&b[12]), p.y)
+  b[16] = uint8(length)
+  memcpy(Bytes(&b[17]), Bytes(&p.name[0]), csize(length))
+  hotspot(p)
+  p.wallet.chips = 100
+  wallet_update(p)
+end
+
+local function deliver(p: *Player, data: Bytes, size: cint): boolean
+  local i: cint = 0
+  while i + 3 <= size do
+    local length = cint(read_le(Bytes(&data[i]), 2))
+    if length == 0 or i + 2 + length > size then return false end
+    local op = data[i + 2]
+    local b = Bytes(&data[i + 3])
+    if not p.joined then
+      if op ~= 1 or length < 2 or cint(b[0]) ~= length - 2 then return false end
+      join(p, Bytes(&b[1]), cint(b[0]))
+    elseif op == 2 and length == 13 then
+      local dx, dy = get_float(Bytes(&b[4])), get_float(Bytes(&b[8]))
+      local len = sqrtf(dx * dx + dy * dy)
+      if isfinite(len) and len > 0.000001 then
+        p.dx, p.dy = dx / len, dy / len
+      else
+        p.dx, p.dy = 0, 0
+      end
+      p.move_seq = uint32(read_le(b, 4))
+    elseif op == 3 and length == 5 then
+      do_use(p, uint32(read_le(b, 4)))
+    elseif op == 4 and length == 6 then
+      if b[4] ~= 0 then reject(p, 4, 16) end
+    elseif op == 0xA0 and length == 12 then
+      table_command(p, b)
+    elseif op < 0xA0 then
+      return false
+    end
+    i = i + 2 + length
+  end
+  return i == size
+end
+
+local function receive_reliable(p: *Player, seq: uint32, data: Bytes, size: cint)
+  if seq < p.incoming or seq - p.incoming >= REORDER then return end
+  if seq ~= p.incoming then
+    local slot = seq % REORDER
+    if p.ahead[slot] ~= nilptr then return end
+    local chunk = (@*Chunk)(malloc(#Chunk))
+    if chunk == nilptr then return end
+    chunk.size = size
+    memcpy(Bytes(&chunk.bytes[0]), data, csize(size))
+    p.ahead[slot] = chunk
+    return
+  end
+  if not deliver(p, data, size) then p.closing = true; return end
+  p.incoming = p.incoming + 1
+  while not p.closing do
+    local slot = p.incoming % REORDER
+    local chunk = p.ahead[slot]
+    if chunk == nilptr then break end
+    p.ahead[slot] = nilptr
+    p.closing = not deliver(p, Bytes(&chunk.bytes[0]), chunk.size) or p.closing
+    free(chunk)
+    p.incoming = p.incoming + 1
+  end
+end
+
+local function on_packet(port: cint, peer: uint64, data: Bytes, size: cint, epoch: uint64)
+  if size < 1 then return end
+  local kind = data[0]
+  local response: [17]uint8 <noinit>
+  if kind == 1 and size >= 32 then
+    local nonce = read_le(Bytes(&data[1]), 8)
+    response[0] = 2
+    write_le(Bytes(&response[1]), nonce, 8)
+    write_le(Bytes(&response[9]), net_cookie(port, peer, nonce, epoch), 8)
+    net_send(port, peer, Bytes(&response[0]), 17)
+  elseif kind == 3 and size == 17 then
+    local nonce, cookie = read_le(Bytes(&data[1]), 8), read_le(Bytes(&data[9]), 8)
+    if cookie ~= net_cookie(port, peer, nonce, epoch) and
+       cookie ~= net_cookie(port, peer, nonce, epoch - 1) then return end
+    local id: uint32 = 0
+    for i: cint = 0, active_count - 1 do
+      local p = &players[active[i]]
+      if p.peer == peer and p.port == port and not p.closing then
+        if p.nonce == nonce then id = p.id; break end
+        p.closing = true
+      end
+    end
+    if id == 0 then
+      if free_count == 0 then return end
+      free_count = free_count - 1
+      local slot = free_slots[free_count]
+      generation[slot] = generation[slot] + CAPACITY
+      id = generation[slot] + uint32(slot)
+      if id == 0 then generation[slot] = CAPACITY; id = CAPACITY end
+      local p = &players[slot]
+      p.id, p.peer, p.port, p.nonce = id, peer, port, nonce
+      p.incoming, p.acked, p.next_out, p.sent = 1, 1, 1, 1
+      p.heard, p.hello_due = tick, tick + 100
+      active[active_count] = slot
+      active_count = active_count + 1
+    end
+    response[0] = 4
+    write_le(Bytes(&response[1]), nonce, 8)
+    write_le(Bytes(&response[9]), id, 4)
+    net_send(port, peer, Bytes(&response[0]), 13)
+  elseif (kind == 5 and size >= 21) or (kind == 6 and size == 5) then
+    local id = uint32(read_le(Bytes(&data[1]), 4))
+    local p = &players[id % CAPACITY]
+    if id == 0 or p.id ~= id or p.peer ~= peer or p.port ~= port or p.closing then return end
+    if kind == 6 then p.closing = true; return end
+    p.heard = tick
+    local ack = uint32(read_le(Bytes(&data[5]), 4))
+    if ack > p.sent then p.closing = true; return end
+    while p.acked < ack do
+      local i = p.acked % REL_QUEUE
+      free(p.outgoing[i])
+      p.outgoing[i] = nilptr
+      p.acked = p.acked + 1
+    end
+    local offset: cint = 21
+    for i: cint = 1, cint(read_le(Bytes(&data[19]), 2)) do
+      if offset + 6 > size then p.closing = true; return end
+      local seq = uint32(read_le(Bytes(&data[offset]), 4))
+      local count = cint(read_le(Bytes(&data[offset + 4]), 2))
+      offset = offset + 6
+      if count < 3 or count > REL_MAX or offset + count > size then p.closing = true; return end
+      receive_reliable(p, seq, Bytes(&data[offset]), count)
+      if p.closing then return end
+      offset = offset + count
+    end
+    for i: cint = offset, size - 1 do
+      if data[i] ~= 0 then p.closing = true; return end
+    end
+  end
+end
+
+local function clamp(x: float32): float32
+  if x < 0.0 then return 0.0 end
+  if x > 10000.0 then return 10000.0 end
+  return x
+end
+
+local function cell(x: float32): cint
+  return cint(x / 155.0_f32)
+end
+
+local function remove_player(slot: cint)
+  local p = &players[slot]
+  leave_tables(p)
+  local bye: [5]uint8
+  bye[0] = 6
+  write_le(Bytes(&bye[1]), p.id, 4)
+  net_send(p.port, p.peer, Bytes(&bye[0]), 5)
+  for i: cint = 0, REL_QUEUE - 1 do free(p.outgoing[i]) end
+  for i: cint = 0, REORDER - 1 do free(p.ahead[i]) end
+  free(p.visible)
+  $p = (@Player){}
+  free_slots[free_count] = slot
+  free_count = free_count + 1
+end
+
+local function move_and_index()
+  for i: cint = 0, GRID * GRID - 1 do cell_head[i] = -1 end
+  for port: cint = 0, 15 do port_head[port] = -1 end
+  local i: cint = 0
+  while i < active_count do
+    local slot = active[i]
+    local p = &players[slot]
+    if p.closing or tick - p.heard >= 100 or (not p.joined and tick >= p.hello_due) then
+      remove_player(slot)
+      active_count = active_count - 1
+      active[i] = active[active_count]
+    else
+      if p.joined then
+        p.x = clamp(p.x + 5.0_f32 * p.dx)
+        p.y = clamp(p.y + 5.0_f32 * p.dy)
+        local row = Bytes(&state_rows[slot][0])
+        write_le(row, p.id, 4)
+        put_float(Bytes(&row[4]), p.x)
+        put_float(Bytes(&row[8]), p.y)
+        row[12] = 0
+        local bin = cell(p.y) * GRID + cell(p.x)
+        cell_next[slot] = cell_head[bin]
+        cell_head[bin] = slot
+        port_next[slot] = port_head[p.port]
+        port_head[p.port] = slot
+      end
+      i = i + 1
+    end
+  end
+end
+
+local function leave(p: *Player, id: uint32)
+  local b = queue(p, 0x83, 10)
+  if b == nilptr then return end
+  write_le(b, tick, 4)
+  write_le(Bytes(&b[4]), 1, 2)
+  write_le(Bytes(&b[6]), id, 4)
+end
+
+local function info(p: *Player, q: *Player)
+  if p.visible_size == p.visible_capacity then
+    local size: cint = 16
+    if p.visible_capacity > 0 then size = p.visible_capacity * 2 end
+    local next = (@*[0]uint32)(realloc(p.visible, csize(size) * 4))
+    if next == nilptr then p.closing = true; return end
+    p.visible, p.visible_capacity = next, size
+  end
+  local b = queue(p, 0x84, 5 + q.name_len)
+  if b == nilptr then return end
+  write_le(b, q.id, 4)
+  b[4] = uint8(q.name_len)
+  memcpy(Bytes(&b[5]), &q.name[0], csize(q.name_len))
+  p.visible[p.visible_size] = q.id
+  p.visible_size = p.visible_size + 1
+end
+
+local function retain_visible(w: *Fanout, p: *Player)
+  local kept: cint = 0
+  for i: cint = 0, p.visible_size - 1 do
+    local id = p.visible[i]
+    local slot = cint(id % CAPACITY)
+    local q = &players[slot]
+    local band: uint8 = 0
+    if q.id == id and q.joined then band = visibility.band(q.x - p.x, q.y - p.y) end
+    if band > 0 then
+      w.close_by[slot] = band == 3
+      w.known[slot] = w.visit
+      p.visible[kept] = id
+      kept = kept + 1
+    else
+      leave(p, id)
+    end
+  end
+  p.visible_size = kept
+end
+
+local function add_visible(w: *Fanout, p: *Player)
+  for y: cint = cell(clamp(p.y - 155.0)), cell(clamp(p.y + 155.0)) do
+    for x: cint = cell(clamp(p.x - 155.0)), cell(clamp(p.x + 155.0)) do
+      local slot = cell_head[y * GRID + x]
+      while slot >= 0 do
+        local q = &players[slot]
+        if q.id ~= p.id and w.known[slot] ~= w.visit and visibility.band(q.x - p.x, q.y - p.y) >= 2 then
+          info(p, q)
+        end
+        slot = cell_next[slot]
+      end
+    end
+  end
+end
+
+local function open_segment(w: *Fanout): *Segment
+  local s = &w.packets[w.packet_count]
+  w.packet_count = w.packet_count + 1
+  s.size = 21
+  s.bytes[19], s.bytes[20] = 0, 0
+  return s
+end
+
+local function emit_reliable(w: *Fanout, p: *Player): *Segment
+  local s = open_segment(w)
+  local nrel: uint16 = 0
+  for seq: uint32 = p.acked, p.next_out - 1 do
+    local chunk = p.outgoing[seq % REL_QUEUE]
+    if seq >= p.sent or tick - chunk.last >= 5 then
+      if s.size + 6 + chunk.size > 1400 then
+        write_le(Bytes(&s.bytes[19]), nrel, 2)
+        s = open_segment(w)
+        nrel = 0
+      end
+      local b = Bytes(&s.bytes[s.size])
+      write_le(b, seq, 4)
+      write_le(Bytes(&b[4]), uint64(chunk.size), 2)
+      memcpy(Bytes(&b[6]), &chunk.bytes[0], csize(chunk.size))
+      s.size = s.size + 6 + chunk.size
+      nrel = nrel + 1
+      chunk.last = tick
+    end
+  end
+  write_le(Bytes(&s.bytes[19]), nrel, 2)
+  p.sent = p.next_out
+  return s
+end
+
+local function finish_state(b: Bytes, count: cint)
+  if count == 0 then return end
+  frame(b, 0x82, 6 + 13 * count)
+  write_le(Bytes(&b[3]), tick, 4)
+  write_le(Bytes(&b[7]), uint64(count), 2)
+end
+
+local function emit_state(w: *Fanout, p: *Player, s: *Segment): *Segment
+  local header: Bytes = nilptr
+  local count: cint = 0
+  for i: cint = 0, p.visible_size - 1 do
+    local id = p.visible[i]
+    local slot = cint(id % CAPACITY)
+    if w.known[slot] ~= w.visit or ((tick + p.id) % 4 == 0) or w.close_by[slot] then
+      if header == nilptr or s.size + 13 > 1400 then
+        finish_state(header, count)
+        if s.size + 22 > 1400 then s = open_segment(w) end
+        header = Bytes(&s.bytes[s.size])
+        s.size = s.size + 9
+        count = 0
+      end
+      memcpy(&s.bytes[s.size], &state_rows[slot][0], 13)
+      s.size = s.size + 13
+      count = count + 1
+    end
+  end
+  finish_state(header, count)
+  return s
+end
+
+local function emit_snapshot(w: *Fanout, p: *Player)
+  commit_reliable(p)
+  if p.closing then return end
+  w.packet_count = 0
+  local s = emit_state(w, p, emit_reliable(w, p))
+  if s.size + 21 > 1400 then s = open_segment(w) end
+  local b = Bytes(&s.bytes[s.size])
+  frame(b, 0x87, 18)
+  write_le(Bytes(&b[3]), tick, 4)
+  write_le(Bytes(&b[7]), p.move_seq, 4)
+  put_float(Bytes(&b[11]), p.x)
+  put_float(Bytes(&b[15]), p.y)
+  b[19], b[20] = 0, 0
+  s.size = s.size + 21
+
+  for i: cint = 0, w.packet_count - 1 do
+    local part = &w.packets[i]
+    local data = Bytes(&part.bytes[0])
+    data[0] = 5
+    write_le(Bytes(&data[1]), p.id, 4)
+    write_le(Bytes(&data[5]), p.incoming, 4)
+    write_le(Bytes(&data[9]), tick, 4)
+    write_le(Bytes(&data[13]), p.sent, 4)
+    data[17], data[18] = uint8(i), uint8(w.packet_count)
+    net_send(p.port, p.peer, data, part.size)
+  end
+end
+
+-- Each port's recipients and transmit queue have exactly one writer per tick.
+-- The world grid, identity, position and name fields are read-only until the join.
+local function replicate_port(worker: cint, port: cint)
+  local w = &fanout[worker]
+  local slot = port_head[port]
+  while slot >= 0 do
+    local p = &players[slot]
+    w.visit = w.visit + 1
+    retain_visible(w, p)
+    add_visible(w, p)
+    emit_snapshot(w, p)
+    slot = port_next[slot]
+  end
+  net_flush_port(port)
+end
+
+if net_open() ~= 0 then exit(1) end
+for i: cint = 0, CAPACITY - 1 do
+  free_slots[i], available_matches[i], available_rings[i] = CAPACITY-1-i, CAPACITY-1-i, CAPACITY-1-i
+end
+match_free, ring_free = CAPACITY, CAPACITY
+local deadline = net_now()
+while true do
+  if tick % 1200 == 0 then
+    advance_hotspot()
+    for i: cint = 0, active_count - 1 do
+      local p = &players[active[i]]
+      if p.joined then hotspot(p) end
+    end
+  end
+  local epoch = deadline // 30000000000_u64
+  for port: cint = 0, 15 do
+    -- Bound ingress per socket so continuous traffic cannot starve simulation.
+    for batch: cint = 1, 32 do
+      local n = net_read(port)
+      if n <= 0 then break end
+      for i: cint = 0, n - 1 do
+        on_packet(port, net_peer(i), net_bytes(i), net_size(i), epoch)
+      end
+      if n < 32 then break end
+    end
+  end
+  service_tables()
+  move_and_index()
+  net_fanout(replicate_port, active_count)
+  tick = tick + 1
+  deadline = deadline + TICK_NS
+  net_wait(deadline)
+end

@@ -1,4 +1,4 @@
-module meteorrelay/presence
+module hellcasino/presence
 
 go 1.25.0
 

@@ -1,0 +1,13 @@
+local visibility = @record{}
+
+-- 3 = near, 2 = inside entry radius, 1 = hysteresis band, 0 = outside.
+function visibility.band(dx: float32, dy: float32): uint8
+  local r2 = dx * dx + dy * dy
+  local band: uint8 = 0
+  if r2 <= 2500.0 then band = band + 1 end
+  if r2 <= 22500.0 then band = band + 1 end
+  if r2 <= 24025.0 then band = band + 1 end
+  return band
+end
+
+return visibility

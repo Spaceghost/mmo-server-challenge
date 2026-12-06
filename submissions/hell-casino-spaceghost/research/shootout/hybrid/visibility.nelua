@@ -1,0 +1,8 @@
+local visibility = @record{}
+local function relay_bend_band(dx: float32, dy: float32): uint8 <cimport> end
+
+function visibility.band(dx: float32, dy: float32): uint8
+  return relay_bend_band(dx, dy)
+end
+
+return visibility

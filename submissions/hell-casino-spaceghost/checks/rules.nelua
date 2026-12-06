@@ -1,0 +1,42 @@
+local poker=require 'poker'
+local tables=require 'tables'
+local board:poker.Five
+local five:poker.Five
+local freq:[9]uint32
+for a:uint8=0,47 do for b:uint8=a+1,48 do for c:uint8=b+1,49 do
+  for d:uint8=c+1,50 do for e:uint8=d+1,51 do
+    five=(@poker.Five){a,b,c,d,e}
+    local cat=poker.rank(&five,&board,true)//759375
+    freq[cat]=freq[cat]+1
+  end end
+end end end
+local expected:[9]uint32={1302540,1098240,123552,54912,10200,5108,3744,624,40}
+for i:cint=0,8 do assert(freq[i]==expected[i]) end
+-- The five board cards form a royal flush. Both Hold’em players must play the board.
+local a:poker.Five={13,14,0,0,0};local b:poker.Five={26,27,0,0,0}
+board=(@poker.Five){8,9,10,11,12}
+assert(poker.rank(&a,&board,false)==poker.rank(&b,&board,false))
+for kind:uint8=0,1 do
+  for seed:uint64=1,64 do
+    local m:tables.Match
+    tables.start(&m,kind,10,20,seed)
+    local seen:[52]boolean
+    for i:cint=0,4 do
+      for who:cint=0,1 do
+        local card=m.sides[who].cards[i];assert(not seen[card]);seen[card]=true
+      end
+      assert(not seen[m.board[i]]);seen[m.board[i]]=true
+    end
+    assert(not tables.act(&m,1-m.turn,0,0))
+    local n:cint=0
+    while m.phase~=3 do
+      if m.phase==1 then assert(tables.automate(&m,m.turn)) else
+        local hand=m.hand
+        for who:uint8=0,1 do if m.phase==2 and m.hand==hand then assert(tables.upgrade(&m,who,0,0)) end end
+      end
+      n=n+1;assert(n<160)
+    end
+    assert(m.hand>=1 and m.hand<=5)
+  end
+end
+print('All 2598960 stud hands, a shared-board tie and 128 roguelite runs passed.')

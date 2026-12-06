@@ -1,0 +1,28 @@
+-- Game decisions run on join and on accepted actions. Replication consumes
+-- the resulting state, without calling game code for each viewer.
+local game = @record{}
+
+function game.salon(draw: float64): float32
+  return float32(200 + 400 * cint(draw * 25.0))
+end
+function game.spawn_axis(salon: float32, draw: float64): float32
+  return salon + float32(24.0 * draw - 12.0)
+end
+
+function game.free_pull(roll: cint): (uint16, uint64)
+  -- The v1 RESULT ledger uses the published weights and rewards.
+  if roll >= 999 then return 5, 10000 end
+  if roll >= 990 then return 4, 1000 end
+  if roll >= 950 then return 3, 100 end
+  if roll >= 850 then return 2, 25 end
+  if roll >= 600 then return 1, 5 end
+  return 0, 1
+end
+
+global game.Wallet = @record{chips: uint32}
+function game.credit(w: *game.Wallet, value: uint32)
+  local room = 1000000_u32 - w.chips
+  if value > room then value=room end
+  w.chips=w.chips+value
+end
+return game

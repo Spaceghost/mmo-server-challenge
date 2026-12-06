@@ -10,6 +10,8 @@ import (
 	"net"
 	"net/http"
 	"regexp"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -31,6 +33,7 @@ type guest struct {
 	input  time.Time
 }
 type room struct {
+	name   string
 	guests map[uint32]*guest
 	dirty  bool
 }
@@ -46,12 +49,17 @@ type gateway struct {
 func (g *gateway) reserve(name string, pc *webrtc.PeerConnection) (*room, *guest) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	r := g.rooms[name]
-	if g.total >= g.limit || (r != nil && len(r.guests) >= seats) {
+	if g.total >= g.limit {
 		return nil, nil
 	}
+	base := name
+	r := g.rooms[name]
+	for deck := 2; r != nil && len(r.guests) >= seats; deck++ {
+		name = base + "/" + strconv.Itoa(deck)
+		r = g.rooms[name]
+	}
 	if r == nil {
-		r = &room{guests: make(map[uint32]*guest)}
+		r = &room{name: name, guests: make(map[uint32]*guest)}
 		g.rooms[name] = r
 	}
 	g.next++
@@ -71,16 +79,24 @@ func (g *gateway) remove(name string, r *room, p *guest) {
 	r.dirty = true
 	g.total--
 	if len(r.guests) == 0 {
-		delete(g.rooms, name)
+		delete(g.rooms, r.name)
 	}
 }
 
 func (g *gateway) offer(w http.ResponseWriter, req *http.Request) {
-	if req.Header.Get("Origin") != g.origin {
+	origin := req.Header.Get("Origin")
+	allowed := false
+	for _, candidate := range strings.Split(g.origin, ",") {
+		if origin != "" && strings.TrimSpace(candidate) == origin {
+			allowed = true
+			break
+		}
+	}
+	if !allowed {
 		http.Error(w, "origin", http.StatusForbidden)
 		return
 	}
-	w.Header().Set("Access-Control-Allow-Origin", g.origin)
+	w.Header().Set("Access-Control-Allow-Origin", origin)
 	w.Header().Set("Vary", "Origin")
 	if req.Method == "OPTIONS" {
 		w.Header().Set("Access-Control-Allow-Methods", "POST, OPTIONS")
