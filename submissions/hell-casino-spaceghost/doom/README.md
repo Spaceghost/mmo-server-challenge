@@ -22,6 +22,14 @@ Open the same WebRTC room link in two browsers. Turn with Q and X or drag, walk 
 
 The two-browser check uses two independent sessions. It turns each client to face the other, requires actual wall-clipped passenger sprite pixels on both screens, moves one player and checks the new position in the other browser. It fires both ways and verifies both chip racks. Give it a screenshot directory to capture each player's view. Set `REQUIRE_WEBGPU=1` to require the second client to finish a path-traced frame. [Browser check](../checks/doom-multiplayer.mjs)
 
+## Native network proof
+
+Two stock Chocolate Doom clients also ran this WAD in co-op over a private UDP connection. The native host reported player 1 of 2, the joining client player 2 of 2. Both received movement from both keyboards. Their first 68 game tics contain byte-identical two-player command streams. The recordings retain each player's camera and can be replayed with Freedoom Phase 2. This exercise uses Doom's native netcode. The MMO browser uses Nelua and the selected lobby transport. [Host recording](proof/native-belle.lmp) · [Joining player recording](proof/native-jules.lmp)
+
+```sh
+chocolate-doom -iwad /path/to/freedoom2.wad -merge web/maps/hellcasino.wad -playdemo doom/proof/native-belle.lmp
+```
+
 ## Native walkthrough and rebuilding
 
 The same PWAD loads in DSDA-Doom with Freedoom Phase 2. The multiplayer client runs in the browser. The WAD generator uses Python’s standard library and ZDBSP. The optional browser engine rebuild uses Ubuntu 24.04's Emscripten. Rebuilding the path tracer uses Node and the pinned upstream source.
