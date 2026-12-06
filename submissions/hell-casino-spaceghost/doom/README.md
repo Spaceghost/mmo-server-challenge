@@ -10,6 +10,14 @@ WebGPU-capable browsers also run James Randall’s WAD converter, texture atlas,
 
 ## Multiplayer proof
 
+Two independent browsers boarded salon 49297 on the Fedora deployment, faced each other and exchanged shots. The software view drew 3,631 wall-clipped passenger pixels and the WebGPU view drew 1,415. The second client observed the first travel 48 lobby units. Both racks finished at 100. [Recorded session measurements](proof/multiplayer.json)
+
+| Belle, Doom software renderer | Jules, WebGPU geometry with Doom sprites |
+| --- | --- |
+| ![Belle sees Jules on the Doom riverboat](proof/doom-software.jpg) | ![Jules sees Belle on the same deck](proof/webgpu-doom.jpg) |
+
+A second run was recorded from both browser windows. The left window uses the classic renderer and the right uses the path tracer. [Watch the two-player recording](https://raw.githubusercontent.com/Spaceghost/mmo-server-challenge/hellcasino/submissions/hell-casino-spaceghost/doom/proof/two-players.webm)
+
 Open the same WebRTC room link in two browsers. Turn with Q and X or drag, walk with WASD and press F to fire. The other passenger moves as a Doom sprite and sees the same hit. Both players keep their chips. The challenge build carries nearby passengers on the official bridge. The separate deployment carries lobby positions and effects on WebRTC. Table decisions always use the authoritative game connection.
 
 The two-browser check uses two independent sessions. It turns each client to face the other, requires actual wall-clipped passenger sprite pixels on both screens, moves one player and checks the new position in the other browser. It fires both ways and verifies both chip racks. Give it a screenshot directory to capture each player's view. Set `REQUIRE_WEBGPU=1` to require the second client to finish a path-traced frame. [Browser check](../checks/doom-multiplayer.mjs)

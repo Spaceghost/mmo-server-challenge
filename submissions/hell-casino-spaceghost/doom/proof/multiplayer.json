@@ -1,0 +1,51 @@
+{
+  "build": "aed64084150989ff5682a1256a8f99d3337d39dc",
+  "deployment": "Fedora tailnet, two separate Chromium contexts",
+  "map": "MAP01",
+  "clients": [
+    {
+      "room": "49297",
+      "bank": "100",
+      "mode": "Lobby online",
+      "render": "doom-software",
+      "peers": 1,
+      "pixels": 3631,
+      "frames": 80,
+      "here": {
+        "x": 533,
+        "y": 311
+      },
+      "other": {
+        "x": 460,
+        "y": 255
+      },
+      "yaw": -1.2871975511965976,
+      "headingToPeer": -1.2096979533207637
+    },
+    {
+      "room": "49297",
+      "bank": "100",
+      "mode": "Lobby online",
+      "render": "webgpu-doom-pathtracer",
+      "peers": 1,
+      "pixels": 1415,
+      "frames": 15,
+      "here": {
+        "x": 460,
+        "y": 255
+      },
+      "other": {
+        "x": 533,
+        "y": 311
+      },
+      "yaw": 1.8328024488034023,
+      "headingToPeer": 1.9318947002690294
+    }
+  ],
+  "movementObserved": 48.083261120685236,
+  "twoWayShots": true,
+  "finalRacks": [
+    "100",
+    "100"
+  ]
+}
