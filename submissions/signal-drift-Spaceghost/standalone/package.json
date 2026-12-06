@@ -1,0 +1,7 @@
+{
+  "name": "moon-casino-gateways",
+  "private": true,
+  "type": "module",
+  "scripts": {"start": "node build/game.mjs", "location": "node build/location.mjs"},
+  "dependencies": {"node-datachannel": "0.33.7", "ws": "8.23.1"}
+}
