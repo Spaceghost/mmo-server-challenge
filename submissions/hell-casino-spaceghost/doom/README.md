@@ -4,13 +4,17 @@ The gangway opens on a gilded passenger cabin lit by seven chandeliers. The orig
 
 ## Walking between II and III
 
+| The boarding screen | The promenade overlooking the river |
+| --- | --- |
+| ![The packet taking passengers under a harvest moon](proof/boarding.jpg) | ![The moonlit Mississippi beyond the rail](proof/moonlight-promenade.jpg) |
+
 The new map has 29,325,312 square Doom units of walkable deck. The previous map had 1,844,088, excluding its raised tables. The same brass numbers frame both ends of the walk. Stock Doom joins its two stairwells with repeatable tagged line teleports. The hosted gateway preserves the passenger’s direction and position across the matching thresholds and tracks which crossing they took. Friends who take the same stairs see each other. The shared URL includes their landing. In scored mode the staircases meet at the boundaries of adjacent salons in the official finite world.
 
 The four invitations on the purser’s card open a separate exploration run. Six hosts offer distinct bargains. Three seals get a passenger through Cabin Zero’s trunk. A favor applies once to the next house game. The server validates every choice and revision, keeps the lamp and seals, and redeems the favor separately from duels and tournaments. [Passage rules](../voyage.nelua) · [Walk and redeem check](../checks/passage.mjs) · [Two-passenger staircase check](../checks/staircase.mjs)
 
 ## The browser engine
 
-DoomGeneric runs the original Doom 1.9 BSP, wall, plane, clipping, sprite and automap code in WebAssembly. Its render buffer is 640 × 400. Visplane spans use sixteen-bit screen coordinates. On WebGPU devices, James Randall’s WAD converter, BVH, path tracer, temporal filter and denoiser draw the same architecture at up to 1440 × 900. Software WebGPU adapters use a smaller buffer. Doom draws the masked passengers, hands, coins, cards and sky in both views. The browser fetches game assets from the static bridge once the passenger boards. The title art also supplies a native TITLEPIC. [DoomGeneric source](https://github.com/ozkl/doomgeneric/tree/e257a09527062bfb986b6e5e0780839b6cbd5b71) · [Doom platform](engine/) · [Pinned path tracer](https://github.com/JamesRandall/webgpu-doom-pathtracer/tree/85afcdccfcb2779433e12df4b807d776fd7a4eb0) · [Renderer integration](pathtracer/)
+DoomGeneric runs the original Doom 1.9 BSP, wall, plane, clipping, sprite and automap code in WebAssembly. Its render buffer is 640 × 400. Visplane spans use sixteen-bit screen coordinates. On WebGPU devices, James Randall’s WAD converter, BVH, path tracer, temporal filter and denoiser draw the same architecture. The chandeliers and deck lamps emit light. WAD sector lighting fills the covered saloons. Modern adapters can render up to 1440 × 900. Older NVIDIA adapters use a 640 × 400 budget and copy the finished GPU frame to the canvas. Software WebGPU uses up to 384 × 240. Doom draws the masked passengers, hands, coins, cards and sky in both views. The browser fetches game assets from the static bridge once the passenger boards. The title art also supplies a native TITLEPIC. [DoomGeneric source](https://github.com/ozkl/doomgeneric/tree/e257a09527062bfb986b6e5e0780839b6cbd5b71) · [Doom platform](engine/) · [Pinned path tracer](https://github.com/JamesRandall/webgpu-doom-pathtracer/tree/85afcdccfcb2779433e12df4b807d776fd7a4eb0) · [Renderer integration](pathtracer/)
 
 ## Multiplayer proof
 

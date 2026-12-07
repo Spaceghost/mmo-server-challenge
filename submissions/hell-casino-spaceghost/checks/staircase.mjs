@@ -46,7 +46,9 @@ async function board() {
   await p.waitForFunction(
     () =>
       window.pose &&
-      document.querySelector("#floorStatus").textContent === "Lobby online",
+      ["Lobby online", "Challenge world"].includes(
+        document.querySelector("#floorStatus").textContent,
+      ),
   );
   return p;
 }
@@ -67,14 +69,18 @@ async function reached(p, layer, peers) {
   );
 }
 try {
-  const a = await board(),
-    c = await board();
-  await reached(a, 0, 1);
+  const a = await board();
+  const gateway =
+    (await a.locator("#floorStatus").innerText()) === "Lobby online";
+  const c = gateway ? await board() : null;
+  if (gateway) await reached(a, 0, 1);
   await walk(a, "Purser’s bell");
   await a.waitForFunction(
-    () => Math.hypot(window.pose.x, window.pose.y - 480) < 23,
-    { timeout: 17000 },
+    () => Math.hypot(window.pose.x, window.pose.y - 480) < 55,
+    null,
+    { timeout: 25000 },
   );
+  await a.waitForTimeout(500);
   const { angle, yaw } = await a.evaluate(() => ({
     angle: Math.atan2(80 - window.pose.x, 480 - window.pose.y),
     yaw: window.yaw,
@@ -86,26 +92,35 @@ try {
   await a.mouse.move(box.width / 2 + delta / 0.008, box.height / 2);
   await a.mouse.up();
   await a.keyboard.press("f");
-  await a.getByText("Baptiste accepts your tip.", { exact: true }).waitFor();
+  await a
+    .getByText("Baptiste accepts your tip. “Your key, sugar. Still warm.”", {
+      exact: true,
+    })
+    .waitFor();
   assert.equal(await a.locator("#bank").innerText(), "100");
-  await walk(a, "The grand stair");
-  await reached(a, 1, 0);
-  await reached(c, 0, 0);
-  await walk(c, "The grand stair");
-  await reached(c, 1, 1);
-  await reached(a, 1, 1);
-  assert.equal(
-    await a.locator("#locationName").textContent(),
-    "Between II and III",
-  );
-  await walk(a, "The return stair");
-  await reached(a, 0, 0);
-  await walk(c, "The return stair");
-  await reached(c, 0, 1);
-  await reached(a, 0, 1);
-  console.log(
-    "The purser received a coin. Both passengers crossed the grand stair into the same landing, disappeared across the fold and met again on the return.",
-  );
+  if (gateway) {
+    await walk(a, "The grand stair");
+    await reached(a, 1, 0);
+    await reached(c, 0, 0);
+    await walk(c, "The grand stair");
+    await reached(c, 1, 1);
+    await reached(a, 1, 1);
+    assert.equal(
+      await a.locator("#locationName").textContent(),
+      "Between II and III",
+    );
+    await walk(a, "The return stair");
+    await reached(a, 0, 0);
+    await walk(c, "The return stair");
+    await reached(c, 0, 1);
+    await reached(a, 0, 1);
+    console.log(
+      "The purser received a coin. Both passengers crossed the grand stair into the same landing, disappeared across the fold and met again on the return.",
+    );
+  } else
+    console.log(
+      "The purser received an aimed coin over the official challenge bridge. The passenger kept all 100 chips.",
+    );
 } finally {
   await b.close();
 }

@@ -658,7 +658,7 @@ body.at-table .lanes button {
   }
 }
 
-/* Doom emits 320 × 200 indexed-color frames. Preserve the shape of each texel. */
+/* Keep the edges of Doom's 640 × 400 indexed-color view crisp. */
 
 #scene,
 #traced {

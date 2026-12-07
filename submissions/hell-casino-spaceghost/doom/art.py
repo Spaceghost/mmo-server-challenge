@@ -52,12 +52,32 @@ def panel(label,field):
         data.extend(pixels[y*w+x] for y in range(h));data.extend((0,255))
     return bytes(data)
 
+def table_apron(leather):
+    p = Picture(128, 128)
+    for y in range(128):
+        band = y % 32
+        for x in range(128):
+            seam = (x + band) % 16 == 0 or (x - band) % 16 == 0
+            if band < 3:
+                ink = (69, 163, 68)[band]
+            elif band < 19:
+                ink = leather + (2 if seam else (x * 7 + y * 17) % 11 == 0)
+            else:
+                ink = 73 + (x // 23 + y // 3 + (x * y // 211)) % 4
+            p.rows[y][x] = ink
+        if band == 11:
+            for x in range(11, 128, 16):
+                p.rect(x, y, 2, 1, 163)
+    return p.patch()
+
+
 def wall_lumps():
-    # These are names of stock Doom II picture slots, not images from the IWAD.
-    # Replacing the four individual patches leaves the IWAD's PNAMES table intact.
-    slots=['WALL52_1','WALL53_1','WALL54_1','WALL55_1']
-    designs=[('HELL|CASINO',125),('HOLD EM|KEEP',123),('FIVE CARD|FRONT',182),('MIRROR',155)]
-    return [('P_START',b'')]+[(slot,panel(*design)) for slot,design in zip(slots,designs)]+[('P_END',b'')]
+    # Stock Doom II patch names preserve the IWAD's PNAMES table.
+    return [
+        ('P_START', b''), ('WALL52_1', panel('HELL|CASINO', 125)),
+        ('WALL53_1', table_apron(123)), ('WALL54_1', table_apron(181)),
+        ('WALL55_1', panel('MIRROR', 155)), ('P_END', b''),
+    ]
 
 # Doom picture posts keep the background transparent around actors and cards.
 class Picture:

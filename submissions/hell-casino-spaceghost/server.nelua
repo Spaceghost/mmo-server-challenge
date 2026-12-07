@@ -200,9 +200,46 @@ local function on_promenade(p: *Player): boolean
   return p.table_slot == 0 and p.circuit == 0
 end
 
+-- Bake the same WAD roster used by the location gateway into the scored binary.
+## local crewfile = assert(io.open('presence/staff.bin', 'rb'))
+## local crew = assert(crewfile:read('*a')); crewfile:close()
+local crew_positions: string <const> = #[crew]#
+local FIRST_STAFF <comptime> = 0xffff0000_u32
+local function is_staff(id: uint32): boolean
+  return id >= FIRST_STAFF and id - FIRST_STAFF < #[#crew // 4]#
+end
+
+local function salon_offset(x: float32): float32
+  local salon = cint(x / 400)
+  if salon > 24 then salon = 24 end
+  return x - (salon * 400 + 200)
+end
+
+-- Match the scored world's deck projection in web/coordinates.js.
+local function deck_axis(value: float32, rate: float32, edge: float32): float32
+  local distance = value
+  if distance < 0 then distance = -distance end
+  if distance <= 80 then return value * rate end
+  local out = 80 * rate + (distance - 80) * (edge - 80 * rate) / 120
+  if value < 0 then return -out end
+  return out
+end
+
+local function staff_near(p: *Player, id: uint32): boolean
+  local i = cint(id - FIRST_STAFF) * 4
+  local sx = int16(read_le(Bytes(&crew_positions.data[i]), 2))
+  local sy = int16(read_le(Bytes(&crew_positions.data[i + 2]), 2))
+  local y = salon_offset(p.y)
+  local edge: float32 = 3579
+  if y < 0 then edge = 3909 end
+  local dx = deck_axis(salon_offset(p.x), 5.65_f32, 2700) - sx
+  local dy = -165 - deck_axis(y, 2.2_f32, edge) - sy
+  return dx * dx + dy * dy <= 320 * 320
+end
+
 local function tip_guest(p: *Player, target_id: uint32)
-  if target_id>=0xffff0000_u32 and target_id<0xffff000c_u32 then
-    if not on_promenade(p) or p.pop_from~=0 or (p.popped and tick-p.last_pop<8) then return end
+  if is_staff(target_id) then
+    if not on_promenade(p) or p.pop_from~=0 or (p.popped and tick-p.last_pop<8) or not staff_near(p, target_id) then return end
     p.popped,p.last_pop,p.pop_from,p.pop_to=true,tick,p.id,target_id
     return
   end
@@ -845,7 +882,8 @@ local function emit_snapshot(w: *Fanout, p: *Player)
   if p.pop_from ~= 0 then
     -- Seating can change after the request and before this tick is sent.
     local a, z = &players[p.pop_from % CAPACITY], &players[p.pop_to % CAPACITY]
-    if a.id == p.pop_from and z.id == p.pop_to and on_promenade(a) and on_promenade(z) then
+    local available = is_staff(p.pop_to) or (z.id == p.pop_to and on_promenade(z))
+    if a.id == p.pop_from and on_promenade(a) and available then
       if s.size + 15 > 1400 then s = open_segment(w) end
       local event = Bytes(&s.bytes[s.size])
       frame(event, 0xA5, 12)

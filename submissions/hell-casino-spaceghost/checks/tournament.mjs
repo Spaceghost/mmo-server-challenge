@@ -110,31 +110,31 @@ for (const kind of [0, 1]) {
       () => party.every((p) => p.chips === 100),
       "four welcome wallets",
     );
-    let shooter, target;
+    let tipper, target;
     await until(() => {
-      shooter = party.find((p) => party.some((q) => p.known.has(q.id)));
-      target = party.find((q) => shooter?.known.has(q.id));
+      tipper = party.find((p) => party.some((q) => p.known.has(q.id)));
+      target = party.find((q) => tipper?.known.has(q.id));
       return target;
     }, "two nearby passengers");
-    shooter.pop(target.id);
-    shooter.pop(target.id);
+    tipper.pop(target.id);
+    tipper.pop(target.id);
     await until(
-      () => shooter.pops.length && target.pops.length,
+      () => tipper.pops.length && target.pops.length,
       "confetti reached both passengers",
     );
     await delay(250);
-    assert.deepEqual(shooter.pops, target.pops);
-    assert.deepEqual(shooter.pops[0].slice(0, 2), [shooter.id, target.id]);
+    assert.deepEqual(tipper.pops, target.pops);
+    assert.deepEqual(tipper.pops[0].slice(0, 2), [tipper.id, target.id]);
     for (const p of party) {
-      assert.equal(p.pops.length, p === shooter || p === target ? 1 : 0);
+      assert.equal(p.pops.length, p === tipper || p === target ? 1 : 0);
       assert.equal(p.chips, 100);
     }
     for (const p of party) p.cmd(3, kind);
     await until(() => party.every((p) => p.state?.leg === 1), "two semifinals");
     await delay(1100);
-    shooter.pop(target.id);
+    tipper.pop(target.id);
     await delay(180);
-    assert.equal(shooter.pops.length, 1);
+    assert.equal(tipper.pops.length, 1);
     assert.equal(target.pops.length, 1);
     for (const p of party) {
       assert.equal(p.chips, 75);

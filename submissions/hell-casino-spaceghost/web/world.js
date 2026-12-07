@@ -61,7 +61,7 @@ export async function createWorld(canvas, interact) {
     last = 0,
     tickTime = 0;
   let frames = 0,
-    firing = 0,
+    localTips = 0,
     bursts = 0,
     slotSerial = 0,
     pointer = null,
@@ -106,8 +106,16 @@ export async function createWorld(canvas, interact) {
     navigator.gpu &&
     new URL(location.href).searchParams.get("renderer") !== "classic"
   ) {
+    const fixtures = deck.map.things
+      .filter((t) => t.type === 59 || t.type === 2028)
+      .map((t) => {
+        const sector = deck.sectorAt(t.x / scale, -t.y / scale);
+        const height =
+          t.type === 59 ? sector.ceilingHeight - 115 : sector.floorHeight + 46;
+        return { x: t.x / 64, y: height / 64, z: t.y / 64 };
+      });
     import("./doom/pathtracer.js")
-      .then((m) => m.traceDeck(traced, iwad, camera(), classic))
+      .then((m) => m.traceDeck(traced, iwad, camera(), classic, fixtures))
       .then((r) => {
         if (r) {
           gpu = r;
@@ -265,7 +273,7 @@ export async function createWorld(canvas, interact) {
       to = mapPosition(e.to),
       local = e.actor === floor?.own;
     doom._casino_toss(from.x, from.y, to.x, to.y, Number(local));
-    if (local) canvas.dataset.tips = String(++firing);
+    if (local) canvas.dataset.tips = String(++localTips);
     canvas.dataset.coins = String(++bursts);
     report(local ? 0.075 : 0.035);
   }

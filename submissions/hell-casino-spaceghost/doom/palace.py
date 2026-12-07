@@ -312,23 +312,83 @@ def palace():
     # Roster shares its native Doom coordinates with the coin targeting code.
     p.staff = []
     roster = [
-        (-320, 144, 35, "Lucien, maître d’hôtel"),
-        (320, 144, 35, "Etienne, table steward"),
-        (80, 480, 31, "Baptiste, the purser"),
-        (-1800, 1040, 32, "Madame Celeste"),
-        (-1730, -1000, 32, "Madame Celeste"),
-        (1740, 960, 31, "Beau, the conservatory porter"),
-        (1790, -1090, 33, "Augustin, silver service"),
-        (110, -2390, 31, "Baptiste, the engineer"),
-        (110, 3072, 35, "The soundings master"),
-        (-864, -1800, 33, "The midnight valet"),
-        (1256, 3100, 33, "Augustin, promenade service"),
-        (130, 3632, 31, "The landing porter"),
+        (
+            -320,
+            144,
+            35,
+            "Lucien, maître d’hôtel",
+            "I had the felt brushed for you, darlin’.",
+        ),
+        (
+            320,
+            144,
+            35,
+            "Etienne, table steward",
+            "Your usual chair. Mind the loose tooth in the arm.",
+        ),
+        (80, 480, 31, "Baptiste, the purser", "Your key, sugar. Still warm."),
+        (
+            -1800,
+            1040,
+            32,
+            "Madame Celeste",
+            "The piano plays beautifully since we buried the pianist.",
+        ),
+        (
+            -1730,
+            -1000,
+            32,
+            "Madame Celeste",
+            "Oh, I know your face. We’ve had it framed.",
+        ),
+        (
+            1740,
+            960,
+            31,
+            "Beau, the conservatory porter",
+            "The magnolias only open after the dinner bell.",
+        ),
+        (
+            1790,
+            -1090,
+            33,
+            "Augustin, silver service",
+            "How kind. I’ll lay one more place.",
+        ),
+        (
+            110,
+            -2390,
+            31,
+            "Baptiste, the engineer",
+            "She draws hardly any water for a boat this deep.",
+        ),
+        (110, 3072, 35, "The soundings master", "Still no bottom, sweetheart."),
+        (
+            -864,
+            -1800,
+            33,
+            "The midnight valet",
+            "I pressed your things while you were away.",
+        ),
+        (
+            1256,
+            3100,
+            33,
+            "Augustin, promenade service",
+            "Take my wrap. The river knows a chill.",
+        ),
+        (
+            130,
+            3632,
+            31,
+            "The landing porter",
+            "Third floor, darlin’. Just one more flight.",
+        ),
     ]
     p.things = [t for t in p.things if t[3] != 35]
-    for x, y, kind, title in roster:
+    for x, y, kind, title, thanks in roster:
         p.thing(x, y, kind, 270)
-        p.staff.append(dict(x=x, y=y, name=title))
+        p.staff.append(dict(x=x, y=y, name=title, thanks=thanks))
     return p
 
 

@@ -497,7 +497,10 @@ function showPop(actor, hit) {
   if (staff) {
     to = { x: staff.x / deck.units, z: -staff.y / deck.units };
     if (actor === own)
-      popStatus.textContent = staff.name.split(",")[0] + " accepts your tip.";
+      popStatus.textContent =
+        staff.name.split(",")[0] +
+        " accepts your tip." +
+        (staff.thanks ? " “" + staff.thanks + "”" : "");
   } else {
     const guest = hit === own ? position() : people.get(hit);
     if (!guest) return;

@@ -28,13 +28,12 @@ async function board(url, name) {
     // Observe the real browser transports while leaving game messages untouched.
     window.gameTraffic = { aims: [], uses: 0, moves: 0, deals: 0, joins: 0 };
     document.addEventListener("world:floor", ({ detail }) => {
+      window.floorIdentity = detail.own;
       window.lastFloorPosition = detail.self;
-      const peer = Array.from(detail.people).find(
-        ([id, q]) => id !== detail.own && Number.isFinite(q.x),
-      );
-      if (peer && detail.self) {
+      const peer = detail.people.get(window.companion);
+      if (peer && Number.isFinite(peer.x) && detail.self) {
         const a = detail.project(detail.self, detail.self),
-          b = detail.project(peer[1], detail.self);
+          b = detail.project(peer, detail.self);
         window.tipHeading = Math.atan2(b.x - a.x, a.z - b.z);
       }
     });
@@ -160,8 +159,15 @@ try {
         );
         assert.equal(await a.evaluate(() => window.gameTraffic.joins), 1);
       }
-      for (const p of [a, b]) {
+      for (const [p, friend] of [
+        [a, b],
+        [b, a],
+      ]) {
         await p.bringToFront();
+        const companion = await friend.evaluate(() => window.floorIdentity);
+        await p.evaluate((id) => {
+          window.companion = id;
+        }, companion);
         await p.waitForFunction(() => Number.isFinite(window.tipHeading));
         const delta = await p.evaluate(() =>
           Math.atan2(
