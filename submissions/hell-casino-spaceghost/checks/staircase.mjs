@@ -91,7 +91,7 @@ try {
   await a.mouse.down();
   await a.mouse.move(box.width / 2 + delta / 0.008, box.height / 2);
   await a.mouse.up();
-  await a.keyboard.press("f");
+  await a.mouse.click(box.x + box.width / 2, box.y + box.height * 0.57);
   await a
     .getByText("Baptiste accepts your tip. “Your key, sugar. Still warm.”", {
       exact: true,

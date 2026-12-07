@@ -165,7 +165,8 @@ try {
     [b, a],
   ]) {
     await p.bringToFront();
-    await p.keyboard.press("f");
+    await p.locator("#scene").focus();
+    await p.keyboard.press(p === a ? "Space" : "f");
     await other.waitForFunction(
       () =>
         document.getElementById("popStatus").textContent.includes("tipped you"),
@@ -181,6 +182,21 @@ try {
       quality: 88,
     });
   }
+  const coinFlights = await Promise.all(
+    [a, b].map(async (p) => {
+      await p.waitForFunction(
+        () => +document.querySelector("#scene").dataset.coins >= 2,
+      );
+      return p.locator("#scene").evaluate((scene) => ({
+        seen: +scene.dataset.coins,
+        thrown: +scene.dataset.tips,
+      }));
+    }),
+  );
+  for (const passenger of coinFlights) {
+    assert.equal(passenger.seen, 2);
+    assert.equal(passenger.thrown, 1);
+  }
   console.log(
     JSON.stringify(
       {
@@ -192,6 +208,7 @@ try {
           start.here.y - first.here.y,
         ),
         twoWayTips: true,
+        coinFlights,
         finalRacks: [(await read(a)).bank, (await read(b)).bank],
       },
       null,

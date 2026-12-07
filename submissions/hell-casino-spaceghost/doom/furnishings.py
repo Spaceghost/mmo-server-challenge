@@ -246,16 +246,15 @@ def staff():
 def tip_art():
     result = []
     for i in range(4):
-        p = Picture(16, 16)
-        rx = (6, 4, 2, 5)[i]
-        for y in range(16):
-            for x in range(16):
-                d = ((x - 8) / rx) ** 2 + ((y - 8) / 7) ** 2
+        p = Picture(7, 8)
+        rx = (3.2, 2.2, 0.8, 2.4)[i]
+        for y in range(8):
+            for x in range(7):
+                d = ((x - 3) / rx) ** 2 + ((y - 3.5) / 3.7) ** 2
                 if d <= 1:
-                    p.rows[y][x] = 162 if d > 0.67 else 164 if x < 8 else 163
-        p.rect(7, 5, 2, 6, 52)
-        p.rect(5, 3, 2, 2, 80)
-        result.append(("PUFF" + "ABCD"[i] + "0", p.patch(8, 8)))
+                    p.rows[y][x] = 162 if d > 0.67 else 164 if x < 3 else 163
+        p.rect(3, 2, 1, 4, 52)
+        result.append(("PUFF" + "ABCD"[i] + "0", p.patch(3, 4)))
     for i in range(2):
         result.append(
             ("HCHAND" + str(i), indexed_picture("tipping-glove.idx", 160, 136, i))

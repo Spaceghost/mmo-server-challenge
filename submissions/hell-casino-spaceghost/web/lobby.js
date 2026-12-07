@@ -475,6 +475,7 @@ export function tryTip(id = pickTip() ?? 0) {
     emit("world:pop", {
       actor: own,
       from,
+      ground: true,
       to: { x: from.x + Math.sin(yaw) * 4, z: from.z - Math.cos(yaw) * 4 },
     });
     popStatus.textContent = "Your coin rings on the deck.";

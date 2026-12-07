@@ -272,7 +272,14 @@ export async function createWorld(canvas, interact) {
     const from = mapPosition(e.from),
       to = mapPosition(e.to),
       local = e.actor === floor?.own;
-    doom._casino_toss(from.x, from.y, to.x, to.y, Number(local));
+    doom._casino_toss(
+      from.x,
+      from.y,
+      to.x,
+      to.y,
+      Number(local),
+      Number(!!e.ground),
+    );
     if (local) canvas.dataset.tips = String(++localTips);
     canvas.dataset.coins = String(++bursts);
     report(local ? 0.075 : 0.035);

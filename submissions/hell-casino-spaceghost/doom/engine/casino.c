@@ -155,26 +155,47 @@ API void casino_peer(int slot, int x, int y, int active, unsigned int color) {
         locate(mo, x, y);
     } else if (mo->state >= &states[S_PLAY_RUN1] && mo->state <= &states[S_PLAY_RUN4]) P_SetMobjState(mo, S_PLAY);
 }
-struct coin { mobj_t *mo; int ax,ay,bx,by,age; };
+enum { COIN_TICS = 17 };
+struct coin { mobj_t *mo; int ax, ay, bx, by, age, end_height; };
 static struct coin coins[16];
 static unsigned next_coin;
-API void casino_toss(int ax,int ay,int bx,int by,int local) {
-    if(gamestate!=GS_LEVEL)return;
-    if(local)hand_tics=9;
-    struct coin *c=&coins[next_coin++%16];
-    if(c->mo)P_RemoveMobj(c->mo);
-    c->ax=ax;c->ay=ay;c->bx=bx;c->by=by;c->age=0;
-    c->mo=P_SpawnMobj(ax*FRACUNIT,ay*FRACUNIT,ONFLOORZ,MT_PUFF);
-    c->mo->flags|=MF_NOGRAVITY;c->mo->tics=-1;
+API void casino_toss(int ax, int ay, int bx, int by, int local, int ground) {
+    if (gamestate != GS_LEVEL) return;
+    double dx = bx - ax, dy = by - ay, distance = hypot(dx, dy);
+    if (distance < 1) return;
+    if (local) hand_tics = 9;
+    struct coin *c = &coins[next_coin++ % 16];
+    if (c->mo) P_RemoveMobj(c->mo);
+
+    // Start at the extended right hand. A close recipient shortens the reach.
+    double forward = fmin(30.0, distance * 0.35);
+    double right = fmin(14.0, distance * 0.2);
+    c->ax = ax + lround((dx * forward + dy * right) / distance);
+    c->ay = ay + lround((dy * forward - dx * right) / distance);
+    c->bx = bx;
+    c->by = by;
+    c->age = 0;
+    c->end_height = ground ? 2 : 39;
+    c->mo = P_SpawnMobj(c->ax * FRACUNIT, c->ay * FRACUNIT, ONFLOORZ, MT_PUFF);
+    c->mo->z += 27 * FRACUNIT;
+    c->mo->flags |= MF_NOGRAVITY;
+    c->mo->tics = -1;
 }
 void casino_advance_coins(void) {
-    for(unsigned i=0;i<16;i++){
-        struct coin *c=&coins[i];if(!c->mo)continue;
-        if(++c->age>17){P_RemoveMobj(c->mo);c->mo=NULL;continue;}
-        int t=c->age;
-        locate(c->mo,c->ax+(c->bx-c->ax)*t/17,c->ay+(c->by-c->ay)*t/17);
-        c->mo->z=c->mo->subsector->sector->floorheight+(29+4*t*(17-t)/7)*FRACUNIT;
-        c->mo->frame=(t/2)%4 | FF_FULLBRIGHT;
+    for (unsigned i = 0; i < 16; i++) {
+        struct coin *c = &coins[i];
+        if (!c->mo) continue;
+        int t = ++c->age;
+        if (t > COIN_TICS) {
+            P_RemoveMobj(c->mo);
+            c->mo = NULL;
+            continue;
+        }
+        locate(c->mo, c->ax + (c->bx - c->ax) * t / COIN_TICS,
+                      c->ay + (c->by - c->ay) * t / COIN_TICS);
+        int height = 27 + (c->end_height - 27) * t / COIN_TICS + t * (COIN_TICS - t) / 4;
+        c->mo->z = c->mo->subsector->sector->floorheight + height * FRACUNIT;
+        c->mo->frame = (t / 2) % 4 | FF_FULLBRIGHT;
     }
 }
 API void casino_map(int open) {
