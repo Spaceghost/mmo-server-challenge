@@ -21,6 +21,23 @@ const small = new WadParser(
 const full = new WadParser(
   file.buffer.slice(file.byteOffset, file.byteOffset + file.byteLength),
 );
+for (const [name, source] of [
+  ["M_DOOM", "menu-logo.lmp"],
+  ...Array.from({ length: 3 }, (_, i) => [
+    "DEMO" + (i + 1),
+    "demos/salon" + (i + 1) + ".lmp",
+  ]),
+]) {
+  const d = full.getLumpData(full.getLumpByName(name));
+  const expected = await readFile(
+    new URL("../doom/" + source, import.meta.url),
+  );
+  assert.deepEqual(
+    Buffer.from(d.buffer, d.byteOffset, d.byteLength),
+    expected,
+    name + " is packed into the PWAD",
+  );
+}
 for (const name of ["HCNAV", "HCPLACES", "HCSTAFF"]) {
   const bytes = (wad) => {
     const d = wad.getLumpData(wad.getLumpByName(name));

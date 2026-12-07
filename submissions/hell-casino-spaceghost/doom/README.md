@@ -4,9 +4,9 @@ The gangway opens on a gilded passenger cabin lit by seven chandeliers. The orig
 
 ## Walking between II and III
 
-| The boarding screen | The promenade overlooking the river |
+| The Doom menu | The promenade overlooking the river |
 | --- | --- |
-| ![The packet taking passengers under a harvest moon](proof/boarding.jpg) | ![The moonlit Mississippi beyond the rail on the earlier deck](proof/moonlight-promenade.jpg) |
+| ![The skull cursor on New Game over the moving grand saloon](proof/boarding.jpg) | ![The moonlit Mississippi beyond the rail on the earlier deck](proof/moonlight-promenade.jpg) |
 
 The navigation grid covers 29,276,160 square Doom units of walkable deck. The original compact casino had 1,844,088, excluding its raised tables. The same brass numbers frame both ends of the walk. Stock Doom joins its two stairwells with repeatable tagged line teleports. The hosted gateway preserves the passenger’s direction and position across the matching thresholds and tracks which crossing they took. Friends who take the same stairs see each other. The shared URL includes their landing. In scored mode the staircases meet at the boundaries of adjacent salons in the official finite world.
 
@@ -14,19 +14,29 @@ The four invitations on the purser’s card open a separate exploration run. Six
 
 ## The browser engine
 
-DoomGeneric runs the original Doom 1.9 BSP, wall, plane, clipping, sprite and automap code in WebAssembly. The simulation advances at 35 Hz. Each visible browser frame samples the player camera and draws directly into a reusable 640 × 400 RGBA buffer. The masked sprite pass runs when compositing the path tracer. Visplane spans use sixteen-bit screen coordinates. On WebGPU devices, James Randall’s WAD converter, BVH, path tracer, temporal filter and denoiser draw the same architecture. The chandeliers and deck lamps emit light. WAD sector lighting fills the covered saloons. Modern adapters can render up to 1440 × 900. Older NVIDIA adapters use a 640 × 400 budget and copy the finished GPU frame to the canvas. Automatic mode uses classic Doom on software adapters and switches back to it if a hardware tracer repeatedly misses 42 ms. Add `?renderer=classic` to select Doom or `?renderer=webgpu` to explicitly request the tracer, including its 384 × 240 software budget. Doom draws the masked passengers, hands, coins and sky. Lightweight dealt cards and lane miniatures present the live poker state. The immediate blackjack seat loads a 7.5 KiB register with the exact HCPLACES, HCSTAFF and HCNAV lumps. The full level, WASM engine, Freedoom resources and tracer are fetched when you walk the promenade. The title art also supplies a native TITLEPIC. [DoomGeneric source](https://github.com/ozkl/doomgeneric/tree/e257a09527062bfb986b6e5e0780839b6cbd5b71) · [Doom platform](engine/) · [Pinned path tracer](https://github.com/JamesRandall/webgpu-doom-pathtracer/tree/85afcdccfcb2779433e12df4b807d776fd7a4eb0) · [Renderer integration](pathtracer/)
+DoomGeneric runs the original Doom 1.9 BSP, wall, plane, clipping, sprite and automap code in WebAssembly. The simulation advances at 35 Hz. Each visible browser frame samples the player camera and draws directly into a reusable 640 × 400 RGBA buffer. The masked sprite pass runs when compositing the path tracer. Visplane spans use sixteen-bit screen coordinates. On WebGPU devices, James Randall’s WAD converter, BVH, path tracer, temporal filter and denoiser draw the same architecture. The chandeliers and deck lamps emit light. WAD sector lighting fills the covered saloons. Modern adapters can render up to 1440 × 900. Older NVIDIA adapters use a 640 × 400 budget and copy the finished GPU frame to the canvas. Automatic mode uses classic Doom on software adapters and switches back to it if a hardware tracer repeatedly misses 42 ms. Add `?renderer=classic` to select Doom or `?renderer=webgpu` to explicitly request the tracer, including its 384 × 240 software budget. Doom draws the masked passengers, hands, coins and sky. Lightweight dealt cards and lane miniatures present the live poker state. Boarding loads a 7.5 KiB register with the exact HCPLACES, HCSTAFF and HCNAV lumps. The full level, WASM engine and Freedoom resources load when the passenger chooses New Game. [DoomGeneric source](https://github.com/ozkl/doomgeneric/tree/e257a09527062bfb986b6e5e0780839b6cbd5b71) · [Doom platform](engine/) · [Pinned path tracer](https://github.com/JamesRandall/webgpu-doom-pathtracer/tree/85afcdccfcb2779433e12df4b807d776fd7a4eb0) · [Renderer integration](pathtracer/)
 
 To compare automatic selection across builds, run the same scripted forward walk and poker seat in a 1000 × 625 Chromium viewport. The check counts actual canvas presentations and measures the 95th percentile of nontrivial JavaScript frame callbacks during the walk and one settling interval. The WebRTC gateway covers 400 Doom units per second on a straight, unobstructed course. [Frame sampling script](../checks/frame-pacing.mjs)
 
+## The Doom menu and demo loop
+
+The skull cursor, red lettering and switch sounds come from Freedoom Phase 2 v0.13.0. The brass Hell Casino wordmark also replaces the native M_DOOM patch. The browser film was recorded with two real clients on the WebRTC deployment. It follows a passenger tipping Baptiste, meeting another guest, visiting the moonlight promenade and playing stud. The static bridge serves the film. Choosing **New Game** opens the multiplayer connection. **Watch Demo** and twenty seconds of inactivity reveal the full view. Any key or a tap brings the menu back. Options can pause the background demo or mute sound effects. Reduced-motion and data-saving preferences start with a still frame. [Watch the recorded demo](../web/art/menu/riverboat-demo.mp4) · [Rebuild the patches and sounds](menu_art.py) · [Freedoom asset license](../web/doom/freedoom-LICENSE.txt)
+
+The PWAD has three native Doom 1.9 input recordings made in MAP01. Launch Chocolate Doom without a warp command to see the packet painting and the demo cycle. The three recordings replay for 364, 324 and 319 game tics. [Native demo inputs](demos/) · [Original packet painting](../web/art/river-packet.webp)
+
+```sh
+chocolate-doom -iwad /path/to/freedoom2.wad -merge web/maps/hellcasino.wad -deh doom/tipping.deh
+```
+
 ## Celeste’s salon
 
-Fireflies rise around the boarding lamps. Inside MAP01, animated gas flames flank two stained-glass transoms depicting the night packet and herons. At Celeste’s felt the brass stake grows by one chip for every five play chips on the table. New cards slide in from the shoe. Poker has moving paddleboats and chip fortresses that react to real lane damage. The register opens as the purser’s bound book and stamps respond to the passage ledger. Reduced-motion preferences suppress the ornamental movement. The passenger guides include the table sound setting.
+Inside MAP01, animated gas flames flank two stained-glass transoms depicting the night packet and herons. At Celeste’s felt the brass stake grows by one chip for every five play chips on the table. New cards slide in from the shoe. Poker has moving paddleboats and chip fortresses that react to real lane damage. The register opens as the purser’s bound book and stamps respond to the passage ledger. Reduced-motion preferences suppress the ornamental movement. The passenger guide includes the sound setting.
 
 | Choose your keepsake | Take the Silver Mirror’s first hit |
 | --- | --- |
 | ![Celeste deals at her table](proof/widows-table.jpg) | ![Two reflections from the actual shoe](proof/silver-mirror.jpg) |
 
-The original salon illustration depicts an 1878 Creole vampire hostess in black-cherry velvet reaching across green felt, a ghost supper party and a moonlit cypress landing. The transom was generated as a leaded-glass triptych of egrets, a Mississippi packet, paddlewheel and magnolia in teal, ruby and amber, then indexed to the Doom palette. [Salon artwork](../web/art/widows-table.webp) · [Indexed triptych](pilot-glass.idx) · [Playthrough recording](proof/celestes-invitation.webm)
+The original salon illustration depicts an 1878 Creole vampire hostess in black-cherry velvet reaching across green felt, a ghost supper party and a moonlit cypress landing. The transom was generated as a leaded-glass triptych of egrets, a Mississippi packet, paddlewheel and magnolia in teal, ruby and amber, then indexed to the Doom palette. [Salon artwork](../web/art/widows-table.webp) · [Indexed triptych](pilot-glass.idx) · [Earlier blackjack playthrough](proof/celestes-invitation.webm)
 
 ## Multiplayer proof
 

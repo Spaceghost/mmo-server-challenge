@@ -1,116 +1,3 @@
-/* The landing, the brasswork and the moving lights share a single river palette. */
-.boardingChoices {
-  display: flex;
-  gap: 12px;
-  align-items: stretch;
-  flex-wrap: wrap;
-}
-#playWidow,
-#boardPacket {
-  font:
-    600 clamp(15px, 1.25vw, 21px) Georgia,
-    serif;
-  min-width: 0;
-  line-height: 1.1;
-  border-radius: 0;
-  padding: 13px 23px;
-}
-#playWidow {
-  position: relative;
-  outline: 1px solid #856035;
-  outline-offset: -5px;
-  border: 1px solid #ffdf9f;
-  background: linear-gradient(155deg, #ffe4a5, #d6aa64);
-  color: #362114;
-  box-shadow: 0 3px 18px #100a07a8;
-}
-#playWidow small {
-  display: block;
-  font: 600 9px/1.4 system-ui;
-  letter-spacing: 0.13em;
-  text-transform: uppercase;
-  margin-top: 3px;
-}
-#boardPacket {
-  background: #101b17d4;
-  border-color: #cdaf75;
-  outline-color: #ccb17536;
-  color: #ffebc7;
-}
-#boardPacket:hover {
-  background: #293a2c;
-}
-.riverLights {
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  pointer-events: none;
-  overflow: hidden;
-}
-.riverLights i {
-  position: absolute;
-  left: 49%;
-  top: 73%;
-  width: 4px;
-  height: 4px;
-  border-radius: 50%;
-  background: #ffde7e;
-  box-shadow: 0 0 6px 2px #e4ad4a9c;
-  animation: firefly 9s ease-in-out infinite;
-}
-.riverLights i:nth-child(2) {
-  left: 80%;
-  top: 64%;
-  animation-delay: -2s;
-}
-.riverLights i:nth-child(3) {
-  left: 29%;
-  top: 81%;
-  animation-delay: -4s;
-}
-.riverLights i:nth-child(4) {
-  left: 89%;
-  top: 72%;
-  animation-delay: -6s;
-}
-.riverLights i:nth-child(5) {
-  left: 69%;
-  top: 82%;
-  animation-delay: -7s;
-}
-.riverLights i:nth-child(6) {
-  left: 59%;
-  top: 61%;
-  animation-delay: -3s;
-}
-@keyframes firefly {
-  0%,
-  100% {
-    opacity: 0;
-    transform: translate(0, 0);
-  }
-  30% {
-    opacity: 0.85;
-  }
-  70% {
-    opacity: 0.45;
-  }
-  90% {
-    opacity: 0;
-    transform: translate(34px, -32px);
-  }
-}
-.packetArt {
-  animation: moor 19s ease-in-out infinite alternate;
-}
-@keyframes moor {
-  from {
-    transform: scale(1.012);
-  }
-  to {
-    transform: scale(1.034) translateX(-0.5%);
-  }
-}
 dialog:not(#widowTable) {
   border-radius: 3px 9px 9px 3px;
   border: 1px solid #a6824f;
@@ -598,12 +485,6 @@ body.at-table #tip:not(:empty) {
   }
 }
 @media (max-width: 690px) {
-  .boardingChoices {
-    gap: 7px;
-  }
-  .boardingChoices button {
-    padding: 10px 13px !important;
-  }
   .widowHead {
     padding: 19px 20px;
   }
@@ -746,7 +627,6 @@ body.at-table #tip:not(:empty) {
     transition: none !important;
     scroll-behavior: auto !important;
   }
-  .riverLights,
   .lampGlow {
     display: none;
   }

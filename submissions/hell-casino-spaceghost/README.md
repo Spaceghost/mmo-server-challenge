@@ -1,11 +1,12 @@
 # Hell Casino
 
-A Mississippi palace packet is taking on passengers in 1878. Take Madame Celeste’s invitation straight to the felt, or board on foot and follow the runner between II and III. The grand stair climbs again every time it reaches the landing. A vampire maître d’hôtel, a horned porter, a skeleton waiter and Madame Celeste attend the tables and promenades. The client runs the original Doom renderer at 640 × 400, with James Randall’s WebGPU path tracer on supported browsers. [The WAD, engine and multiplayer proof](doom/README.md)
+A Mississippi palace packet is taking on passengers in 1878. Choose **New Game** at the skull cursor to board on foot and follow the runner between II and III. A recorded multiplayer run plays behind the menu. **Watch Demo** opens the view across the entire screen. The grand stair climbs again every time it reaches the landing. A vampire maître d’hôtel, a horned porter, a skeleton waiter and Madame Celeste attend the tables and promenades. The client runs the original Doom renderer at 640 × 400, with James Randall’s WebGPU path tracer on supported browsers. [The WAD, engine and multiplayer proof](doom/README.md)
 
 | Control | Action |
 | --- | --- |
+| ↑ / ↓, Enter, Esc | Choose a menu item, enter it, or go back. During a visit, Esc opens the main menu and **Resume Game** returns to the same session. |
 | WASD or on-screen arrows | Walk. Drag to look around in first person. Q and X turn in steps. |
-| **Play the Widow’s 21** | Buy in for five play chips and choose your first keepsake. H hits, S stands, X snips with the shears, and 1 or 2 chooses a reflection. |
+| E at the Widow’s table | Buy in for five play chips and choose your first keepsake. H hits, S stands, X snips with the shears, and 1 or 2 chooses a reflection. |
 | Click a poker table sign, then E or **Sit down** | Walk to the table and take a seat. Choose the house, a duel or a tournament. |
 | Space, F, or a click on a passenger | Toss a house coin to the person you aim at, including the staff. Watch it arc to their hand. The gratuity leaves both play-chip racks intact. |
 | R or **Passage register** | Open the directory to walk to any table, dial a room, visit a landmark, or copy your room link. A mirror door leads back through its pair. |
@@ -81,6 +82,7 @@ node checks/tournament.mjs http://127.0.0.1:8090/
 With Playwright Core and Chromium installed, the optional two-browser check takes one or more game URLs. Set `CHROME_BIN` if Chromium is installed separately. It checks tips in both directions, protections at the table, and a real hand. In WebRTC mode it also checks room travel, play through a gateway interruption, and return to the same salon on reload.
 
 ```sh
+node checks/menu.mjs http://127.0.0.1:8090/
 node checks/promenade.mjs http://127.0.0.1:8090/
 node checks/doom-multiplayer.mjs http://127.0.0.1:8090/ /tmp/hellcasino-proof
 node checks/passage.mjs http://127.0.0.1:8090/

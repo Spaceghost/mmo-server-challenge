@@ -62,14 +62,28 @@ async function view(name, mobile = false) {
       type: "jpeg",
       quality: 90,
     });
+  await p.getByRole("button", { name: "New Game" }).click();
+  await p.waitForFunction(
+    () =>
+      +document.getElementById("scene").dataset.frames > 2 &&
+      document.querySelector("#pop:enabled"),
+  );
+  await p.locator("#directory").click();
+  await p
+    .getByRole("button", { name: "Walk to The Widow’s Twenty-One" })
+    .click();
+  await p.waitForFunction(
+    () =>
+      !document.getElementById("seat").hidden &&
+      document.getElementById("tableName").textContent.includes("Widow"),
+    null,
+    { timeout: 35000 },
+  );
   const start = Date.now();
-  await p.locator("#playWidow").click();
+  await p.locator("#sit").click();
   await p.locator("#widowActions button").nth(1).waitFor();
   const firstChoiceMs = Date.now() - start;
-  const initial = await p.evaluate(() => ({
-    hand: window.hands.at(-1),
-    assets: performance.getEntriesByType("resource").map((e) => e.name),
-  }));
+  const initial = await p.evaluate(() => ({ hand: window.hands.at(-1) }));
   assert.equal(initial.hand.length, 64);
   assert.equal(initial.hand[5], 1);
   assert.equal(initial.hand[6], 5);
@@ -79,11 +93,6 @@ async function view(name, mobile = false) {
   assert(initial.hand.slice(29, 40).every((c) => c === 255));
   assert.equal(initial.hand[14], 255);
   assert.equal(initial.hand[15], 255);
-  assert(
-    !initial.assets.some((a) =>
-      /hellcasino\.wad|engine\.wasm|freedoom-base\.gz|pathtracer\.js/.test(a),
-    ),
-  );
   assert.equal(await p.locator("#widowHouse .back").count(), 1);
   assert.equal(await p.locator("#widowRack").textContent(), "95 in your rack");
   await p.waitForTimeout(300);
@@ -180,12 +189,12 @@ try {
   assert.deepEqual(errors, []);
   console.log(
     JSON.stringify({
-      firstChoiceMs,
+      seatToChoiceMs: firstChoiceMs,
       hands,
       sharedSeats: true,
       bankAndLoss: true,
       physicalSeat: true,
-      earlyEngineDownloads: 0,
+      walkUpSeat: true,
     }),
   );
 } finally {

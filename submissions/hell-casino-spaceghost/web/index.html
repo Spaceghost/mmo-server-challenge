@@ -14,67 +14,111 @@
     <title>Hell Casino</title>
   </head>
   <body>
-    <section id="titleScreen" aria-labelledby="packetTitle">
-      <img
-        class="packetArt"
-        src="art/river-packet.webp"
-        alt="A gilded Mississippi packet at the cypress landing, its windows glowing after dark."
-      />
-      <div class="broadside">
-        <div class="packetLine">
-          <span class="lineSpade" aria-hidden="true">♠</span> Louisiana ·
-          Mississippi River · 1878
-        </div>
-        <div class="invitation">
-          <h1 id="packetTitle">Hell<br /><i>Casino</i></h1>
-          <p class="hostessWords">
-            “There you are, darlin’.<br />I kept the lamp on for you.”
-          </p>
-          <div class="boardingChoices">
-            <button id="playWidow">
-              Play the Widow’s 21 <small>5 play chips</small>
-            </button>
-            <button id="boardPacket">Walk the promenade</button>
-          </div>
-          <p id="boardingNote" role="status"></p>
-        </div>
-        <footer>
-          <button id="menuGuide">Passenger guide</button
-          ><span aria-hidden="true">♦</span
-          ><span>Passage between II &amp; III</span>
-        </footer>
-      </div>
-      <div class="riverLights" aria-hidden="true">
-        <i></i><i></i><i></i><i></i><i></i><i></i>
-      </div>
-    </section>
-    <dialog id="titleGuide" aria-labelledby="guideTitle">
-      <div class="dialoghead">
-        <h2 id="guideTitle">A note from the purser</h2>
-        <button class="close" aria-label="Close guide">×</button>
-      </div>
-      <p>
-        The main stair serves the second and third floors. If the river
-        reappears on the wrong side, keep your place in the carpet.
-      </p>
-      <p>
-        Walk with WASD or the arrows. Drag to look, or turn with Q and X. F,
-        Space, or a click tosses a house coin to an attendant or another
-        passenger. Use E at the purser or the felt. V opens the Doom automap.
-      </p>
-      <p>
-        Take five play chips to Madame Celeste. Pick a keepsake, play blackjack,
-        then bank your winnings or risk them at the next bell. She keeps ties at
-        the third bell. Poker seats cost 25 chips. The house supplies your tip
-        coins.
-      </p>
-      <p>
-        <label
-          ><input type="checkbox" class="soundSetting" checked /> Table
-          sounds</label
+    <section
+      id="titleScreen"
+      aria-label="Hell Casino main menu"
+      data-page="main"
+    >
+      <video
+        id="attractReel"
+        muted
+        loop
+        playsinline
+        preload="none"
+        disablepictureinpicture
+        poster="art/menu/attract-poster.webp"
+        aria-hidden="true"
+      >
+        <source data-src="art/menu/riverboat-demo.webm" type="video/webm" />
+        <source data-src="art/menu/riverboat-demo.mp4" type="video/mp4" />
+      </video>
+      <div id="menuFrame">
+        <h1 id="packetTitle">
+          <img
+            src="art/menu/hell-casino.png"
+            width="202"
+            height="53"
+            alt="Hell Casino"
+          />
+        </h1>
+        <nav id="mainList" aria-label="Main menu" class="menuList">
+          <button
+            type="button"
+            id="boardPacket"
+            class="menuItem selected"
+            data-key="n"
+          >
+            <span class="menuPatch newGame" aria-hidden="true"></span
+            ><span class="sr">New Game</span>
+          </button>
+          <button type="button" id="menuOptions" class="menuItem" data-key="o">
+            <span class="menuPatch options" aria-hidden="true"></span
+            ><span class="sr">Options</span>
+          </button>
+          <button type="button" id="menuGuide" class="menuItem" data-key="r">
+            <span class="menuPatch readThis" aria-hidden="true"></span
+            ><span class="sr">Read This!</span>
+          </button>
+          <button type="button" id="watchDemo" class="menuItem" data-key="w">
+            <span class="menuPatch watch" aria-hidden="true"></span
+            ><span class="sr">Watch Demo</span>
+          </button>
+        </nav>
+        <section
+          id="optionsMenu"
+          class="menuPanel"
+          aria-labelledby="optionsTitle"
+          hidden
         >
+          <h2 id="optionsTitle">Options</h2>
+          <label class="menuItem setting"
+            ><input type="checkbox" class="soundSetting" checked /><span
+              >Sound effects</span
+            ><b class="switchValue" aria-hidden="true"></b
+          ></label>
+          <label class="menuItem setting"
+            ><input type="checkbox" id="demoSetting" checked /><span
+              >Menu demo</span
+            ><b class="switchValue" aria-hidden="true"></b
+          ></label>
+          <button type="button" class="menuItem menuBack">Back</button>
+        </section>
+        <section
+          id="titleGuide"
+          class="menuPanel"
+          aria-labelledby="guideTitle"
+          hidden
+        >
+          <h2 id="guideTitle">Read This!</h2>
+          <p>
+            Walk with <kbd>WASD</kbd> or the arrows. Drag to look, or turn with
+            <kbd>Q</kbd> and <kbd>X</kbd>.
+          </p>
+          <p>
+            Click or press <kbd>Space</kbd> to tip a passenger. Press
+            <kbd>E</kbd> at a table to sit down.
+          </p>
+          <p>
+            <kbd>R</kbd> opens the passage register. <kbd>V</kbd> unfolds the
+            automap.
+          </p>
+          <button type="button" class="menuItem menuBack">Back</button>
+        </section>
+      </div>
+      <button
+        type="button"
+        id="demoReturn"
+        hidden
+        aria-label="Return to main menu"
+      >
+        <span>◆ Demo</span><b>Menu <kbd>Esc</kbd></b>
+      </button>
+      <p id="boardingNote" role="status"></p>
+      <p id="menuKeys" aria-hidden="true">
+        <kbd>↑ ↓</kbd> Select <i>·</i> <kbd>Enter</kbd> Choose <i>·</i>
+        <kbd>Esc</kbd> <span>Demo</span>
       </p>
-    </dialog>
+    </section>
     <main id="voyage" hidden>
       <canvas id="traced" aria-hidden="true" hidden></canvas>
       <canvas
@@ -309,8 +353,8 @@
         </p>
         <p>
           <label
-            ><input type="checkbox" class="soundSetting" checked /> Table
-            sounds</label
+            ><input type="checkbox" class="soundSetting" checked /> Sound
+            effects</label
           >
         </p>
       </dialog>

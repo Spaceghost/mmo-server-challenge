@@ -10,6 +10,9 @@ let ctx,
 try {
   enabled = localStorage.getItem("packet-table-sound") !== "off";
 } catch {}
+export function soundEnabled() {
+  return enabled;
+}
 export function cue(name) {
   if (
     !enabled ||

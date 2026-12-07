@@ -713,187 +713,347 @@ body.at-table .lanes button {
 #register h3 {
   margin: 15px 0 6px;
 }
-/* A turn-of-the-century packet broadside, framed against the landing's cypress shade. */
+
+/* The menu patches keep their original Doom pixels at every viewport size. */
 #titleScreen {
+  --px: clamp(1.55px, min(0.32vw, 0.45dvh), 3.65px);
   position: relative;
   isolation: isolate;
-  height: 100%;
   overflow: hidden;
-  background: #111a16;
-  color: #f8eed8;
+  height: 100%;
+  width: 100%;
+  background: #100e0c;
+  color: #f3dfb4;
+  font-family: "Courier Prime", ui-monospace, monospace;
 }
-.packetArt {
+#attractReel,
+#titleScreen::before,
+#titleScreen::after {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
-  object-fit: cover;
-  object-position: 61% center;
+  pointer-events: none;
+}
+#attractReel {
   z-index: -3;
+  object-fit: cover;
+  object-position: 50% 48%;
+  image-rendering: pixelated;
 }
 #titleScreen::before {
   content: "";
-  position: absolute;
-  inset: 0;
   z-index: -2;
   background:
-    linear-gradient(
-      90deg,
-      #0b100fe6 0%,
-      #101815ae 23%,
-      #10181430 52%,
-      transparent 72%
+    radial-gradient(
+      ellipse at 50% 48%,
+      #100c0b7a 2%,
+      #100c0b46 37%,
+      transparent 69%
     ),
-    linear-gradient(0deg, #0a110fcf, transparent 26%);
+    linear-gradient(
+      0deg,
+      #0d070bb3,
+      transparent 19%,
+      transparent 83%,
+      #10090b40
+    );
 }
 #titleScreen::after {
   content: "";
-  pointer-events: none;
-  position: absolute;
-  inset: clamp(10px, 1.65vw, 30px);
-  border: 1px solid #dbc18d6e;
-  outline: 1px solid #d7bc8b2b;
-  outline-offset: -5px;
+  z-index: -1;
+  box-shadow: inset 0 0 17vmin 2vmin #110a0b6e;
 }
-.broadside {
-  box-sizing: border-box;
-  height: 100%;
-  margin: 0 auto;
-  padding: clamp(34px, 5.7vh, 86px) clamp(30px, 6.7vw, 130px);
+#menuFrame {
+  position: absolute;
+  inset: 0;
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
-  justify-content: space-between;
-}
-.packetLine,
-.broadside footer {
-  font:
-    600 clamp(10px, 0.77vw, 14px) Georgia,
-    serif;
-  letter-spacing: 0.19em;
-  text-transform: uppercase;
-  color: #e8c894;
-  display: flex;
   align-items: center;
-  gap: 14px;
-}
-.lineSpade {
-  font-size: 23px;
-  line-height: 1;
-}
-.invitation {
-  margin-top: auto;
-  margin-bottom: auto;
+  justify-content: center;
+  gap: calc(10 * var(--px));
+  padding: 0 17px 5dvh;
 }
 #packetTitle {
-  margin: 0 0 clamp(14px, 3vh, 38px);
-  color: #f7e5c8;
-  font:
-    normal clamp(74px, min(10.1vw, 16vh), 178px) / 0.79 "Baskervville",
-    Georgia,
-    serif;
-  letter-spacing: -0.067em;
-  text-shadow: 0 3px 25px #16111066;
+  margin: 0;
+  line-height: 0;
 }
-#packetTitle i {
-  font-weight: normal;
+#packetTitle img {
+  display: block;
+  width: calc(202 * var(--px));
+  height: auto;
+  max-width: 89vw;
+  image-rendering: pixelated;
+  filter: drop-shadow(0 calc(2 * var(--px)) 0 #10090c)
+    drop-shadow(0 4px 10px #110705af);
 }
-.hostessWords {
-  margin: 0 0 clamp(18px, 3.8vh, 40px);
-  font:
-    italic clamp(18px, 1.65vw, 29px) / 1.28 "Baskervville",
-    Georgia,
-    serif;
-  color: #f3ddbe;
-}
-#boardPacket {
+.menuList,
+.menuPanel {
   position: relative;
-  min-width: 203px;
-  padding: 15px 32px;
-  border: 1px solid #e8cc91;
-  outline: 1px solid #806137;
-  outline-offset: -5px;
-  color: #342415;
-  background: #e6c98f;
-  font:
-    bold 17px Georgia,
-    serif;
-  box-shadow: 0 6px 25px #07090677;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
 }
-#boardPacket:hover {
-  background: #f8dfaa;
+.menuList {
+  width: calc(118 * var(--px));
+  max-width: 78vw;
+  padding-left: calc(11 * var(--px));
+}
+#titleScreen .menuItem {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: max(34px, calc(20 * var(--px)));
+  border: 0;
+  border-radius: 0;
+  text-align: left;
+  padding: 0;
+  cursor: pointer;
+  color: #f5d59e;
+  background: transparent;
+  outline: 0;
+  box-shadow: none;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+#titleScreen .menuItem:hover:enabled {
+  filter: none;
+}
+#titleScreen .menuItem.selected::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  right: calc(100% + 4 * var(--px));
+  width: calc(20 * var(--px));
+  height: calc(19 * var(--px));
+  transform: translateY(-50%);
+  background-image: url("art/menu/menu.png");
+  background-size: calc(256 * var(--px)) calc(64 * var(--px));
+  background-position: calc(-128 * var(--px)) calc(-18 * var(--px));
+  image-rendering: pixelated;
+  animation: menuSkull 0.46s steps(1, end) infinite;
+  filter: drop-shadow(1px 2px 1px #0a0506);
+}
+@keyframes menuSkull {
+  50% {
+    background-position: calc(-148 * var(--px)) calc(-18 * var(--px));
+  }
+}
+.menuPatch {
+  display: block;
+  flex: none;
+  width: calc(var(--w) * var(--px));
+  height: calc(15 * var(--px));
+  background-image: url("art/menu/menu.png");
+  background-repeat: no-repeat;
+  background-position: calc(var(--x, 0) * var(--px))
+    calc(var(--y, 0) * var(--px));
+  background-size: calc(256 * var(--px)) calc(64 * var(--px));
+  image-rendering: pixelated;
+  filter: drop-shadow(calc(0.6 * var(--px)) calc(1.25 * var(--px)) 0 #130706)
+    drop-shadow(0 0 3px #180b0c);
+}
+.menuPatch.newGame {
+  --w: 88;
+}
+.menuPatch.resume {
+  --w: 122;
+  --y: -16;
+}
+.menuPatch.options {
+  --w: 78;
+  --y: -32;
+}
+.menuPatch.readThis {
+  --w: 98;
+  --y: -48;
+}
+.menuPatch.watch {
+  --w: 114;
+  --x: -128;
+}
+#titleScreen .menuItem.selected .menuPatch {
+  filter: brightness(1.23) drop-shadow(2px 3px 0 #170707)
+    drop-shadow(0 0 4px #220a09);
+}
+#menuKeys,
+#boardingNote {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: max(17px, env(safe-area-inset-bottom));
+  margin: 0 auto;
+  padding: 3px 12px;
+  color: #efdab8;
+  text-shadow: 1px 2px 2px #100908;
+  text-align: center;
+  font:
+    600 12px/1.45 "Courier Prime",
+    ui-monospace,
+    monospace;
+  letter-spacing: 0.04em;
+}
+#menuKeys i {
+  font-style: normal;
+  margin: 0 0.55em;
+  color: #c59d71;
+}
+#titleScreen kbd {
+  font: inherit;
+  color: #ffce7d;
+}
+#boardingNote {
+  bottom: max(46px, calc(env(safe-area-inset-bottom) + 32px));
+  color: #fff1cc;
+  font-size: 14px;
 }
 #boardingNote:empty {
   display: none;
 }
-.broadside footer {
-  letter-spacing: 0.1em;
-  gap: 16px;
-  font-size: 11px;
-  color: #dbc39c;
+#titleScreen[data-page="options"]::before,
+#titleScreen[data-page="guide"]::before {
+  background: radial-gradient(
+    ellipse at center,
+    #0c0808ed 4%,
+    #100909b8 45%,
+    #10090c55 100%
+  );
 }
-#menuGuide {
-  padding: 5px 0;
+.menuPanel {
+  width: min(440px, 71vw);
+  color: #ffe3bb;
+  text-shadow: 2px 2px 0 #160b09;
+}
+.menuPanel h2 {
+  margin: 0 0 13px;
+  color: #ffc47c;
+  font:
+    bold clamp(19px, 3.3vmin, 31px) / 1.15 "Courier Prime",
+    monospace;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+.menuPanel p {
+  margin: 0 0 9px;
+  font:
+    600 clamp(13px, 2.2vmin, 18px) / 1.48 "Courier Prime",
+    monospace;
+}
+#titleScreen .menuPanel .menuItem {
+  min-height: 38px;
+  font:
+    700 clamp(15px, 2.45vmin, 24px) / 1.2 "Courier Prime",
+    monospace;
+  text-transform: uppercase;
+}
+#titleScreen .setting {
+  justify-content: space-between;
+  border-bottom: 1px solid #ae824659;
+  padding-right: 6px;
+}
+.setting input {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  opacity: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  cursor: pointer;
+}
+.switchValue {
+  color: #ecce99;
+}
+.switchValue::after {
+  content: "Off";
+}
+.setting input:checked ~ .switchValue::after {
+  content: "On";
+  color: #ffca78;
+}
+#titleScreen .menuBack {
+  align-self: start;
+  margin-top: 9px;
+  color: #f2b16d;
+}
+#titleScreen[data-page="demo"] #attractReel {
+  object-fit: contain;
+  object-position: center;
+}
+#titleScreen[data-page="demo"]::before,
+#titleScreen[data-page="demo"]::after {
+  display: none;
+}
+#demoReturn {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: max(17px, env(safe-area-inset-top)) clamp(15px, 3vw, 36px);
   border: 0;
-  border-bottom: 1px solid #c5aa78;
   background: transparent;
-  color: #f5dfbd;
-  font: inherit;
-  text-transform: inherit;
+  outline: 0;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  font:
+    700 12px/1.4 "Courier Prime",
+    monospace;
+  letter-spacing: 0.085em;
+  text-transform: uppercase;
+  color: #ffe2b1;
+  text-shadow: 1px 2px #160a05;
+  cursor: pointer;
 }
-#titleGuide {
-  max-width: min(420px, 88vw);
+#demoReturn span,
+#demoReturn b {
+  padding: 5px 8px;
+  background: #120d0bb8;
 }
-@media (max-width: 650px) {
-  .packetArt {
-    height: 64%;
-    object-position: 67% center;
+#demoReturn b {
+  border: 1px solid #af855399;
+}
+@media (pointer: coarse) {
+  #menuKeys {
+    display: none;
   }
-  #titleScreen::before {
-    background: linear-gradient(
-      0deg,
-      #111915 0%,
-      #111915 32%,
-      #111915d9 43%,
-      transparent 65%
-    );
+  #demoReturn kbd {
+    display: none;
   }
-  .broadside {
-    padding: 30px 30px 33px;
-  }
-  .invitation {
-    margin-top: auto;
-    margin-bottom: 22px;
-  }
-  #packetTitle {
-    font-size: clamp(69px, 10vh, 100px);
-  }
-  .hostessWords {
-    font-size: 19px;
-    margin: 15px 0;
-  }
-  .broadside footer {
-    font-size: 9px;
-    gap: 10px;
-  }
-  .packetLine {
-    background: #111915a6;
-    padding: 4px 7px;
+  #titleScreen .menuItem {
+    min-height: max(44px, calc(20 * var(--px)));
   }
 }
-@media (max-height: 430px) and (min-width: 651px) {
-  .broadside {
-    padding: 22px 48px;
+@media (max-width: 550px) {
+  #titleScreen {
+    --px: clamp(1.35px, 0.405vw, 2.2px);
   }
-  #packetTitle {
-    font-size: 64px;
-    margin-bottom: 8px;
+  #menuFrame {
+    gap: calc(14 * var(--px));
   }
-  .hostessWords {
-    font-size: 16px;
-    margin-bottom: 8px;
+  .menuPanel {
+    width: min(340px, 72vw);
   }
-  #boardPacket {
-    padding: 10px 20px;
+}
+@media (max-height: 440px) {
+  #menuFrame {
+    padding-bottom: 8px;
+    gap: 5px;
+  }
+  .menuPanel h2 {
+    margin-bottom: 5px;
+  }
+  .menuPanel p {
+    margin: 0 0 3px;
+  }
+  .menuPanel {
+    width: min(480px, 70vw);
+  }
+  #titleScreen .menuPanel .menuItem {
+    min-height: 28px;
+  }
+  #menuKeys {
+    bottom: 4px;
   }
 }

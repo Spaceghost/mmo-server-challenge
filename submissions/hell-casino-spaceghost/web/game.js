@@ -85,8 +85,8 @@ function loadWorld() {
       .catch((error) => {
         openingWorld = null;
         $("feedback").textContent =
-          "The promenade could not open. Choose Walk the promenade to try again.";
-        console.error(error);
+          "The promenade could not open. Use the main menu to try again.";
+        throw error;
       });
   }
   return openingWorld;
@@ -107,14 +107,10 @@ const supper = supperTable({
         !previewSeat &&
         (!table || table.phase === 3),
   changed: () => render(),
-  returnToDeck: () => {
-    loadWorld();
-    canvas.focus();
-  },
+  returnToDeck: () => canvas.focus(),
 });
-export function enterPacket(toWidow = false) {
-  if (toWidow) supper.open();
-  else return loadWorld();
+export function enterPacket() {
+  return loadWorld();
 }
 const passage = midnightPassage((rev, stop, pick) =>
   send(0xa6, 6, (d, i) => {

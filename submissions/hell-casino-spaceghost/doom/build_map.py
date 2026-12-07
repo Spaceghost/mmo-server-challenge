@@ -140,6 +140,10 @@ def main():
             ("S_END", b""),
         ]
     )
+    menu = Path(__file__).parent
+    lumps.append(("M_DOOM", (menu / "menu-logo.lmp").read_bytes()))
+    for i in range(1, 4):
+        lumps.append((f"DEMO{i}", (menu / "demos" / f"salon{i}.lmp").read_bytes()))
     lumps.append(("DEHACKED", Path(__file__).with_name("tipping.deh").read_bytes()))
     lumps.extend(cards())
     lumps.extend(tip_art()[4:])

@@ -1,3 +1,4 @@
+import { soundEnabled } from "../saloon-sound.js";
 // Compose one vanilla IWAD in memory. Both renderers consume this same directory.
 function entries(buffer) {
   const d = new DataView(buffer),
@@ -82,7 +83,11 @@ export async function resources(map) {
 export function coinSound() {
   let ctx;
   return (volume) => {
-    if (!window.AudioContext || !navigator.userActivation?.hasBeenActive)
+    if (
+      !soundEnabled() ||
+      !window.AudioContext ||
+      !navigator.userActivation?.hasBeenActive
+    )
       return;
     ctx ||= new AudioContext();
     if (ctx.state === "suspended") ctx.resume().catch(() => {});
