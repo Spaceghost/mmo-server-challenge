@@ -101,11 +101,16 @@ export async function traceDeck(
   camera: Camera,
   lost: () => void,
   fixtures: Vec3[],
+  forced: boolean,
 ) {
   const adapter = await navigator.gpu?.requestAdapter({
     powerPreference: "high-performance",
   });
   if (!adapter) return null;
+  const fallback =
+    adapter.info?.isFallbackAdapter ||
+    /swiftshader|llvmpipe|software/i.test(adapter.info?.description || "");
+  if (fallback && !forced) return null;
   const device = await adapter.requestDevice();
   let active = true;
   let deviceLost = false;
@@ -113,9 +118,6 @@ export async function traceDeck(
     deviceLost = true;
     if (active) lost();
   });
-  const fallback =
-    adapter.info?.isFallbackAdapter ||
-    /swiftshader/i.test(adapter.info?.description || "");
   const olderHardware = /pascal|maxwell|kepler/i.test(
     adapter.info?.architecture || "",
   );
@@ -190,15 +192,24 @@ export async function traceDeck(
     await target.present();
     if (deviceLost) throw Error("Path tracing device was lost during boarding");
     let pending = false;
+    let slow = 0;
     return {
       draw(view: Camera) {
         if (pending || !active) return;
         renderer.updateCamera(view);
+        const start = performance.now();
         renderer.render();
         pending = true;
         target.present().then(
           () => {
             pending = false;
+            if (!forced) {
+              slow =
+                performance.now() - start > 42
+                  ? slow + 1
+                  : Math.max(0, slow - 1);
+              if (slow >= 6 && active) lost();
+            }
           },
           () => {
             if (active) lost();

@@ -7,6 +7,7 @@ local game = require 'game'
 local visibility = require 'visibility'
 local tables = require 'tables'
 local voyage = require 'voyage'
+local widow = require 'widow'
 
 local Bytes = @*[0]uint8
 
@@ -48,6 +49,7 @@ local Player = @record{
   x: float32, y: float32, dx: float32, dy: float32,
   used: boolean, last_use: uint32, balance: uint64, wallet: game.Wallet, command: uint32, table_slot: cint, queue_mode: uint8, queue_kind: uint8, circuit: cint,
   passage: voyage.Passage,
+  supper: widow.Run,
   popped: boolean, hit: boolean, last_pop: uint32, last_hit: uint32,
   pop_from: uint32, pop_to: uint32,
   aimed: boolean, aim_id: uint32, aim_tick: uint32,
@@ -81,6 +83,9 @@ local hotspot_rng = world_seed()
 local use_rng: uint64 = net_now()
 local casino_rng: uint64 = net_now() ~ 0xA341316C_u64
 local joins: uint32
+local supper_chairs: uint16
+local last_winner: [16]uint8
+local last_winner_n: uint8
 local salon_x: float32
 local salon_y: float32
 local MatchSlot = @record{m: tables.Match, circuit: cint, leg: uint8}
@@ -197,7 +202,56 @@ local function live_player(id: uint32): *Player
 end
 
 local function on_promenade(p: *Player): boolean
-  return p.table_slot == 0 and p.circuit == 0
+  return p.table_slot == 0 and p.circuit == 0 and not widow.seated(&p.supper)
+end
+
+local function supper_snapshot(p: *Player)
+  local r = &p.supper
+  local out = queue(p, 0xA9, 64)
+  if out == nilptr then return end
+  write_le(out, r.rev, 4)
+  out[4], out[5], out[6] = r.phase, r.round, r.purse
+  out[7], out[8], out[9] = r.relics, r.offers, r.used
+  out[10] = 0
+  if r.fork then out[10] = 1 end
+  out[11], out[12], out[13] = r.result, r.guest.n, r.house.n
+  if r.phase == 1 then out[13] = 1 end
+  out[14], out[15] = 255, 255
+  if r.phase == 1 and (r.fork or (r.relics & 1) ~= 0) then out[14] = r.shoe[r.cursor] end
+  if r.phase == 1 and r.fork then out[15] = r.shoe[r.cursor+1] end
+  for i: cint = 0, 11 do
+    out[16+i], out[28+i] = 255, 255
+    if i < out[12] then out[16+i] = r.guest.cards[i] end
+    if i < out[13] then out[28+i] = r.house.cards[i] end
+  end
+  write_le(Bytes(&out[40]), p.wallet.chips, 4)
+  write_le(Bytes(&out[44]), supper_chairs, 2)
+  out[46] = last_winner_n
+  for i: cint = 0, 16 do out[47+i] = 0 end
+  memcpy(&out[47], &last_winner[0], last_winner_n)
+end
+
+local function supper_command(p: *Player, b: Bytes)
+  local r = &p.supper
+  local revision = uint32(read_le(b, 4))
+  local action = b[4]
+  if action == 0 then
+    if r.rev == revision and on_promenade(p) and p.queue_mode == 0 and p.wallet.chips >= 5 then
+      widow.start(r, uint32(random64(&casino_rng)))
+      p.wallet.chips = p.wallet.chips - 5
+      supper_chairs = supper_chairs + 1
+    end
+  elseif widow.play(r, revision, action, b[5]) and not widow.seated(r) then
+    supper_chairs = supper_chairs - 1
+    if r.phase == 4 then
+      game.credit(&p.wallet, r.purse)
+      if r.round == 3 and r.result == 1 then
+        last_winner_n = uint8(p.name_len)
+        memcpy(&last_winner[0], &p.name[0], p.name_len)
+      end
+    end
+  end
+  supper_snapshot(p)
 end
 
 -- Bake the same WAD roster used by the location gateway into the scored binary.
@@ -280,7 +334,7 @@ local function table_state(slot: cint)
         write_le(b,m.rev,4)
         b[4],b[5],b[6],b[7],b[8]=m.kind,m.phase,m.hand,m.street,who
         b[9],b[10],b[11],b[12],b[13]=m.turn,bit_value(m.raised),m.ready,m.winner,m.raid_lane
-        b[14],b[15]=m.raid,me.perk
+        b[14],b[15]=m.raid,me.perk | (me.oath<<4)
         write_le(Bytes(&b[16]),me.chips,2);write_le(Bytes(&b[18]),foe.chips,2);write_le(Bytes(&b[20]),m.pot,2)
         for i:cint=0,2 do b[22+i],b[25+i]=me.structures[i],foe.structures[i] end
         local revealed:cint=0
@@ -431,7 +485,7 @@ local function leave_tables(p:*Player)
   end
 end
 local function book(p:*Player,kind:uint8,mode:uint8)
-  if kind>1 or p.table_slot~=0 or p.queue_mode~=0 or p.wallet.chips<25 then
+  if kind>1 or not on_promenade(p) or p.queue_mode~=0 or p.wallet.chips<25 then
     table_status(p,7,kind,0,0);return
   end
   if mode==0 then
@@ -591,6 +645,8 @@ local function deliver(p: *Player, data: Bytes, size: cint): boolean
         voyage.choose(&p.passage,uint32(read_le(b,4)),b[4],b[5],seed)
       end
       passage_state(p)
+    elseif op == 0xA8 and length == 7 then
+      supper_command(p,b)
     elseif op < 0xA0 then
       return false
     end
@@ -707,6 +763,7 @@ end
 
 local function remove_player(slot: cint)
   local p = &players[slot]
+  if widow.seated(&p.supper) then supper_chairs=supper_chairs-1 end
   leave_tables(p)
   local bye: [5]uint8
   bye[0] = 6

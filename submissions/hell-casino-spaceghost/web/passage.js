@@ -1,5 +1,6 @@
 // The register gives walking directions. Encounters happen at the engraved seals inside MAP01.
-import { deck } from "./map.js";
+import { cue } from "./saloon-sound.js";
+import { deck } from "./layout.js";
 import { walkOnDeck } from "./lobby.js";
 
 const encounters = [
@@ -244,6 +245,16 @@ export function midnightPassage(send) {
       busy = false;
       if ($("encounter").open) $("encounter").close();
       if (old.rev !== state.rev) {
+        cue(state.phase === 4 ? "loss" : "stamp");
+        const badge = $("passageState");
+        if (!matchMedia("(prefers-reduced-motion: reduce)").matches)
+          badge.animate(
+            [
+              { transform: "scale(1.13) rotate(-2deg)" },
+              { transform: "scale(1)" },
+            ],
+            { duration: 330 },
+          );
         const feedback = $("feedback");
         if (state.phase === 1) {
           const next = stops.findIndex((p, i) => i > 0 && i < 7 && openStop(i));

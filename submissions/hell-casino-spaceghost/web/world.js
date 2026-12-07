@@ -2,32 +2,12 @@ import createDoom from "./doom/engine.js";
 import { resources, coinSound } from "./doom/resources.js";
 import { deck, mapBytes } from "./map.js";
 
-const ranks = [
-  "2",
-  "3",
-  "4",
-  "5",
-  "6",
-  "7",
-  "8",
-  "9",
-  "10",
-  "J",
-  "Q",
-  "K",
-  "A",
-];
-const suits = ["♣", "♦", "♥", "♠"];
-export function cardName(id) {
-  return id === 255
-    ? "Face down"
-    : ranks[id % 13] + " " + suits[Math.floor(id / 13)];
-}
 const scale = deck.units,
   toRad = Math.PI / 180;
 const marks = [
   ["holdTab", 101, 58],
   ["studTab", 102, 58],
+  ["widowTab", 103, 65],
   ["nextDoor", 201, 67],
   ["mirrorDoor", 202, 67],
   ["bell", 203, 60],
@@ -46,8 +26,10 @@ export async function createWorld(canvas, interact) {
   if (!doom._casino_tick()) throw Error("Doom did not enter MAP01");
   canvas.width = 640;
   canvas.height = 400;
-  const surface = canvas.getContext("2d"),
-    image = surface.createImageData(640, 400);
+  const surface = canvas.getContext("2d");
+  let image;
+  const voyageView = document.getElementById("voyage"),
+    supperView = document.getElementById("widowTable");
   const traced = document.getElementById("traced");
   let gpu = null,
     inMap = false,
@@ -60,6 +42,19 @@ export async function createWorld(canvas, interact) {
     eye = 41,
     last = 0,
     tickTime = 0;
+  let anchor = null,
+    anchorAt = 0,
+    floorKey = "",
+    vx = 0,
+    vy = 0,
+    nextPins = 0;
+  let viewWidth = innerWidth,
+    viewHeight = innerHeight;
+  new ResizeObserver(([entry]) => {
+    viewWidth = entry.contentRect.width;
+    viewHeight = entry.contentRect.height;
+    nextPins = 0;
+  }).observe(canvas);
   let frames = 0,
     localTips = 0,
     bursts = 0,
@@ -71,7 +66,7 @@ export async function createWorld(canvas, interact) {
   const pins = marks.map(([id, tag, h]) => ({
     el: document.getElementById(id),
     where: mapPosition(deck.anchors.get(tag)),
-    table: tag === 101 || tag === 102,
+    table: tag >= 101 && tag <= 103,
     h,
   }));
   function heading() {
@@ -102,10 +97,8 @@ export async function createWorld(canvas, interact) {
     old?.close();
   }
   // The CPU renderer is immediately playable while WebGPU compiles and submits a real first frame.
-  if (
-    navigator.gpu &&
-    new URL(location.href).searchParams.get("renderer") !== "classic"
-  ) {
+  const quality = new URL(location.href).searchParams.get("renderer") || "auto";
+  if (navigator.gpu && quality !== "classic") {
     const fixtures = deck.map.things
       .filter((t) => t.type === 59 || t.type === 2028)
       .map((t) => {
@@ -115,7 +108,16 @@ export async function createWorld(canvas, interact) {
         return { x: t.x / 64, y: height / 64, z: t.y / 64 };
       });
     import("./doom/pathtracer.js")
-      .then((m) => m.traceDeck(traced, iwad, camera(), classic, fixtures))
+      .then((m) =>
+        m.traceDeck(
+          traced,
+          iwad,
+          camera(),
+          classic,
+          fixtures,
+          quality === "webgpu",
+        ),
+      )
       .then((r) => {
         if (r) {
           gpu = r;
@@ -139,8 +141,23 @@ export async function createWorld(canvas, interact) {
   }
   function sync(detail) {
     floor = detail;
-    if (detail.self && !seated)
-      position = mapPosition(detail.project(detail.self, detail.self));
+    if (detail.self && !seated) {
+      const q = mapPosition(detail.project(detail.self, detail.self));
+      const key =
+        detail.room.key + "/" + detail.room.annex + "/" + detail.layer;
+      if (
+        !anchor ||
+        key !== floorKey ||
+        Math.hypot(q.x - position.x, q.y - position.y) > 190
+      ) {
+        position = q;
+        vx = vy = 0;
+      }
+      if (!anchor || key !== floorKey || q.x !== anchor.x || q.y !== anchor.y)
+        anchorAt = performance.now();
+      anchor = q;
+      floorKey = key;
+    }
     for (const [id, slot] of slots) {
       if (detail.self && detail.people.has(id) && id !== detail.own) continue;
       doom._casino_peer(slot, 0, 0, 0, 0);
@@ -164,6 +181,7 @@ export async function createWorld(canvas, interact) {
   }
   function setTable(t, lane, preview = null) {
     const next = t?.kind ?? preview;
+    if (seated && next === null) anchor = null;
     seated = next !== null;
     if (
       seated &&
@@ -177,12 +195,7 @@ export async function createWorld(canvas, interact) {
     }
     table = t;
     chair = preview;
-    doom._casino_table(t ? 2 + t.kind : seated ? 1 : 0);
-    if (t) {
-      [t.foe, t.board, t.mine].forEach((cards, row) =>
-        cards.forEach((id, col) => doom._casino_card(row * 5 + col, id)),
-      );
-    }
+    doom._casino_table(seated ? 1 : 0);
   }
   function toggleMap() {
     if (seated && !inMap) return;
@@ -284,30 +297,59 @@ export async function createWorld(canvas, interact) {
     canvas.dataset.coins = String(++bursts);
     report(local ? 0.075 : 0.035);
   }
+  document.addEventListener("world:stride", ({ detail }) => {
+    vx = detail.x;
+    vy = detail.y;
+    if (anchor) anchorAt = performance.now();
+  });
   function frame(now) {
     requestAnimationFrame(frame);
-    if (document.hidden) {
+    if (document.hidden || voyageView.hidden || supperView.open) {
       last = 0;
       return;
     }
-    tickTime += last ? Math.min(110, now - last) : 29;
+    const elapsed = last ? Math.min(100, now - last) : 17;
+    tickTime += elapsed;
     last = now;
-    if (tickTime < 1000 / 35) return;
-    eye = doom._casino_pose(position.x, position.y, 90 - yaw / toRad);
     while (tickTime >= 1000 / 35) {
       doom._casino_tick();
       tickTime -= 1000 / 35;
     }
+    if (anchor && !seated) {
+      const lead = Math.max(0, Math.min(100, now - anchorAt)) / 1000;
+      const prediction = { x: anchor.x + vx * lead, y: anchor.y + vy * lead };
+      const dest =
+        (vx || vy) && deck.nav.visible(anchor, prediction)
+          ? prediction
+          : anchor;
+      const amount = 1 - Math.exp(-elapsed / 28);
+      position = {
+        x: position.x + (dest.x - position.x) * amount,
+        y: position.y + (dest.y - position.y) * amount,
+      };
+    }
+    eye = doom._casino_pose(
+      Math.round(position.x),
+      Math.round(position.y),
+      90 - yaw / toRad,
+    );
     const masked = !!gpu && !inMap;
     if (masked) gpu.draw(camera());
     const off = doom._casino_frame(masked ? 1 : 0);
-    image.data.set(doom.HEAPU8.subarray(off, off + image.data.length));
+    if (!image || image.data.buffer !== doom.HEAPU8.buffer)
+      image = new ImageData(
+        new Uint8ClampedArray(doom.HEAPU8.buffer, off, 640 * 400 * 4),
+        640,
+        400,
+      );
     surface.putImageData(image, 0, 0);
     frames++;
     if (frames === 1 || frames % 5 === 0) {
       canvas.dataset.frames = String(frames);
       canvas.dataset.passengerPixels = String(doom._casino_peer_pixels());
     }
+    if (now < nextPins) return;
+    nextPins = now + 55;
     const occupied = [];
     for (const pin of pins) {
       const p = point(pin.where, pin.h);
@@ -327,8 +369,8 @@ export async function createWorld(canvas, interact) {
         p.y < 0.75 &&
         !occupied.some(
           (q) =>
-            Math.abs(p.x - q.x) * canvas.clientWidth < 103 &&
-            Math.abs(p.y - q.y) * canvas.clientHeight < 27,
+            Math.abs(p.x - q.x) * viewWidth < 103 &&
+            Math.abs(p.y - q.y) * viewHeight < 27,
         );
       pin.el.style.visibility = visible ? "visible" : "hidden";
       if (visible) {

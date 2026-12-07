@@ -1,47 +1,47 @@
 {
   "map": "MAP01",
-  "url": "Fedora tailnet deployment",
+  "url": "Official challenge bridge in local rehearsal",
   "clients": [
     {
-      "room": "36474",
+      "room": "448",
       "bank": "100",
-      "mode": "Lobby online",
+      "mode": "Challenge world",
       "render": "doom-software",
       "peers": 1,
-      "pixels": 1333,
-      "frames": 85,
+      "pixels": 8212,
+      "frames": 155,
       "here": {
-        "x": 1509,
-        "y": 2200
+        "x": 8991.810546875,
+        "y": 7048.39208984375
       },
       "other": {
-        "x": 1631,
-        "y": 2208
+        "x": 8991.357421875,
+        "y": 6992.447265625
       },
-      "yaw": 1.6799999999999997,
-      "headingToPeer": 1.6362763517183614
+      "yaw": 0,
+      "headingToPeer": -0.02079798458879231
     },
     {
-      "room": "36474",
+      "room": "448",
       "bank": "100",
-      "mode": "Lobby online",
+      "mode": "Challenge world",
       "render": "webgpu-doom-pathtracer",
       "peers": 1,
-      "pixels": 2027,
-      "frames": 20,
+      "pixels": 8016,
+      "frames": 70,
       "here": {
-        "x": 1631,
-        "y": 2208
+        "x": 8991.357421875,
+        "y": 6992.447265625
       },
       "other": {
-        "x": 1509,
-        "y": 2200
+        "x": 8991.810546875,
+        "y": 7048.39208984375
       },
-      "yaw": -1.4399999999999997,
-      "headingToPeer": -1.5053163018714317
+      "yaw": 3.12,
+      "headingToPeer": 3.120794669001001
     }
   ],
-  "movementObserved": 60.40695324215582,
+  "movementObserved": 40,
   "twoWayTips": true,
   "coinFlights": [
     {
@@ -56,6 +56,5 @@
   "finalRacks": [
     "100",
     "100"
-  ],
-  "wadSHA256": "c824c986cba31f9019e88dbf09fccaccdb1d50879407077dc331d038b02d2100"
+  ]
 }

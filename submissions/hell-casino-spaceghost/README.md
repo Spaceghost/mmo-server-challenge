@@ -1,23 +1,26 @@
 # Hell Casino
 
-A Mississippi palace packet is taking on passengers in 1878. Board from the painted title screen and follow the runner between II and III. The grand stair climbs again every time it reaches the landing. A vampire maître d’hôtel, a horned porter, a skeleton waiter and Madame Celeste attend the tables and promenades. The client runs the original Doom renderer at 640 × 400, with James Randall’s WebGPU path tracer on supported browsers. [The WAD, engine and multiplayer proof](doom/README.md)
+A Mississippi palace packet is taking on passengers in 1878. Take Madame Celeste’s invitation straight to the felt, or board on foot and follow the runner between II and III. The grand stair climbs again every time it reaches the landing. A vampire maître d’hôtel, a horned porter, a skeleton waiter and Madame Celeste attend the tables and promenades. The client runs the original Doom renderer at 640 × 400, with James Randall’s WebGPU path tracer on supported browsers. [The WAD, engine and multiplayer proof](doom/README.md)
 
 | Control | Action |
 | --- | --- |
 | WASD or on-screen arrows | Walk. Drag to look around in first person. Q and X turn in steps. |
-| Click the felt, then E or **Sit down** | Walk to the table and take a seat. Choose the house, a duel or a tournament. |
+| **Play the Widow’s 21** | Buy in for five play chips and choose your first keepsake. H hits, S stands, X snips with the shears, and 1 or 2 chooses a reflection. |
+| Click a poker table sign, then E or **Sit down** | Walk to the table and take a seat. Choose the house, a duel or a tournament. |
 | Space, F, or a click on a passenger | Toss a house coin to the person you aim at, including the staff. Watch it arc to their hand. The gratuity leaves both play-chip racks intact. |
-| R or **Passage register** | Open the directory to walk to either table, dial a room, visit a landmark, or copy your room link. A mirror door leads back through its pair. |
+| R or **Passage register** | Open the directory to walk to any table, dial a room, visit a landmark, or copy your room link. A mirror door leads back through its pair. |
 | V or **Automap** | Open or close Doom’s automap. |
 | Brass bell | Ring for a play-chip comp. Tipping and the bell share the v1 USE cooldown. |
 
 Walk the moonlight promenade for a view over the gunwale. Taking the same stair brings friends to the same landing, and walking it in reverse brings them back. The four invitations in a Midnight Passage vary each run. Find the purser by the bell, visit the hosts on your card and spend lamp oil for three seals. Their other offers range from a sure dance for two seals to a double-or-nothing encore. Carry the key to Cabin Zero. Its trunk offers a silver palisade for two center defenses or a signet for one rank of guards in the next game against the house.
 
+**The Widow’s Twenty-One** is a private three-hand blackjack run. Each passenger starts with 100 play chips. Five go on the felt. Before drawing, choose one of two keepsakes. The Borrowed Eye shows the next card, the Pearl Shears snip the last one, the Silver Mirror lets you choose between two actual draws, and Funeral Lace burns the first bust card and forces a stand. Each win doubles the stake. Bank ten or twenty chips, or add a keepsake and risk the lot at the next bell. Celeste stands on 17 at the first bell, 18 at the second, and 17 with ties in her favor at the last. The first two bells return the stake on a tie. Three wins pay forty. Other guests can play in parallel. Madame keeps a public tally of occupied chairs and remembers the last passenger to take the whole purse. [House rules](widow.nelua) · [Two-passenger table check](checks/widow.mjs)
+
 **Hold’em Keep** deals two private cards and a five-card board. Your 25-chip buy-in becomes your fortress. Each street telegraphs a raid on one of three gates. Guard, buy a permanent sentry, or put two chips into the pot. A raise gives the other player a call-or-fold choice. The best five-card hand takes the pot at showdown. Chips spent on defense are also chips removed from the fortress.
 
 **Five-Card Front** deals one private card and one exposed card initially, then three more exposed cards. Port, center and starboard have independent towers. Guard a lane, spend chips on a push, or raise. Minions hitting an open lane damage the opposing stack. A showdown win also pushes the chosen lane.
 
-Between hands, take four chips, reinforce a lane or train your guards/minions. Upgrades last for the run. A stack of one chip or less, or the end of the fifth hand, settles the run. The standard USE outcome follows the frozen odds and cumulative ledger. Using the brass bell credits that reward to the spendable rack. All wagers, hands and prizes use play chips.
+Between hands, take four chips, reinforce a lane, train your guards/minions, or swear one oath for the run. The Lace Parasol guards every gate or lane when you guard. The Funeral Bell makes a sentry built at a raided gate cost the rival two chips, or lets a stud push strike the neighboring lane as well. The brass miniatures on the felt show the defenses changing. Upgrades last for the run. A stack of one chip or less, or the end of the fifth hand, settles the run. The standard USE outcome follows the frozen odds and cumulative ledger. Using the brass bell credits that reward to the spendable rack. All wagers, hands and prizes use play chips.
 
 ## Seats and tournaments
 
@@ -49,7 +52,7 @@ Open `http://127.0.0.1:8090`. The committed browser configuration uses v1 MOVE, 
 
 The 20 Hz simulation writes one immutable f32 position/grid view for the tick and encodes each subject’s exact 13-byte STATE row once. Workers claim whole port groups one port at a time. Each port has a single writer for its connections and batched UDP queue. Per-worker scratch stores the 50/150/155-unit classification and snapshot segments. A barrier completes before the next tick mutates the world. Small populations take the direct path. `FANOUT_WORKERS` selects 1–16 workers and defaults to 2. Linux recvmmsg/sendmmsg amortize syscalls and the authoritative server owns no HTTP or asset listener. Session capacity is 16,384.
 
-Poker settlement runs on the simulation thread once per table decision. Occupied tables receive a one-second deadline check. A command has an 11-byte application payload and changed tables send a private 56-byte state payload per seat. The two table games share the rules engine with the same v1 transport. The WebRTC gateway has no wallet, cards or route to that engine. [Poker evaluation](poker.nelua) · [Table rules](tables.nelua) · [Room and transport implementation](server.nelua)
+Poker settlement runs on the simulation thread once per table decision. Occupied tables receive a one-second deadline check. A command has an 11-byte application payload and changed tables send a private 56-byte state payload per seat. Both poker variants share that rules engine. Blackjack takes a six-byte decision and returns a private 64-byte snapshot on the same reliable path. Only revealed cards leave the server. Blackjack adds no periodic table updates. The WebRTC gateway has no wallet, cards or route to that engine. [Poker evaluation](poker.nelua) · [Table rules](tables.nelua) · [Room and transport implementation](server.nelua)
 
 ## Independent WebRTC deployment
 
@@ -81,7 +84,9 @@ With Playwright Core and Chromium installed, the optional two-browser check take
 node checks/promenade.mjs http://127.0.0.1:8090/
 node checks/doom-multiplayer.mjs http://127.0.0.1:8090/ /tmp/hellcasino-proof
 node checks/passage.mjs http://127.0.0.1:8090/
+node checks/widow.mjs http://127.0.0.1:8090/
+node checks/frame-pacing.mjs https://your-webrtc-deployment.example/ auto
 node checks/staircase.mjs https://your-webrtc-deployment.example/
 ```
 
-The deck check traverses the binary BSP and verifies both table sectors and the passage anchors. The rules check enumerates all 2,598,960 five-card hands and plays 128 complete runs. The tournament check uses four real WebSocket/UDP sessions at each table, plays a hand, applies simultaneous upgrades and settles a tournament after a disconnect. For performance, the official referee judges five-minute holds. The accompanying shootout records the earlier server implementations and the separately tested production rendering codec. [Server shootout](research/shootout/README.md) · [Fanout measurements and capacity model](research/fanout/README.md)
+The deck check traverses the binary BSP and verifies all three table sectors and the passage anchors. The rules check enumerates all 2,598,960 five-card hands and plays 128 poker runs and 2,048 seeded blackjack runs. It checks each poker oath, all four keepsakes, changing house laws, and single settlement. The tournament check uses four real WebSocket/UDP sessions at each table, plays a hand, applies simultaneous upgrades and settles a tournament after a disconnect. For performance, the official referee judges five-minute holds. The accompanying shootout records the earlier server implementations and the separately tested production rendering codec. [Server shootout](research/shootout/README.md) · [Fanout measurements and capacity model](research/fanout/README.md)

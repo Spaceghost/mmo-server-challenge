@@ -348,13 +348,16 @@ func (g *gateway) step(now time.Time) {
 				continue
 			}
 			x, y := float64(p.dx), float64(p.dy)
-			step := 12 / math.Hypot(x, y)
+			step := 10 / math.Hypot(x, y)
 			previousY := p.y
-			if canWalk(p.x+x*step, p.y) {
-				p.x += x * step
-			}
-			if canWalk(p.x, p.y+y*step) {
-				p.y += y * step
+			// Two short collision sweeps cover forty Doom units per 100 ms tick.
+			for stride := 0; stride < 2; stride++ {
+				if canWalk(p.x+x*step, p.y) {
+					p.x += x * step
+				}
+				if canWalk(p.x, p.y+y*step) {
+					p.y += y * step
+				}
 			}
 			crossStair(p, previousY)
 			changed = true

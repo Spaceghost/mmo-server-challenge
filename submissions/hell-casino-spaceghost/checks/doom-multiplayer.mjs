@@ -68,7 +68,8 @@ async function board(name, classic) {
     });
   });
   const u = new URL(target);
-  if (classic) u.searchParams.set("renderer", "classic");
+  if (classic || process.env.REQUIRE_WEBGPU)
+    u.searchParams.set("renderer", classic ? "classic" : "webgpu");
   u.searchParams.set("room", room);
   u.searchParams.set("name", name);
   await p.goto(u.href, { waitUntil: "domcontentloaded" });

@@ -15,10 +15,12 @@ import {
 } from "./lobby.js";
 import { midnightPassage } from "./passage.js";
 import { landmarks } from "./rooms.js";
-import { createWorld, cardName } from "./world.js";
+import { cardName, cardFan } from "./cards.js";
+import { supperTable } from "./widow.js";
+import { cue } from "./saloon-sound.js";
 
 const $ = (id) => document.getElementById(id);
-const names = ["Hold’em Keep", "Five-Card Front"],
+const names = ["Hold’em Keep", "Five-Card Front", "The Widow’s Twenty-One"],
   lanes = ["Port", "Center", "Starboard"];
 const handNames = [
   "High card",
@@ -37,6 +39,7 @@ const streets = [
 ];
 let ws,
   online = false,
+  rackReady = false,
   pending = new Uint8Array(),
   wallet = 0,
   seq = 0,
@@ -53,6 +56,8 @@ let ws,
 let previewSeat = false,
   compSeq = 0;
 let world,
+  openingWorld,
+  lastFloor,
   queueMessage = "",
   roomDigits = "",
   replaceDigit = true;
@@ -67,15 +72,50 @@ function interact(action, a, b) {
   }
   if (action === "directory") openRegister();
 }
-try {
-  world = await createWorld(canvas, interact);
-} catch (error) {
-  $("status").textContent = "Boarding failed";
-  $("feedback").textContent =
-    "The Doom engine could not load. Reload to board again.";
-  throw error;
+function loadWorld() {
+  if (!openingWorld) {
+    openingWorld = import("./world.js")
+      .then((m) => m.createWorld(canvas, interact))
+      .then((ready) => {
+        world = ready;
+        setTipAim(world.aim);
+        if (lastFloor) world.sync(lastFloor);
+        render();
+      })
+      .catch((error) => {
+        openingWorld = null;
+        $("feedback").textContent =
+          "The promenade could not open. Choose Walk the promenade to try again.";
+        console.error(error);
+      });
+  }
+  return openingWorld;
 }
-setTipAim(world.aim);
+const supper = supperTable({
+  send: (revision, action, pick) =>
+    send(0xa8, 6, (d, i) => {
+      d.setUint32(i, revision, true);
+      d.setUint8(i + 4, action);
+      d.setUint8(i + 5, pick);
+    }),
+  canEnter: () =>
+    !online || !rackReady
+      ? null
+      : wallet >= 5 &&
+        !queued &&
+        !finalist &&
+        !previewSeat &&
+        (!table || table.phase === 3),
+  changed: () => render(),
+  returnToDeck: () => {
+    loadWorld();
+    canvas.focus();
+  },
+});
+export function enterPacket(toWidow = false) {
+  if (toWidow) supper.open();
+  else return loadWorld();
+}
 const passage = midnightPassage((rev, stop, pick) =>
   send(0xa6, 6, (d, i) => {
     d.setUint32(i, rev, true);
@@ -84,11 +124,12 @@ const passage = midnightPassage((rev, stop, pick) =>
   }),
 );
 document.addEventListener("world:floor", (e) => {
-  world.sync(e.detail);
+  lastFloor = e.detail;
+  world?.sync(e.detail);
   passage.floor(e.detail);
 });
-document.addEventListener("world:pop", (e) => world.emitBurst(e.detail));
-document.addEventListener("world:clearPops", () => world.clearPops());
+document.addEventListener("world:pop", (e) => world?.emitBurst(e.detail));
+document.addEventListener("world:clearPops", () => world?.clearPops());
 function roomSigns(info) {
   $("roomNo").textContent =
     String(info.number) + (info.annex > 1 ? " · " + info.annex : "");
@@ -101,7 +142,14 @@ document.addEventListener("floorroom", (e) => roomSigns(e.detail));
 $("nextDoor").onclick = () => travel(destinations()[0]);
 $("mirrorDoor").onclick = () => travel(destinations()[1]);
 function openRegister() {
-  if (!online || table?.phase === 1 || table?.phase === 2 || finalist) return;
+  if (
+    !online ||
+    supper.showing ||
+    table?.phase === 1 ||
+    table?.phase === 2 ||
+    finalist
+  )
+    return;
   roomDigits = String(currentRoom().number);
   replaceDigit = true;
   $("dialed").textContent = roomDigits;
@@ -111,8 +159,8 @@ function openRegister() {
 }
 $("directory").onclick = openRegister;
 $("guide").onclick = () => $("guidebook").showModal();
-for (const dialog of document.querySelectorAll("dialog"))
-  dialog.querySelector(".close").onclick = () => dialog.close();
+for (const close of document.querySelectorAll("dialog .close"))
+  close.onclick = () => close.closest("dialog").close();
 function go(n) {
   if (n < 1n || n > roomLimit()) {
     $("registryStatus").textContent =
@@ -173,7 +221,7 @@ document.addEventListener("keydown", (e) => {
     }
     return;
   }
-  if ($("guidebook").open || $("encounter").open) return;
+  if ($("guidebook").open || $("encounter").open || supper.showing) return;
   if (e.key.toLowerCase() === "r") {
     e.preventDefault();
     openRegister();
@@ -184,6 +232,10 @@ document.addEventListener("keydown", (e) => {
 });
 $("sit").onclick = () => {
   if (near === choice && online) {
+    if (choice === 2) {
+      supper.open();
+      return;
+    }
     previewSeat = true;
     render();
   }
@@ -219,9 +271,14 @@ function select(id, walk = true) {
   choice = id;
   table = null;
   $("feedback").textContent = "";
-  if (walk) walkTo(id);
+  if (walk) {
+    previewSeat = false;
+    walkTo(id);
+  }
   render();
 }
+$("widowTab").onclick = () => select(2);
+$("deckWidow").onclick = () => supper.open();
 $("holdTab").onclick = () => select(0);
 $("studTab").onclick = () => select(1);
 
@@ -271,25 +328,83 @@ function button(root, label, disabled, fn) {
   root.append(b);
   return b;
 }
+// The three felt miniatures track the same public defenses as the lane controls.
+const markers = lanes.map((name) => {
+  const berth = document.createElement("div"),
+    stack = document.createElement("i"),
+    boat = document.createElement("i"),
+    label = document.createElement("span");
+  stack.className = "fort";
+  boat.className = "packet";
+  label.textContent = name;
+  berth.append(stack, boat, label);
+  $("miniatures").append(berth);
+  return berth;
+});
+function paintLanes(t, previous) {
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  for (const [i, berth] of markers.entries()) {
+    const before = previous?.hand === t.hand ? previous : null;
+    const struck =
+      before &&
+      (before.def[i] > t.def[i] ||
+        before.other[i] > t.other[i] ||
+        (t.kind === 0 && before.raidLane === i && before.street !== t.street));
+    berth.classList.toggle(
+      "target",
+      t.phase === 1 && !t.kind && t.raidLane === i,
+    );
+    berth.classList.toggle("broken", t.kind === 1 && t.def[i] === 0);
+    berth.style.setProperty("--levels", Math.min(8, t.def[i]));
+    berth.style.setProperty("--rival", Math.min(6, t.other[i]));
+    if (struck && !reduced)
+      berth.animate(
+        [
+          { transform: "translateY(0)", backgroundColor: "#b9744999" },
+          { transform: "translateY(-3px)" },
+          { transform: "translateY(0)", backgroundColor: "transparent" },
+        ],
+        { duration: 460 },
+      );
+  }
+}
 function render() {
   const t = table,
     kind = t?.kind ?? choice,
     playing = !!t && t.phase !== 3,
     atTable = online && near === choice;
-  setSeated(playing || finalist || previewSeat);
-  passage.seated(playing || queued || finalist || previewSeat);
-  world.setTable(t, lane, previewSeat ? choice : null);
+  setSeated(playing || finalist || previewSeat || supper.showing);
+  passage.seated(
+    playing || queued || finalist || previewSeat || supper.showing,
+  );
+  world?.setTable(t, lane, previewSeat ? choice : null);
   document.body.classList.toggle("at-table", !!t || previewSeat);
-  $("seat").hidden = !(t || queued || atTable);
+  $("seat").hidden = supper.showing || !(t || queued || atTable);
+  $("pokerFelt").hidden = !t;
+  $("deckWidow").disabled = playing || queued || previewSeat || finalist;
+  $("sit").firstChild.textContent =
+    kind === 2 ? "Play · 5 chips " : "Sit down ";
+  if (t) {
+    $("pokerFelt").dataset.kind = kind;
+    const n = kind ? t.street + 2 : 2;
+    cardFan($("pokerMine"), t.mine.slice(0, n));
+    cardFan($("pokerEnemy"), t.foe.slice(0, n));
+    cardFan($("pokerBoard"), kind ? [] : t.board.filter((id) => id !== 255));
+  }
   $("bank").textContent = online ? wallet.toLocaleString() : "—";
   $("tableName").textContent = names[kind];
   $("subtitle").textContent = t
     ? kind
       ? "Five-card stud · lane defense"
       : "Texas hold’em · fortress defense"
-    : "25 play chips per seat";
+    : kind === 2
+      ? "Private blackjack · 5 play chips"
+      : "25 play chips per seat";
   $("directory").disabled = !online || playing || finalist;
-  $("holdTab").disabled = $("studTab").disabled = playing || queued;
+  $("holdTab").disabled =
+    $("studTab").disabled =
+    $("widowTab").disabled =
+      playing || queued;
   $("bell").disabled = !online;
   $("sit").hidden = !!t || queued || previewSeat;
   $("entrance").hidden = !previewSeat || !!t || queued;
@@ -325,7 +440,9 @@ function render() {
     locked = waiting || !online;
   $("matchInfo").textContent =
     (t.leg === 1 ? "Semifinal · " : t.leg === 2 ? "Final · " : "") +
-    (t.pvp ? "Rival aboard" : "Playing the house") +
+    (t.pvp
+      ? "Rival aboard"
+      : "Playing the house · " + (kind ? "The Horned Porter" : "Baptiste")) +
     " · Hand " +
     t.hand +
     "/5 · " +
@@ -347,6 +464,9 @@ function render() {
       },
     );
     b.classList.toggle("active", i === lane);
+    b.classList.toggle("raid", !kind && t.phase === 1 && i === t.raidLane);
+    b.dataset.kind = kind;
+    b.style.setProperty("--strength", Math.min(1, t.def[i] / 6));
     b.setAttribute("aria-pressed", String(i === lane));
   });
   const stacks = "You " + t.chips + " · Rival " + t.enemy + " chips.";
@@ -405,8 +525,29 @@ function render() {
         locked || done || t.perk >= 2,
         () => command(5, 2),
       );
+      if (!t.oath) {
+        button(controls, "Lace Parasol · guard all three", locked || done, () =>
+          command(5, 3),
+        );
+        button(
+          controls,
+          kind
+            ? "Funeral Bell · strike a second lane"
+            : "Funeral Bell · raid while building",
+          locked || done,
+          () => command(5, 4),
+        );
+      }
     }
   }
+  if (t.oath)
+    $("tip").textContent +=
+      " " +
+      (t.oath === 1
+        ? "Lace Parasol covers all three when you guard."
+        : kind
+          ? "Funeral Bell strikes the next lane when you push."
+          : "Funeral Bell costs your rival two chips when you build at the raid.");
 }
 function processFrame(op, b) {
   const u = (i) => b.getUint32(i, true),
@@ -436,13 +577,19 @@ function processFrame(op, b) {
         "The house sent " + [1, 5, 25, 100, 1000, 10000][s(4)] + " chips.";
     }
     coreFloor(op, b);
+  } else if (op === 0xa9 && b.byteLength === 64) {
+    wallet = supper.snapshot(b);
+    render();
   } else if (op === 0xa7 && b.byteLength === 10) {
     passage.snapshot(b);
   } else if (op === 0xa1 && b.byteLength === 4) {
     wallet = u(0);
+    rackReady = true;
+    supper.joined();
     render();
   } else if (op === 0xa2 && b.byteLength === 56) {
     previewSeat = false;
+    const previous = table;
     table = {
       rev: u(0),
       kind: v(4),
@@ -456,7 +603,8 @@ function processFrame(op, b) {
       winner: v(12),
       raidLane: v(13),
       raid: v(14),
-      perk: v(15),
+      perk: v(15) & 15,
+      oath: v(15) >> 4,
       chips: s(16),
       enemy: s(18),
       pot: s(20),
@@ -471,6 +619,32 @@ function processFrame(op, b) {
       foeRank: v(46),
       folded: v(47),
     };
+    paintLanes(table, previous);
+    if (!previous || previous.hand !== table.hand) cue("deal");
+    else if (previous.rev !== table.rev) {
+      cue(
+        table.phase !== 1 && previous.phase === 1
+          ? table.winner === table.who
+            ? "win"
+            : "loss"
+          : "guard",
+      );
+      const effect = $("pokerFelt");
+      effect.dataset.beat =
+        table.phase !== 1
+          ? table.winner === table.who
+            ? "win"
+            : "loss"
+          : "guard";
+      if (!matchMedia("(prefers-reduced-motion: reduce)").matches)
+        effect.animate(
+          [
+            { transform: "translateX(-50%) scale(1.02)" },
+            { transform: "translateX(-50%) scale(1)" },
+          ],
+          { duration: 250 },
+        );
+    }
     wallet = u(52);
     finalist = false;
     choice = table.kind;
@@ -570,6 +744,9 @@ function board() {
   };
   ws.onclose = () => {
     online = false;
+    rackReady = false;
+    lastFloor = null;
+    supper.reset();
     previewSeat = false;
     table = null;
     queued = false;

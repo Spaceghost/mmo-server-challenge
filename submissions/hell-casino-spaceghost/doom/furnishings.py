@@ -6,11 +6,10 @@ from art import Picture
 
 
 def flatwork(key):
-    trim = Path(__file__).with_name("cabin-finish.idx").read_bytes()
     if key == "HCRUNNER":
-        return trim[32768:36864]
+        return Path(__file__).with_name("night-lacquer.idx").read_bytes()[:4096]
     if key == "HCCOFF":
-        return trim[36864:40960]
+        return Path(__file__).with_name("night-lacquer.idx").read_bytes()[4096:]
     data = bytearray()
     for y in range(64):
         for x in range(64):
@@ -21,7 +20,7 @@ def flatwork(key):
                 a = (x + y) % 32
                 b = (x - y) % 32
                 along = b if (x // 32 + y // 32) % 2 else a
-                color = 76 if along % 8 == 0 else 68 + (along // 8 + grain // 3) % 6
+                color = 77 if along % 8 == 0 else 73 + (along // 8 + grain // 4) % 3
             elif key == "HCDAMASK":
                 d = (abs(u - 16) * abs(v - 16)) % 50
                 color = 147 if 17 <= d <= 20 else 125 if d < 28 else 126
@@ -193,6 +192,24 @@ def fittings():
     panels = Path(__file__).with_name("saloon-panels.idx").read_bytes()
     assert len(panels) == 4 * 128**2
     result = []
+    glass = Path(__file__).with_name("pilot-glass.idx").read_bytes()
+    for i, name in enumerate(("MWALL1_1", "MWALL2_1", "MWALL3_1")):
+        p = Picture(128, 128)
+        p.rows = [
+            glass[y * 384 + i * 128 : y * 384 + (i + 1) * 128] for y in range(128)
+        ]
+        result.append((name, p.patch()))
+    fascia = Picture(64, 128, 76)
+    for y in range(128):
+        for x in range(64):
+            if y % 32 in (0, 1):
+                ink = 69
+            elif y % 32 in (4, 28) and 4 < x % 32 < 28:
+                ink = 73
+            else:
+                ink = 75 + ((x // 11 + y // 4) % 2)
+            fascia.rows[y][x] = ink
+    result.append(("RW19_3", fascia.patch()))
     for i, slot in enumerate(("RW35_1", "WALL64_2", "RW35_2", "W64B_1")):
         p = Picture(128, 128)
         for y in range(128):
@@ -229,6 +246,41 @@ def fittings():
         ]
     )
     return result
+
+
+def gaslights():
+    for j, sway in enumerate((-1, 0, 1, 0)):
+        p = Picture(29, 67)
+        p.polygon(
+            [
+                (5, 65),
+                (11, 60),
+                (13, 44),
+                (13, 22),
+                (16, 22),
+                (16, 45),
+                (19, 60),
+                (25, 65),
+            ],
+            68,
+        )
+        p.rect(3, 64, 23, 2, 163)
+        for x, y in ((5, 23), (14, 15), (23, 23)):
+            stroke(p, [(14, 37), (x, 31), (x, y + 3)], 163, 2)
+            p.polygon(
+                [
+                    (x - 4, y),
+                    (x - 2, y - 7),
+                    (x + sway, y - 11 - j % 2),
+                    (x + 3, y - 5),
+                    (x + 4, y),
+                    (x, y + 3),
+                ],
+                160,
+            )
+            p.rect(x - 1, y - 4, 3, 5, 52)
+            p.rect(x - 4, y + 1, 9, 2, 68)
+        yield ("TBLU" + "ABCD"[j] + "0", p.patch(14, 66))
 
 
 def staff():

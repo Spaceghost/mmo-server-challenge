@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { WadParser } from "../web/vendor/wad-parser.js";
 import { decodeDeck } from "../web/deck.js";
 import { doors } from "../web/rooms.js";
 const file = await readFile(
@@ -8,10 +9,29 @@ const file = await readFile(
 const deck = decodeDeck(
   file.buffer.slice(file.byteOffset, file.byteOffset + file.byteLength),
 );
+const register = await readFile(
+  new URL("../web/maps/register.wad", import.meta.url),
+);
+const small = new WadParser(
+  register.buffer.slice(
+    register.byteOffset,
+    register.byteOffset + register.byteLength,
+  ),
+);
+const full = new WadParser(
+  file.buffer.slice(file.byteOffset, file.byteOffset + file.byteLength),
+);
+for (const name of ["HCNAV", "HCPLACES", "HCSTAFF"]) {
+  const bytes = (wad) => {
+    const d = wad.getLumpData(wad.getLumpByName(name));
+    return new Uint8Array(d.buffer, d.byteOffset, d.byteLength);
+  };
+  assert.deepEqual(bytes(small), bytes(full));
+}
 assert.equal(deck.map.name, "MAP01");
 assert(deck.map.subsectors.length > 1);
 assert.equal(deck.sectorAt(deck.spawn.x, deck.spawn.z).tag, 1);
-for (const tag of [101, 102, 201, 202, 203]) {
+for (const tag of [101, 102, 103, 201, 202, 203]) {
   const p = deck.anchors.get(tag);
   assert(p);
   assert.equal(deck.sectorAt(p.x, p.z).tag, tag);
@@ -28,7 +48,7 @@ console.log(
   deck.map.sectors.length,
   "sectors,",
   deck.map.subsectors.length,
-  "subsectors, both tables, three passages and mirror return routes passed",
+  "subsectors, all three tables, three passages and mirror return routes passed",
 );
 
 const grid = await readFile(new URL("../presence/deck.bin", import.meta.url));

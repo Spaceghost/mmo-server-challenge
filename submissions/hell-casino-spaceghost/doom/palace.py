@@ -23,8 +23,8 @@ class Finish:
         return replace(self, **changes)
 
 
-cabin = Finish("HCPARQ", "HCCOFF", "WOOD10", 192, 208)
-carpet = cabin.alter(floor="HCRUNNER", height=272, light=232)
+cabin = Finish("HCPARQ", "HCCOFF", "WOOD10", 192, 184)
+carpet = cabin.alter(floor="HCRUNNER", height=272, light=208)
 arcade = cabin.alter(floor="HCTILE", wall="PANEL3", height=144)
 garden = cabin.alter(floor="HCTILE", top="HCGLASS", wall="ROCK5", height=224, light=232)
 veranda = cabin.alter(
@@ -129,6 +129,39 @@ def palace():
         )
         p.place(tag, title, x, 0)
         p.thing(x, 144, 35, 270)
+    r(
+        -864,
+        -64,
+        -672,
+        64,
+        cabin.alter(
+            floor="HCFELT", wall="CEMENT2", step=35, height=224, tag=103, walk=False
+        ),
+    )
+    p.place(103, "The Widow’s Twenty-One", -768, 0)
+    # The two transoms frame a clear, full-height view down the main aisle.
+    for start in (-512, 128):
+        for j, pane in enumerate(("MARBLE1", "MARBLE2", "MARBLE3")):
+            x = start + j * 128
+            r(
+                x,
+                288,
+                x + 128,
+                320,
+                cabin.alter(
+                    step=128,
+                    height=224,
+                    wall=pane,
+                    floor="HCBRASS",
+                    light=228,
+                    walk=False,
+                ),
+            )
+        p.thing(start + 24, 254, 44)
+        p.thing(start + 360, 254, 44)
+    for y in (-960, 864, 1824):
+        for x in (-176, 176):
+            p.thing(x, y, 44)
     for x, tag, title in [
         (-704, 201, "Passage to the next salon"),
         (704, 202, "Mirror passage"),
@@ -312,6 +345,7 @@ def palace():
     # Roster shares its native Doom coordinates with the coin targeting code.
     p.staff = []
     roster = [
+        # Retain existing staff identifiers when adding members at the end.
         (
             -320,
             144,
@@ -385,6 +419,15 @@ def palace():
             "Third floor, darlin’. Just one more flight.",
         ),
     ]
+    roster.append(
+        (
+            -768,
+            115,
+            32,
+            "Madame Celeste, the widow",
+            "Pull up a chair, sugar. I only collect what you leave on the felt.",
+        )
+    )
     p.things = [t for t in p.things if t[3] != 35]
     for x, y, kind, title, thanks in roster:
         p.thing(x, y, kind, 270)
@@ -428,7 +471,7 @@ def geometry(p):
 
     def side(s, mid, other, offset):
         trim = sectors[other].wall if other is not None else "PANEL3"
-        sides.append((offset, 0, "PANEL3", trim, mid, s))
+        sides.append((offset, 0, "PANEL8", trim, mid, s))
         return len(sides) - 1
 
     for (x, y), s in ids.items():

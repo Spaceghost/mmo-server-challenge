@@ -20,7 +20,8 @@
 #define API EMSCRIPTEN_KEEPALIVE
 
 static uint8_t before_sprites[WIDTH * HEIGHT], sprite_mask[WIDTH * HEIGHT];
-static uint32_t frame[WIDTH * HEIGHT], overlay[WIDTH * HEIGHT];
+static uint32_t frame[WIDTH * HEIGHT], palette[256];
+static int masked_view;
 static mobj_t *peers[PEERS];
 static int peer_pixels, hand_tics;
 static int shown[15], seat = 0, in_map = 0;
@@ -71,16 +72,16 @@ void casino_column(int x, int lo, int hi, int peer) {
     if (x < 0 || x >= WIDTH) return;
     if (lo < 0) lo = 0;
     if (hi >= HEIGHT) hi = HEIGHT-1;
-    for (int y=lo;y<=hi;y++) sprite_mask[y*WIDTH+x] = 1;
     if (peer && hi>=lo) peer_pixels += hi-lo+1;
+    if (masked_view) for (int y=lo;y<=hi;y++) sprite_mask[y*WIDTH+x] = 1;
 }
 void casino_begin_view(void) {
     peer_pixels = 0;
-    memset(sprite_mask,0,sizeof(sprite_mask));
+    if (masked_view) memset(sprite_mask,0,sizeof(sprite_mask));
 }
 void casino_mask(int sprites_drawn) {
     if (!sprites_drawn) {
-        memcpy(before_sprites, I_VideoBuffer, sizeof(before_sprites));
+        if (masked_view) memcpy(before_sprites, I_VideoBuffer, sizeof(before_sprites));
         return;
     }
     if (!seat) picture(438,264,hand_tics ? "HCHAND1":"HCHAND0",1);
@@ -89,14 +90,18 @@ void casino_mask(int sprites_drawn) {
         if (seat == 2) row(5, 5, 77);
         row(10, seat == 3 ? 5 : 2, 113);
     }
-    for (int i = 0; i < WIDTH*HEIGHT; i++)
+    if (masked_view) for (int i = 0; i < WIDTH*HEIGHT; i++)
         sprite_mask[i] |= before_sprites[i] != I_VideoBuffer[i];
 }
-void DG_DrawFrame(void) {
-    for (int i = 0; i < WIDTH*HEIGHT; i++) {
-        uint32_t c = DG_ScreenBuffer[i];
-        frame[i] = 0xff000000u | ((c & 255) << 16) | (c & 0xff00) | ((c >> 16) & 255);
-        overlay[i] = sprite_mask[i] ? frame[i] : 0;
+void DG_DrawFrame(void) {}
+void casino_palette(int i, int r, int g, int b) {
+    palette[i] = 0xff000000u | ((unsigned)b << 16) | ((unsigned)g << 8) | (unsigned)r;
+}
+void casino_present(void) {
+    if (masked_view) {
+        for (int i = 0; i < WIDTH*HEIGHT; i++) frame[i] = sprite_mask[i] ? palette[I_VideoBuffer[i]] : 0;
+    } else {
+        for (int i = 0; i < WIDTH*HEIGHT; i++) frame[i] = palette[I_VideoBuffer[i]];
     }
 }
 API void casino_boot(void) {
@@ -113,7 +118,12 @@ API int casino_tick(void) {
     doomgeneric_Tick();
     return gamestate == GS_LEVEL && players[consoleplayer].mo != NULL;
 }
-API uint32_t *casino_frame(int masked) { return masked ? overlay : frame; }
+API uint32_t *casino_frame(int masked) {
+    extern void D_Display(void);
+    masked_view=masked;
+    D_Display();
+    return frame;
+}
 API void casino_table(int mode) { seat = mode; }
 API void casino_card(int slot, int id) {
     if (slot >= 0 && slot < 15) shown[slot] = id == 255 ? 52 : id >= 0 && id < 52 ? id : -1;

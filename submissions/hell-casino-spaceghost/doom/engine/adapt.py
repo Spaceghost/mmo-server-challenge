@@ -35,3 +35,14 @@ p=Path('r_plane.c')
 p.write_text(p.read_text().replace('!= 0xff)', '!= 0xffff)').replace('= 0xff;', '= 0xffff;').replace('MAXVISPLANES\t128','MAXVISPLANES\t1024').replace('SCREENWIDTH*64','SCREENWIDTH*256').replace('dc_iscale = pspriteiscale>>detailshift;', 'dc_iscale = (pspriteiscale/2)>>detailshift;'))
 replace('m_menu.c','screenblocks = 10','screenblocks = 11')
 p=Path('d_main.c');p.write_text(p.read_text().replace('viewheight == 200','viewheight == SCREENHEIGHT'))
+
+# The browser runs Doom simulation at TICRATE and presents once per animation frame.
+replace('d_main.c', '    if (screenvisible)\n    {\n        D_Display ();\n    }', '')
+replace('i_video.c', 'void I_FinishUpdate (void)\n{', '''void I_FinishUpdate (void)
+{
+    extern void casino_present(void);
+    casino_present();
+    return;''')
+replace('i_video.c', 'colors[i].b = gammatable[usegamma][*palette++];', '''colors[i].b = gammatable[usegamma][*palette++];
+        extern void casino_palette(int,int,int,int);
+        casino_palette(i, colors[i].r, colors[i].g, colors[i].b);''')

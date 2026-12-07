@@ -10,6 +10,21 @@ function side(x, y, node) {
   if (!node.dy) return Number(dy <= 0 ? node.dx < 0 : node.dx > 0);
   return Number(dy * node.dx >= dx * node.dy);
 }
+export function deckLayout(wad) {
+  const lump = (name) => wad.getLumpData(wad.getLumpByName(name));
+  const places = JSON.parse(new TextDecoder().decode(lump("HCPLACES")));
+  const anchors = new Map(
+    places.map((p) => [p.tag, { x: p.x / units, z: -p.y / units }]),
+  );
+  const nav = navigation(lump("HCNAV"));
+  return {
+    units,
+    places,
+    anchors,
+    nav,
+    staff: JSON.parse(new TextDecoder().decode(lump("HCSTAFF"))),
+  };
+}
 export function decodeDeck(buffer) {
   const wad = new WadParser(buffer),
     map = wad.parseLevel("MAP01");
@@ -28,12 +43,6 @@ export function decodeDeck(buffer) {
       ],
     });
   }
-  const lump = (name) => wad.getLumpData(wad.getLumpByName(name));
-  const places = JSON.parse(new TextDecoder().decode(lump("HCPLACES")));
-  const anchors = new Map(
-    places.map((p) => [p.tag, { x: p.x / units, z: -p.y / units }]),
-  );
-  const nav = navigation(lump("HCNAV"));
   function sectorAt(x, z) {
     const mx = x * units,
       my = -z * units;
@@ -51,12 +60,8 @@ export function decodeDeck(buffer) {
   const t = map.things.find((t) => t.type === 1);
   return {
     map,
-    anchors,
-    places,
-    staff: JSON.parse(new TextDecoder().decode(lump("HCSTAFF"))),
-    nav,
+    ...deckLayout(wad),
     sectorAt,
-    units,
     spawn: {
       x: t.x / units,
       z: -t.y / units,

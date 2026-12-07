@@ -1,6 +1,8 @@
+import "./saloon-sound.js";
 const $ = (id) => document.getElementById(id);
 let playing = false,
-  loading = false;
+  loading = false,
+  entry;
 const title = $("titleScreen"),
   game = $("voyage"),
   board = $("boardPacket");
@@ -20,36 +22,38 @@ function showDeck() {
     sessionStorage.setItem("hellcasino-aboard", "yes");
   } catch {}
 }
-async function embark() {
-  if (playing) {
-    showDeck();
-    return;
-  }
+async function embark(toWidow = false) {
   if (loading) return;
   loading = true;
-  board.disabled = true;
-  board.textContent = "Opening the gangway…";
+  board.disabled = $("playWidow").disabled = true;
+  $("boardingNote").textContent = toWidow
+    ? "Drawing up a chair…"
+    : "Opening the gangway…";
   try {
-    await import("./game.js");
+    entry = await import("./game.js");
     playing = true;
     showDeck();
+    await entry.enterPacket(toWidow);
+    $("boardingNote").textContent = "";
   } catch (error) {
-    board.textContent = "Try the gangway again";
-    board.disabled = false;
+    game.hidden = true;
+    title.hidden = false;
     $("boardingNote").textContent =
-      "The gangway could not open. Board again to reload.";
-    board.onclick = () => location.reload();
+      "The gangway could not open. Try boarding again.";
     console.error(error);
+  } finally {
+    loading = false;
+    board.disabled = $("playWidow").disabled = false;
   }
-  loading = false;
 }
-board.onclick = embark;
+board.onclick = () => embark();
+$("playWidow").onclick = () => embark(true);
 $("menuGuide").onclick = () => $("titleGuide").showModal();
 $("titleGuide").querySelector("button").onclick = () => $("titleGuide").close();
 $("openMenu").onclick = showTitle;
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !document.querySelector("dialog[open]")) {
-    if (playing && !title.hidden) showDeck();
+    if (playing && !title.hidden) embark();
     else if (!game.hidden) showTitle();
   }
 });

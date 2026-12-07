@@ -13,6 +13,7 @@ from furnishings import (
     chandelier,
     palm,
     lamps,
+    gaslights,
     staff,
     tip_art,
     indexed_picture,
@@ -130,6 +131,7 @@ def main():
             ("S_START", b""),
             *staff(),
             *passengers(),
+            *gaslights(),
             *native_gratuity(),
             *tip_art()[:4],
             ("GOR2A0", chandelier()),
@@ -151,6 +153,11 @@ def main():
             [args.builder, "-R", "-o", str(args.output), str(raw)], check=True
         )
     args.navigation.write_bytes(nav)
+    # The register and card tables need only the three navigation lumps on first boarding.
+    write_wad(
+        args.output.with_name("register.wad"),
+        [(key, data) for key, data in lumps if key in ("HCNAV", "HCSTAFF", "HCPLACES")],
+    )
 
 
 if __name__ == "__main__":

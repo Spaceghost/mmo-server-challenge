@@ -1,4 +1,4 @@
-import { deck } from "./map.js";
+import { deck } from "./layout.js";
 import { toMap, fromMap } from "./coordinates.js";
 import {
   address,
@@ -114,6 +114,18 @@ function directions() {
 function sendDirection() {
   if (!active) return;
   const [dx, dy] = directions();
+  const self = position();
+  if (self) {
+    const c = center(self),
+      rate = separate ? 200 : 100,
+      a = toMap(self, c, separate);
+    const b = toMap(
+      { x: self.x + dx * rate * 0.05, y: self.y + dy * rate * 0.05 },
+      c,
+      separate,
+    );
+    emit("world:stride", { x: (b.x - a.x) * 20, y: (b.y - a.y) * 20 });
+  }
   if (!separate) {
     moveCore(dx, dy);
     return;
@@ -616,7 +628,7 @@ function navigate() {
     return;
   }
   const here = mapHere(self);
-  const near = [0, 1].findIndex(
+  const near = [0, 1, 2].findIndex(
     (k) => Math.hypot(rail(k).x - here.x, rail(k).y - here.y) < 84,
   );
   emitReach(near);
@@ -637,7 +649,7 @@ function navigate() {
     const last = target.step === target.points.length - 1;
     if (
       (target.kind !== undefined && near === target.kind) ||
-      Math.hypot(point.x - here.x, point.y - here.y) < (separate ? 17 : 28) ||
+      Math.hypot(point.x - here.x, point.y - here.y) < (separate ? 24 : 28) ||
       (!separate &&
         Math.hypot(
           fromMap(point, center(self), false).x - self.x,
