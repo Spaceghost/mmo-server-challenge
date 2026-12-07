@@ -1,51 +1,61 @@
 {
-  "build": "aed64084150989ff5682a1256a8f99d3337d39dc",
-  "deployment": "Fedora tailnet, two separate Chromium contexts",
   "map": "MAP01",
+  "url": "Fedora tailnet deployment",
   "clients": [
     {
-      "room": "49297",
+      "room": "36474",
       "bank": "100",
       "mode": "Lobby online",
       "render": "doom-software",
       "peers": 1,
-      "pixels": 3631,
-      "frames": 80,
+      "pixels": 1333,
+      "frames": 85,
       "here": {
-        "x": 533,
-        "y": 311
+        "x": 1509,
+        "y": 2200
       },
       "other": {
-        "x": 460,
-        "y": 255
+        "x": 1631,
+        "y": 2208
       },
-      "yaw": -1.2871975511965976,
-      "headingToPeer": -1.2096979533207637
+      "yaw": 1.6799999999999997,
+      "headingToPeer": 1.6362763517183614
     },
     {
-      "room": "49297",
+      "room": "36474",
       "bank": "100",
       "mode": "Lobby online",
       "render": "webgpu-doom-pathtracer",
       "peers": 1,
-      "pixels": 1415,
-      "frames": 15,
+      "pixels": 2027,
+      "frames": 20,
       "here": {
-        "x": 460,
-        "y": 255
+        "x": 1631,
+        "y": 2208
       },
       "other": {
-        "x": 533,
-        "y": 311
+        "x": 1509,
+        "y": 2200
       },
-      "yaw": 1.8328024488034023,
-      "headingToPeer": 1.9318947002690294
+      "yaw": -1.4399999999999997,
+      "headingToPeer": -1.5053163018714317
     }
   ],
-  "movementObserved": 48.083261120685236,
-  "twoWayShots": true,
+  "movementObserved": 60.40695324215582,
+  "twoWayTips": true,
+  "coinFlights": [
+    {
+      "seen": 2,
+      "thrown": 1
+    },
+    {
+      "seen": 2,
+      "thrown": 1
+    }
+  ],
   "finalRacks": [
     "100",
     "100"
-  ]
+  ],
+  "wadSHA256": "c824c986cba31f9019e88dbf09fccaccdb1d50879407077dc331d038b02d2100"
 }

@@ -18,7 +18,7 @@ DoomGeneric runs the original Doom 1.9 BSP, wall, plane, clipping, sprite and au
 
 ## Multiplayer proof
 
-Two independent browsers face each other, walk, and tip each other aboard the packet. One draws the classic view and the other runs the WebGPU tracer. The check reads actual Doom sprite pixels after wall clipping, incoming movement and both gratuities. Both players finish with 100 chips. The purser and other attendants also receive aimed tips. [Recorded measurements](proof/multiplayer.json) · [Two-player recording](https://raw.githubusercontent.com/Spaceghost/mmo-server-challenge/hellcasino/submissions/hell-casino-spaceghost/doom/proof/two-players.webm) · [Browser check](../checks/doom-multiplayer.mjs)
+Two independent browsers face each other, walk, and tip each other aboard the packet. One draws the classic view and the other runs the WebGPU tracer. The check reads Doom sprite pixels after wall clipping and measures incoming movement. Each browser sees two coin flights and throws one. Both passengers finish with 100 chips. Clicking the purser from the promenade also earns his own reply. [Recorded measurements](proof/multiplayer.json) · [Two-player recording](https://raw.githubusercontent.com/Spaceghost/mmo-server-challenge/hellcasino/submissions/hell-casino-spaceghost/doom/proof/two-players.webm) · [A tossed coin reaching Baptiste](proof/tipping-the-purser.jpg) · [Browser check](../checks/doom-multiplayer.mjs)
 
 | Doom software renderer | WebGPU geometry and Doom sprites |
 | --- | --- |
