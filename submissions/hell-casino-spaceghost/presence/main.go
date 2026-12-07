@@ -35,6 +35,8 @@ type guest struct {
 	seated           bool
 	seatSeq          uint32
 	lastPop, lastHit time.Time
+	layer            int32
+	gallery          bool
 }
 type room struct {
 	deck   int
@@ -82,7 +84,7 @@ func (g *gateway) reserve(name string, requested int, pc *webrtc.PeerConnection)
 		g.rooms[name] = r
 	}
 	g.next++
-	p := &guest{id: g.next, pc: pc, x: float64(445 + g.next*31%70), y: float64(240 + g.next*23%45)}
+	p := &guest{id: g.next, pc: pc, x: float64(lobbyX - 35 + g.next*31%70), y: float64(lobbyY + g.next*23%45)}
 	r.guests[p.id] = p
 	g.total++
 	return r, p
@@ -105,30 +107,38 @@ func (g *gateway) remove(name string, r *room, p *guest) {
 // A pop belongs to the two passengers on this floor. It never enters the table connection.
 func (g *gateway) pop(r *room, p *guest, dc *webrtc.DataChannel, id uint32) {
 	g.mu.Lock()
-	q := r.guests[id]
-	if r.guests[p.id] != p || p.dc != dc || q == nil || q == p || q.dc == nil ||
-		!p.seatSeen || !q.seatSeen || p.seated || q.seated {
-		g.mu.Unlock()
-		return
-	}
-	dx, dy := q.x-p.x, q.y-p.y
 	now := time.Now()
-	if dx*dx+dy*dy > 150*150 || now.Sub(p.lastPop) < time.Second || now.Sub(q.lastHit) < 200*time.Millisecond {
+	var recipients []*webrtc.DataChannel
+	if r.guests[p.id] != p || p.dc != dc || !p.seatSeen || p.seated || now.Sub(p.lastPop) < time.Second {
 		g.mu.Unlock()
 		return
 	}
-	p.lastPop, q.lastHit = now, now
-	other := q.dc
+	if nearbyStaff(p, id) {
+		for _, q := range r.guests {
+			if q.layer == p.layer && q.dc != nil && !q.seated && math.Hypot(q.x-p.x, q.y-p.y) <= 180 {
+				recipients = append(recipients, q.dc)
+			}
+		}
+	} else {
+		q := r.guests[id]
+		if q == nil || q == p || q.dc == nil || q.layer != p.layer || !q.seatSeen || q.seated ||
+			math.Hypot(q.x-p.x, q.y-p.y) > 150 || now.Sub(q.lastHit) < 200*time.Millisecond {
+			g.mu.Unlock()
+			return
+		}
+		q.lastHit = now
+		recipients = []*webrtc.DataChannel{dc, q.dc}
+	}
+	p.lastPop = now
 	g.mu.Unlock()
 	var event [9]byte
 	event[0] = 0xf1
 	binary.LittleEndian.PutUint32(event[1:5], p.id)
 	binary.LittleEndian.PutUint32(event[5:], id)
-	if dc.BufferedAmount() <= 2048 {
-		_ = dc.Send(event[:])
-	}
-	if other.BufferedAmount() <= 2048 {
-		_ = other.Send(event[:])
+	for _, dest := range recipients {
+		if dest.BufferedAmount() <= 2048 {
+			_ = dest.Send(event[:])
+		}
 	}
 }
 
@@ -177,6 +187,16 @@ func (g *gateway) offer(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 	}
+	var layer int64
+	if raw := req.URL.Query().Get("passage"); raw != "" {
+		var err error
+		layer, err = strconv.ParseInt(raw, 10, 32)
+		if err != nil {
+			pc.Close()
+			http.Error(w, "invalid landing", 400)
+			return
+		}
+	}
 	r, p := g.reserve(name, deck, pc)
 	if r == nil {
 		pc.Close()
@@ -188,6 +208,9 @@ func (g *gateway) offer(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, "annex full", 409)
 		return
 	}
+	g.mu.Lock()
+	p.layer = int32(layer)
+	g.mu.Unlock()
 	keep := false
 	defer func() {
 		if !keep {
@@ -232,6 +255,13 @@ func (g *gateway) offer(w http.ResponseWriter, req *http.Request) {
 			if msg.IsString {
 				return
 			}
+			if len(msg.Data) == 1 && msg.Data[0] == 0xd3 {
+				g.mu.Lock()
+				p.gallery = true
+				r.dirty = true
+				g.mu.Unlock()
+				return
+			}
 			if len(msg.Data) == 5 && msg.Data[0] == 1 {
 				g.pop(r, p, d, binary.LittleEndian.Uint32(msg.Data[1:]))
 				return
@@ -250,7 +280,7 @@ func (g *gateway) offer(w http.ResponseWriter, req *http.Request) {
 			}
 			seq := binary.LittleEndian.Uint16(msg.Data)
 			dx, dy := int8(msg.Data[2]), int8(msg.Data[3])
-			if dx < -1 || dx > 1 || dy < -1 || dy > 1 {
+			if dx == -128 || dy == -128 {
 				return
 			}
 			g.mu.Lock()
@@ -319,29 +349,53 @@ func (g *gateway) step(now time.Time) {
 			}
 			x, y := float64(p.dx), float64(p.dy)
 			step := 12 / math.Hypot(x, y)
-			p.x = math.Max(12, math.Min(948, p.x+x*step))
-			p.y = math.Max(12, math.Min(508, p.y+y*step))
+			previousY := p.y
+			if canWalk(p.x+x*step, p.y) {
+				p.x += x * step
+			}
+			if canWalk(p.x, p.y+y*step) {
+				p.y += y * step
+			}
+			crossStair(p, previousY)
 			changed = true
 		}
 		if !changed {
 			continue
 		}
 		r.dirty = false
-		data := make([]byte, 5, 5+8*len(r.guests))
-		binary.LittleEndian.PutUint32(data, g.tick)
-		channels := make([]*webrtc.DataChannel, 0, len(r.guests))
+		gatewayTick := g.tick
+		type group struct {
+			data                 []byte
+			traditional, gallery []*webrtc.DataChannel
+		}
+		groups := make(map[int32]*group)
 		for _, p := range r.guests {
 			if p.dc == nil {
 				continue
 			}
-			data = binary.LittleEndian.AppendUint32(data, p.id)
-			data = binary.LittleEndian.AppendUint16(data, uint16(math.Round(p.x)))
-			data = binary.LittleEndian.AppendUint16(data, uint16(math.Round(p.y)))
-			channels = append(channels, p.dc)
+			g := groups[p.layer]
+			if g == nil {
+				g = &group{data: make([]byte, 5, 9+8*len(r.guests))}
+				binary.LittleEndian.PutUint32(g.data, gatewayTick)
+				groups[p.layer] = g
+			}
+			g.data = binary.LittleEndian.AppendUint32(g.data, p.id)
+			g.data = binary.LittleEndian.AppendUint16(g.data, uint16(math.Round(p.x)))
+			g.data = binary.LittleEndian.AppendUint16(g.data, uint16(math.Round(p.y)))
+			g.data[4]++
+			if p.gallery {
+				g.gallery = append(g.gallery, p.dc)
+			} else {
+				g.traditional = append(g.traditional, p.dc)
+			}
 		}
-		data[4] = byte(len(channels))
-		if len(channels) > 0 {
-			outgoing = append(outgoing, delivery{channels, data})
+		for layer, g := range groups {
+			if len(g.traditional) > 0 {
+				outgoing = append(outgoing, delivery{g.traditional, g.data})
+			}
+			if len(g.gallery) > 0 {
+				outgoing = append(outgoing, delivery{g.gallery, binary.LittleEndian.AppendUint32(g.data, uint32(layer))})
+			}
 		}
 	}
 	g.mu.Unlock()

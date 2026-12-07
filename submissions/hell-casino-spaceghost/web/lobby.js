@@ -1,4 +1,5 @@
 import { deck } from "./map.js";
+import { toMap, fromMap } from "./coordinates.js";
 import {
   address,
   describe,
@@ -87,12 +88,28 @@ function directions() {
   const x = Number(keys.has("d")) - Number(keys.has("a")),
     z = Number(keys.has("s")) - Number(keys.has("w"));
   if (!eyeView || (!x && !z)) return [x, z];
-  let dx = x * Math.cos(yaw) - z * Math.sin(yaw),
-    dy = x * Math.sin(yaw) + z * Math.cos(yaw);
-  dx /= separate ? 0.04 : 6.32 / 56;
-  dy /= separate ? 0.032 : 0.044;
-  const n = Math.hypot(dx, dy);
-  return separate ? [Math.round(dx / n), Math.round(dy / n)] : [dx / n, dy / n];
+  const dx = x * Math.cos(yaw) - z * Math.sin(yaw),
+    dy = -x * Math.sin(yaw) - z * Math.cos(yaw);
+  const p = position();
+  if (!p) return [0, 0];
+  const c = center(p),
+    a = toMap(p, c, separate);
+  const to = fromMap({ x: a.x + dx * 32, y: a.y + dy * 32 }, c, separate);
+  let nx = to.x - p.x,
+    ny = to.y - p.y;
+  if (!separate) {
+    // The scored core stays an open 10,000-unit world. Test the next player step in the WAD.
+    const len = Math.hypot(nx, ny) || 1;
+    const step = toMap(
+      { x: p.x + (nx / len) * 5, y: p.y + (ny / len) * 5 },
+      c,
+      false,
+    );
+    if (!deck.nav.visible(a, { x: step.x, y: a.y })) nx = 0;
+    if (!deck.nav.visible(a, { x: nx ? step.x : a.x, y: step.y })) ny = 0;
+  }
+  const length = Math.hypot(nx, ny);
+  return length ? [nx / length, ny / length] : [0, 0];
 }
 function sendDirection() {
   if (!active) return;
@@ -104,8 +121,8 @@ function sendDirection() {
   if (channel?.readyState !== "open" || channel.bufferedAmount > 1024) return;
   const data = new DataView(new ArrayBuffer(4));
   data.setUint16(0, ++sequence, true);
-  data.setInt8(2, dx);
-  data.setInt8(3, dy);
+  data.setInt8(2, Math.round(dx * 127));
+  data.setInt8(3, Math.round(dy * 127));
   channel.send(data.buffer);
   lastInput = performance.now();
 }
@@ -136,6 +153,7 @@ const bindings = {
 };
 window.addEventListener("keydown", (e) => {
   if (
+    document.querySelector("#voyage").hidden ||
     document.querySelector("dialog[open]") ||
     e.altKey ||
     e.ctrlKey ||
@@ -154,7 +172,7 @@ window.addEventListener("keydown", (e) => {
     !seated
   ) {
     e.preventDefault();
-    tryPop();
+    tryTip();
     return;
   }
   const k = bindings[e.key.toLowerCase()];
@@ -205,6 +223,7 @@ async function requestOffer(pc) {
     );
     url.searchParams.set("room", route.key);
     if (route.deck) url.searchParams.set("deck", route.deck);
+    if (route.layer) url.searchParams.set("passage", route.layer);
     const res = await fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -254,6 +273,7 @@ async function connectLocation(run) {
       ready = true;
       clearTimeout(timeout);
       status.textContent = "Lobby online";
+      dc.send(Uint8Array.of(0xd3));
       sendSeat();
       setSeated(seated);
       sendDirection();
@@ -287,11 +307,24 @@ async function connectLocation(run) {
         n = d.getUint8(4);
       if (
         n > 32 ||
-        d.byteLength !== 5 + n * 8 ||
+        (d.byteLength !== 5 + n * 8 && d.byteLength !== 9 + n * 8) ||
         (lastTick !== undefined && ((tick - lastTick) | 0) <= 0)
       )
         return;
       lastTick = tick;
+      if (d.byteLength === 9 + n * 8) {
+        const layer = d.getInt32(5 + n * 8, true);
+        if (layer !== (route.layer || 0)) {
+          route.layer = layer;
+          writeAddress();
+          if (target?.points) {
+            target = null;
+            autoDir = [0, 0];
+            sendDirection();
+          }
+          emit("staircrossed", layer);
+        }
+      } else dc.send(Uint8Array.of(0xd3));
       people.clear();
       for (let i = 0; i < n; i++) {
         const offset = 5 + 8 * i,
@@ -413,79 +446,77 @@ function position() {
   return separate ? people.get(own) : active ? { x, y } : null;
 }
 function center(p) {
-  if (separate) return { x: 480, y: 240 };
+  if (separate) return { x: 1600, y: 2200 };
   return {
     x: Math.min(24, Math.max(0, Math.floor(p.x / 400))) * 400 + 200,
     y: Math.min(24, Math.max(0, Math.floor(p.y / 400))) * 400 + 200,
   };
 }
 function project(q, self = position()) {
-  const c = center(self || { x: 200, y: 200 });
-  const x = (q.x - c.x) * (separate ? 0.04 : 6.32 / 56);
-  return {
-    x,
-    z:
-      (q.y - c.y) * (separate ? 0.032 : 0.044) +
-      deck.spawn.z * Math.max(0, 1 - Math.abs(x) / 6.32),
-  };
+  const m = toMap(q, center(self || { x: 200, y: 200 }), separate);
+  const safe = deck.nav.onDeck(m.x, m.y);
+  return { x: safe.x / deck.units, z: -safe.y / deck.units };
 }
-export function tryPop(id) {
+let pickTip = () => undefined;
+export function setTipAim(f) {
+  pickTip = f;
+}
+export function tryTip(id = pickTip() ?? 0) {
   if (!active || seated || performance.now() < nextPop) return;
   const self = position();
   if (!self) return;
-  if (id === undefined) {
-    let nearest = 150 * 150;
-    for (const [peer, q] of people) {
-      const distance = (q.x - self.x) ** 2 + (q.y - self.y) ** 2;
-      if (peer !== own && distance <= nearest) {
-        nearest = distance;
-        id = peer;
-      }
-    }
-  }
   const other = people.get(id);
   if (other && Math.hypot(other.x - self.x, other.y - self.y) > 150) return;
-  if (!popCore(separate ? 0 : (id ?? 0))) return;
+  if (separate && channel?.readyState !== "open") return;
+  if (!popCore(separate ? 0 : id)) return;
   nextPop = performance.now() + 1050;
-  emit("world:fire");
-  if (!other) {
+  if (id === 0) {
     const from = project(self);
     emit("world:pop", {
+      actor: own,
       from,
-      to: { x: from.x + Math.sin(yaw) * 2, z: from.z - Math.cos(yaw) * 2 },
+      to: { x: from.x + Math.sin(yaw) * 4, z: from.z - Math.cos(yaw) * 4 },
     });
-    popStatus.textContent = "Confetti drifts over the deck.";
+    popStatus.textContent = "Your coin rings on the deck.";
     return;
   }
-  if (separate) {
-    if (channel?.readyState !== "open" || channel.bufferedAmount > 1024) return;
-    const data = new DataView(new ArrayBuffer(5));
-    data.setUint8(0, 1);
-    data.setUint32(1, id, true);
-    channel.send(data.buffer);
+  if (separate && channel.bufferedAmount <= 1024) {
+    const d = new DataView(new ArrayBuffer(5));
+    d.setUint8(0, 1);
+    d.setUint32(1, id, true);
+    channel.send(d.buffer);
   }
 }
-popButton.onclick = () => tryPop();
+popButton.onclick = () => tryTip();
 function showPop(actor, hit) {
-  if (!active || seated || (actor !== own && hit !== own)) return;
-  const otherID = actor === own ? hit : actor;
-  const label = people.get(otherID)?.name || "Guest " + otherID;
-  popStatus.textContent =
-    actor === own
-      ? "You popped confetti at " + label + "."
-      : label + " showered you with confetti!";
+  if (!active || seated) return;
   const from = actor === own ? position() : people.get(actor);
-  const to = hit === own ? position() : people.get(hit);
-  if (!from || !to) return;
-  emit("world:pop", { actor, from: project(from), to: project(to) });
+  if (!from) return;
+  const staff = deck.staff[hit - 0xffff0000];
+  let to;
+  if (staff) {
+    to = { x: staff.x / deck.units, z: -staff.y / deck.units };
+    if (actor === own)
+      popStatus.textContent = staff.name.split(",")[0] + " accepts your tip.";
+  } else {
+    const guest = hit === own ? position() : people.get(hit);
+    if (!guest) return;
+    to = project(guest);
+    const label =
+      people.get(actor === own ? hit : actor)?.name ||
+      "Guest " + (actor === own ? hit : actor);
+    if (actor === own) popStatus.textContent = "You tipped " + label + ".";
+    if (hit === own) popStatus.textContent = label + " tipped you a gold coin.";
+  }
+  emit("world:pop", { actor, from: project(from), to });
 }
-function tablesAt(p) {
-  const c = center(p),
-    offset = separate ? 158 : 56;
-  return [
-    { x: c.x - offset, y: c.y },
-    { x: c.x + offset, y: c.y },
-  ];
+function mapHere(p) {
+  const m = toMap(p, center(p), separate);
+  return deck.nav.onDeck(m.x, m.y);
+}
+function rail(kind) {
+  const a = deck.anchors.get(101 + kind);
+  return { x: a.x * deck.units, y: -a.z * deck.units - 132 };
 }
 function emitReach(id) {
   if (reached !== id) {
@@ -496,29 +527,20 @@ function emitReach(id) {
 export function walkTo(kind) {
   const p = position();
   if (!active || seated || !p) return;
-  const desk = tablesAt(p)[kind];
-  const from = project(p, p),
-    to = project(desk, p);
-  emit("world:face", Math.atan2(to.x - from.x, from.z - to.z));
+  follow(rail(kind), kind);
+}
+function follow(to, kind, face) {
+  const p = position();
+  if (!active || seated || !p) return;
+  const points = deck.nav.path(mapHere(p), to);
+  if (!points.length) return;
   keys.clear();
-  target = { x: desk.x, y: desk.y + (separate ? 25 : 16), kind };
+  target = { points, step: 0, kind, face };
   autoDir = [0, 0];
   navigate();
 }
-export function walkOnDeck(x, z) {
-  const p = position();
-  if (!active || seated || !p) return;
-  const c = center(p);
-  keys.clear();
-  target = {
-    x: c.x + x / (separate ? 0.04 : 6.32 / 56),
-    y:
-      c.y +
-      (z - deck.spawn.z * Math.max(0, 1 - Math.abs(x) / 6.32)) /
-        (separate ? 0.032 : 0.044),
-  };
-  autoDir = [0, 0];
-  navigate();
+export function walkOnDeck(x, z, face) {
+  follow({ x: x * deck.units, y: -z * deck.units }, undefined, face);
 }
 export function destinations() {
   return doors(roomNumber, !separate);
@@ -537,6 +559,8 @@ function writeAddress() {
   if (separate && config.gateways?.length > 1 && route.gateway !== null)
     url.searchParams.set("gate", route.gateway);
   else url.searchParams.delete("gate");
+  if (separate && route.layer) url.searchParams.set("passage", route.layer);
+  else url.searchParams.delete("passage");
   history.replaceState(null, "", url);
 }
 export function travel(number, freeAnnex = false) {
@@ -587,38 +611,64 @@ function navigate() {
     emitReach(-1);
     return;
   }
-  const desks = tablesAt(self);
-  const near = desks.findIndex(
-    (q) => Math.hypot(q.x - self.x, q.y - self.y) <= (separate ? 32 : 23),
+  const here = mapHere(self);
+  const near = [0, 1].findIndex(
+    (k) => Math.hypot(rail(k).x - here.x, rail(k).y - here.y) < 84,
   );
   emitReach(near);
+  if (!separate && keys.size && !target) {
+    const dir = directions();
+    if (dir[0] !== autoDir[0] || dir[1] !== autoDir[1]) {
+      autoDir = dir;
+      sendDirection();
+    }
+  }
   if (!target) {
     routeSeconds = null;
     return;
   }
-  const dx = target.x - self.x,
-    dy = target.y - self.y;
-  const distance = Math.hypot(dx, dy);
+  let goal = target;
+  if (target.points) {
+    let point = target.points[target.step];
+    const last = target.step === target.points.length - 1;
+    if (
+      (target.kind !== undefined && near === target.kind) ||
+      Math.hypot(point.x - here.x, point.y - here.y) < (separate ? 17 : 28) ||
+      (!separate &&
+        Math.hypot(
+          fromMap(point, center(self), false).x - self.x,
+          fromMap(point, center(self), false).y - self.y,
+        ) < 3.8)
+    ) {
+      if (last || target.kind === near) {
+        if (target.face !== undefined) emit("world:face", target.face);
+        target = null;
+        autoDir = [0, 0];
+        sendDirection();
+        return;
+      }
+      point = target.points[++target.step];
+    }
+    goal = fromMap(point, center(self), separate);
+    emit("world:face", Math.atan2(point.x - here.x, point.y - here.y));
+  }
+  const dx = goal.x - self.x,
+    dy = goal.y - self.y,
+    distance = Math.hypot(dx, dy);
   routeSeconds = target.room ? Math.ceil(distance / 100) : null;
-  if (
-    (target.kind !== undefined && target.kind === near) ||
-    distance <= (separate ? 10 : 5)
-  ) {
+  if (target.room && distance <= 5) {
     target = null;
     routeSeconds = null;
     autoDir = [0, 0];
     sendDirection();
     return;
   }
-  const next = separate
+  const next = distance
     ? [
-        Math.abs(dx) > 6 ? Math.sign(dx) : 0,
-        Math.abs(dy) > 6 ? Math.sign(dy) : 0,
+        Math.round((dx / distance) * 127) / 127,
+        Math.round((dy / distance) * 127) / 127,
       ]
-    : [
-        Math.round((dx / distance) * 128) / 128,
-        Math.round((dy / distance) * 128) / 128,
-      ];
+    : [0, 0];
   if (next[0] !== autoDir[0] || next[1] !== autoDir[1]) {
     autoDir = next;
     sendDirection();
@@ -636,6 +686,12 @@ function draw() {
     (separate && roomInfo.key !== route.key) ||
     !roomInfo.key
   ) {
+    if (!separate && roomInfo.key && roomNumber !== next && target?.points) {
+      target = null;
+      autoDir = [0, 0];
+      sendDirection();
+      emit("staircrossed", Number(next));
+    }
     roomNumber = next;
     roomInfo = {
       ...describe(next),
@@ -661,6 +717,7 @@ function draw() {
     self,
     project,
     room: roomInfo,
+    layer: separate ? route.layer || 0 : Number(roomNumber),
     active,
     cart: cart && self ? project(cart, self) : null,
   });

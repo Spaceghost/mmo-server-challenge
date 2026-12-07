@@ -72,6 +72,7 @@ async function board(name, classic) {
   u.searchParams.set("room", room);
   u.searchParams.set("name", name);
   await p.goto(u.href, { waitUntil: "domcontentloaded" });
+  await p.locator("#boardPacket").click();
   await p.waitForFunction(
     () =>
       document.querySelector("#status").textContent === "Aboard" &&
@@ -167,9 +168,7 @@ try {
     await p.keyboard.press("f");
     await other.waitForFunction(
       () =>
-        document
-          .getElementById("popStatus")
-          .textContent.includes("showered you"),
+        document.getElementById("popStatus").textContent.includes("tipped you"),
       null,
       { timeout: 10000, polling: 75 },
     );
@@ -177,7 +176,7 @@ try {
   }
   if (shots) {
     await a.screenshot({
-      path: shots + "/confetti.jpg",
+      path: shots + "/tip.jpg",
       type: "jpeg",
       quality: 88,
     });
@@ -192,7 +191,7 @@ try {
           start.here.x - first.here.x,
           start.here.y - first.here.y,
         ),
-        twoWayShots: true,
+        twoWayTips: true,
         finalRacks: [(await read(a)).bank, (await read(b)).bank],
       },
       null,

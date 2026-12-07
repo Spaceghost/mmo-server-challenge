@@ -1,5 +1,5 @@
 import createDoom from "./doom/engine.js";
-import { resources, popSound } from "./doom/resources.js";
+import { resources, coinSound } from "./doom/resources.js";
 import { deck, mapBytes } from "./map.js";
 
 const ranks = [
@@ -35,21 +35,19 @@ const marks = [
 const bound = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
 
 function mapPosition(q) {
-  const x = bound(Math.round(q.x * scale), -1168, 1168);
-  const end = Math.abs(x) > 1020 ? 222 : Math.abs(x) > 886 ? 322 : 417;
-  return { x, y: bound(Math.round(-q.z * scale), -end, end) };
+  return { x: Math.round(q.x * scale), y: Math.round(-q.z * scale) };
 }
 
 export async function createWorld(canvas, interact) {
   const [doom, iwad] = await Promise.all([createDoom(), resources(mapBytes)]);
-  const report = popSound(iwad);
+  const report = coinSound();
   doom.FS.writeFile("/doom2.wad", new Uint8Array(iwad));
   doom._casino_boot();
   if (!doom._casino_tick()) throw Error("Doom did not enter MAP01");
-  canvas.width = 320;
-  canvas.height = 200;
+  canvas.width = 640;
+  canvas.height = 400;
   const surface = canvas.getContext("2d"),
-    image = surface.createImageData(320, 200);
+    image = surface.createImageData(640, 400);
   const traced = document.getElementById("traced");
   let gpu = null,
     inMap = false,
@@ -73,6 +71,7 @@ export async function createWorld(canvas, interact) {
   const pins = marks.map(([id, tag, h]) => ({
     el: document.getElementById(id),
     where: mapPosition(deck.anchors.get(tag)),
+    table: tag === 101 || tag === 102,
     h,
   }));
   function heading() {
@@ -85,7 +84,7 @@ export async function createWorld(canvas, interact) {
       position: { x: position.x / 64, y: eye / 64, z: position.y / 64 },
       direction: { x: Math.sin(yaw), y: 0, z: Math.cos(yaw) },
       up: { x: 0, y: 1, z: 0 },
-      fov: (2 * Math.atan(84 / 160)) / toRad,
+      fov: (2 * Math.atan(100 / 160)) / toRad,
     };
   }
   function rendererName() {
@@ -126,7 +125,7 @@ export async function createWorld(canvas, interact) {
     if (forward < 8) return null;
     return {
       x: 0.5 + (dx * Math.cos(yaw) - dy * Math.sin(yaw)) / (2 * forward),
-      y: (84 - ((height - eye) * 160) / forward) / 200,
+      y: (100 - ((height - eye) * 160) / forward) / 200,
       depth: forward,
     };
   }
@@ -190,19 +189,27 @@ export async function createWorld(canvas, interact) {
       heading();
     }
   }
-  function playerAt(fraction) {
+  function aim(fraction = 0.5) {
     if (!floor?.self) return;
-    let best = 0.11,
+    let best = Infinity,
       id;
-    for (const [peer, q] of floor.people) {
-      if (peer === floor.own || !Number.isFinite(q.x)) continue;
-      const loc = mapPosition(floor.project(q, floor.self)),
-        p = point(loc, 34);
-      if (p && Math.abs(p.x - fraction) < best) {
-        best = Math.abs(p.x - fraction);
-        id = peer;
+    function test(key, loc) {
+      const distance = Math.hypot(loc.x - position.x, loc.y - position.y);
+      if (distance > 315 || distance < 5) return;
+      const screen = point(loc, 42);
+      if (!screen || !deck.nav.visible(position, loc, false)) return;
+      const miss = Math.abs(screen.x - fraction);
+      if (miss > Math.min(0.26, 0.08 + 16 / distance)) return;
+      const score = miss + distance * 0.00012;
+      if (score < best) {
+        best = score;
+        id = key;
       }
     }
+    for (const [key, q] of floor.people)
+      if (key !== floor.own && Number.isFinite(q.x))
+        test(key, mapPosition(floor.project(q, floor.self)));
+    deck.staff.forEach((npc, i) => test(0xffff0000 + i, npc));
     return id;
   }
   canvas.addEventListener("pointerdown", (e) => {
@@ -231,12 +238,11 @@ export async function createWorld(canvas, interact) {
       return;
     }
     if (seated) return;
-    const id = playerAt(fx);
-    if (id !== undefined) interact("pop", id);
-    else interact("fire");
+    interact("tip", aim(fx) ?? 0);
   });
   document.addEventListener("keydown", (e) => {
     if (
+      document.getElementById("voyage").hidden ||
       e.altKey ||
       e.ctrlKey ||
       e.metaKey ||
@@ -253,21 +259,15 @@ export async function createWorld(canvas, interact) {
     yaw = e.detail;
     heading();
   });
-  document.addEventListener("world:fire", () => {
-    doom._casino_fire();
-    report(0.18);
-    canvas.dataset.shots = String(++firing);
-  });
   function emitBurst(e) {
     if (seated) return;
-    const to = mapPosition(e.to);
-    doom._casino_burst(to.x, to.y);
-    const slot = slots.get(e.actor);
-    if (slot !== undefined) {
-      doom._casino_peer_fire(slot);
-      report(0.08);
-    }
-    canvas.dataset.bursts = String(++bursts);
+    const from = mapPosition(e.from),
+      to = mapPosition(e.to),
+      local = e.actor === floor?.own;
+    doom._casino_toss(from.x, from.y, to.x, to.y, Number(local));
+    if (local) canvas.dataset.tips = String(++firing);
+    canvas.dataset.coins = String(++bursts);
+    report(local ? 0.075 : 0.035);
   }
   function frame(now) {
     requestAnimationFrame(frame);
@@ -300,6 +300,12 @@ export async function createWorld(canvas, interact) {
         !seated &&
         !inMap &&
         p &&
+        p.depth < 980 &&
+        deck.nav.visible(
+          position,
+          { x: pin.where.x, y: pin.where.y - (pin.table ? 132 : 0) },
+          false,
+        ) &&
         p.x > 0.09 &&
         p.x < 0.9 &&
         p.y > 0.12 &&
@@ -320,5 +326,5 @@ export async function createWorld(canvas, interact) {
   rendererName();
   heading();
   requestAnimationFrame(frame);
-  return { sync, setTable, emitBurst, clearPops() {} };
+  return { sync, setTable, aim, emitBurst, clearPops() {} };
 }

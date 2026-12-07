@@ -14,15 +14,15 @@
 #include "z_zone.h"
 #include "am_map.h"
 
-#define WIDTH 320
-#define HEIGHT 200
+#define WIDTH 640
+#define HEIGHT 400
 #define PEERS 1024
 #define API EMSCRIPTEN_KEEPALIVE
 
 static uint8_t before_sprites[WIDTH * HEIGHT], sprite_mask[WIDTH * HEIGHT];
 static uint32_t frame[WIDTH * HEIGHT], overlay[WIDTH * HEIGHT];
 static mobj_t *peers[PEERS];
-static int peer_pixels;
+static int peer_pixels, hand_tics;
 static int shown[15], seat = 0, in_map = 0;
 extern boolean singletics;
 extern void AM_Start(void);
@@ -33,7 +33,29 @@ void DG_SetWindowTitle(const char *title) { (void)title; }
 void DG_SleepMs(uint32_t ms) { (void)ms; }
 int DG_GetKey(int *down, unsigned char *key) { (void)down; (void)key; return 0; }
 uint32_t DG_GetTicksMs(void) { return (uint32_t)emscripten_get_now(); }
-int casino_seated(void) { return seat; }
+// Hide the stock weapon. The hand and indexed cards use the same masked sprite pass.
+int casino_seated(void) { return 1; }
+static void picture(int x,int y,const char *name,int scale) {
+    const uint8_t *src=W_CacheLumpName((char*)name,PU_CACHE);
+    const patch_t *p=(const patch_t*)src;
+    for(int i=0;i<p->width;i++) {
+        const uint8_t *c=src+p->columnofs[i];
+        while(c[0]!=255){
+            int len=c[1];
+            for(int j=0;j<len;j++) {
+                int px=x+i*scale, py=y+(c[0]+j)*scale;
+                if(px<0 || px+1>=WIDTH || py<0 || py+1>=HEIGHT)continue;
+                unsigned off=py*WIDTH+px;
+                I_VideoBuffer[off]=c[j+3];sprite_mask[off]=1;
+                if(scale==2){
+                    I_VideoBuffer[off+1]=I_VideoBuffer[off+WIDTH]=I_VideoBuffer[off+WIDTH+1]=c[j+3];
+                    sprite_mask[off+1]=sprite_mask[off+WIDTH]=sprite_mask[off+WIDTH+1]=1;
+                }
+            }
+            c+=len+4;
+        }
+    }
+}
 
 static void row(int first, int count, int y) {
     for (int i = 0; i < count; i++) {
@@ -41,7 +63,7 @@ static void row(int first, int count, int y) {
         if (v < 0) continue;
         char lump[9];
         snprintf(lump, sizeof(lump), "HCC%02d", v);
-        V_DrawPatch(160 - (count*23-3)/2 + i*23, y, W_CacheLumpName(lump, PU_CACHE));
+        picture((160 - (count*23-3)/2 + i*23)*2,y*2,lump,2);
     }
 }
 API int casino_peer_pixels(void) { return peer_pixels; }
@@ -61,6 +83,7 @@ void casino_mask(int sprites_drawn) {
         memcpy(before_sprites, I_VideoBuffer, sizeof(before_sprites));
         return;
     }
+    if (!seat) picture(438,264,hand_tics ? "HCHAND1":"HCHAND0",1);
     if (seat > 1) {
         row(0, seat == 3 ? 5 : 2, 43);
         if (seat == 2) row(5, 5, 77);
@@ -73,7 +96,7 @@ void DG_DrawFrame(void) {
     for (int i = 0; i < WIDTH*HEIGHT; i++) {
         uint32_t c = DG_ScreenBuffer[i];
         frame[i] = 0xff000000u | ((c & 255) << 16) | (c & 0xff00) | ((c >> 16) & 255);
-        overlay[i] = sprite_mask[i] || i >= WIDTH*168 ? frame[i] : 0;
+        overlay[i] = sprite_mask[i] ? frame[i] : 0;
     }
 }
 API void casino_boot(void) {
@@ -84,6 +107,9 @@ API void casino_boot(void) {
     doomgeneric_Create(8, args);
 }
 API int casino_tick(void) {
+    extern void casino_advance_coins(void);
+    if(hand_tics) hand_tics--;
+    casino_advance_coins();
     doomgeneric_Tick();
     return gamestate == GS_LEVEL && players[consoleplayer].mo != NULL;
 }
@@ -129,19 +155,27 @@ API void casino_peer(int slot, int x, int y, int active, unsigned int color) {
         locate(mo, x, y);
     } else if (mo->state >= &states[S_PLAY_RUN1] && mo->state <= &states[S_PLAY_RUN4]) P_SetMobjState(mo, S_PLAY);
 }
-API void casino_peer_fire(int slot) {
-    if (slot >= 0 && slot < PEERS && peers[slot]) P_SetMobjState(peers[slot], S_PLAY_ATK1);
+struct coin { mobj_t *mo; int ax,ay,bx,by,age; };
+static struct coin coins[16];
+static unsigned next_coin;
+API void casino_toss(int ax,int ay,int bx,int by,int local) {
+    if(gamestate!=GS_LEVEL)return;
+    if(local)hand_tics=9;
+    struct coin *c=&coins[next_coin++%16];
+    if(c->mo)P_RemoveMobj(c->mo);
+    c->ax=ax;c->ay=ay;c->bx=bx;c->by=by;c->age=0;
+    c->mo=P_SpawnMobj(ax*FRACUNIT,ay*FRACUNIT,ONFLOORZ,MT_PUFF);
+    c->mo->flags|=MF_NOGRAVITY;c->mo->tics=-1;
 }
-API void casino_fire(void) {
-    player_t *p = &players[consoleplayer];
-    if (!seat && p->mo) {
-        p->ammo[am_clip] = 51;
-        P_SetPsprite(p, ps_weapon, S_PISTOL1);
+void casino_advance_coins(void) {
+    for(unsigned i=0;i<16;i++){
+        struct coin *c=&coins[i];if(!c->mo)continue;
+        if(++c->age>17){P_RemoveMobj(c->mo);c->mo=NULL;continue;}
+        int t=c->age;
+        locate(c->mo,c->ax+(c->bx-c->ax)*t/17,c->ay+(c->by-c->ay)*t/17);
+        c->mo->z=c->mo->subsector->sector->floorheight+(29+4*t*(17-t)/7)*FRACUNIT;
+        c->mo->frame=(t/2)%4 | FF_FULLBRIGHT;
     }
-}
-API void casino_burst(int x, int y) {
-    if (gamestate == GS_LEVEL)
-        P_SpawnMobj(x * FRACUNIT, y * FRACUNIT, 42 * FRACUNIT, MT_PUFF);
 }
 API void casino_map(int open) {
     if (gamestate != GS_LEVEL || !!open == in_map) return;

@@ -1,33 +1,31 @@
 # Hell Casino in Doom
 
-The original `MAP01` is a Mississippi riverboat with curtained cypress windows, brass sconces, two raised felt tables and a vampire steward offering an ace. He keeps a room for everyone who boards. The WAD contains the playable level, original graphics, 53 card patches and a moonlit river sky. [Download the PWAD](../web/maps/hellcasino.wad) · [Map source](build_map.py) · [Artwork source](art.py)
+The gangway opens on a gilded passenger cabin lit by seven chandeliers. The original MAP01 contains 567 sectors, two matching stairwells, stained-glass galleries, covered and moonlit promenades, recesses for a grand piano and an unlisted bridal cabin. The nave, walnut, gilding and stained glass draw on the lower Mississippi packet *J. M. White* (1878). The floor plan and the house’s invitation are original. [Howard Steamboat Museum collection](https://digital.library.louisville.edu/concern/images/ulpa_1986_090_jmwhite?locale=en) · [Download the PWAD](../web/maps/hellcasino.wad) · [Map source](palace.py) · [Indexed artwork](furnishings.py)
+
+## Walking between II and III
+
+The new map has 29,325,312 square Doom units of walkable deck. The previous map had 1,844,088, excluding its raised tables. The same brass numbers frame both ends of the walk. Stock Doom joins its two stairwells with repeatable tagged line teleports. The hosted gateway preserves the passenger’s direction and position across the matching thresholds and tracks which crossing they took. Friends who take the same stairs see each other. The shared URL includes their landing. In scored mode the staircases meet at the boundaries of adjacent salons in the official finite world.
+
+The four invitations on the purser’s card open a separate exploration run. Six hosts offer distinct bargains. Three seals get a passenger through Cabin Zero’s trunk. A favor applies once to the next house game. The server validates every choice and revision, keeps the lamp and seals, and redeems the favor separately from duels and tournaments. [Passage rules](../voyage.nelua) · [Walk and redeem check](../checks/passage.mjs) · [Two-passenger staircase check](../checks/staircase.mjs)
 
 ## The browser engine
 
-DoomGeneric is compiled to WebAssembly from its pinned C source. It runs the Doom 1.9 game loop, BSP traversal, plane and wall drawing, sprite clipping, weapon animation, palette, status bar and automap. Freedoom Phase 2 provides the licensed base resources. Each server-visible passenger has a Doom `MT_PLAYER` actor. Network movement updates the actor. An accepted lobby shot plays the original weapon animation and sends a harmless effect to the two passengers. Poker deals supply indexed Doom picture patches through the same framebuffer. [DoomGeneric revision](https://github.com/ozkl/doomgeneric/tree/e257a09527062bfb986b6e5e0780839b6cbd5b71) · [Browser platform and corresponding source](engine/) · [Freedoom](https://freedoom.github.io/)
-
-WebGPU-capable browsers also run James Randall’s WAD converter, texture atlas, BVH builder, WGSL path tracer, temporal filter and denoiser on the actual casino map. Doom composites its wall-clipped sprite columns, sky, weapon and HUD over the traced architecture. The classic renderer starts immediately and takes over on adapter failure or device loss. Add `?renderer=classic` to select the software renderer directly. All map, engine and graphics downloads go through the static browser bridge. [Pinned path tracer](https://github.com/JamesRandall/webgpu-doom-pathtracer/tree/85afcdccfcb2779433e12df4b807d776fd7a4eb0) · [Integration and rebuild script](pathtracer/)
+DoomGeneric runs the original Doom 1.9 BSP, wall, plane, clipping, sprite and automap code in WebAssembly. Its render buffer is 640 × 400. Visplane spans use sixteen-bit screen coordinates. On WebGPU devices, James Randall’s WAD converter, BVH, path tracer, temporal filter and denoiser draw the same architecture at up to 1440 × 900. Software WebGPU adapters use a smaller buffer. Doom draws the masked passengers, hands, coins, cards and sky in both views. The browser fetches game assets from the static bridge once the passenger boards. The title art also supplies a native TITLEPIC. [DoomGeneric source](https://github.com/ozkl/doomgeneric/tree/e257a09527062bfb986b6e5e0780839b6cbd5b71) · [Doom platform](engine/) · [Pinned path tracer](https://github.com/JamesRandall/webgpu-doom-pathtracer/tree/85afcdccfcb2779433e12df4b807d776fd7a4eb0) · [Renderer integration](pathtracer/)
 
 ## Multiplayer proof
 
-Two independent browsers boarded salon 49297 on the Fedora deployment, faced each other and exchanged shots. The software view drew 3,631 wall-clipped passenger pixels and the WebGPU view drew 1,415. The second client observed the first travel 48 lobby units. Both racks finished at 100. [Recorded session measurements](proof/multiplayer.json)
+Two independent browsers face each other, walk, and tip each other aboard the packet. One draws the classic view and the other runs the WebGPU tracer. The check reads actual Doom sprite pixels after wall clipping, incoming movement and both gratuities. Both players finish with 100 chips. The purser and other attendants also receive aimed tips. [Recorded measurements](proof/multiplayer.json) · [Two-player recording](https://raw.githubusercontent.com/Spaceghost/mmo-server-challenge/hellcasino/submissions/hell-casino-spaceghost/doom/proof/two-players.webm) · [Browser check](../checks/doom-multiplayer.mjs)
 
-| Belle, Doom software renderer | Jules, WebGPU geometry with Doom sprites |
+| Doom software renderer | WebGPU geometry and Doom sprites |
 | --- | --- |
-| ![Belle sees Jules on the Doom riverboat](proof/doom-software.jpg) | ![Jules sees Belle on the same deck](proof/webgpu-doom.jpg) |
-
-A second run was recorded from both browser windows. The left window uses the classic renderer and the right uses the path tracer. [Watch the two-player recording](https://raw.githubusercontent.com/Spaceghost/mmo-server-challenge/hellcasino/submissions/hell-casino-spaceghost/doom/proof/two-players.webm)
-
-Open the same WebRTC room link in two browsers. Turn with Q and X or drag, walk with WASD and press F to fire. The other passenger moves as a Doom sprite and sees the same hit. Both players keep their chips. The challenge build carries nearby passengers on the official bridge. The separate deployment carries lobby positions and effects on WebRTC. Table decisions always use the authoritative game connection.
-
-The two-browser check uses two independent sessions. It turns each client to face the other, requires actual wall-clipped passenger sprite pixels on both screens, moves one player and checks the new position in the other browser. It fires both ways and verifies both chip racks. Give it a screenshot directory to capture each player's view. Set `REQUIRE_WEBGPU=1` to require the second client to finish a path-traced frame. [Browser check](../checks/doom-multiplayer.mjs)
+| ![A passenger on the packet](proof/doom-software.jpg) | ![The other passenger on the same landing](proof/webgpu-doom.jpg) |
 
 ## Native network proof
 
-Two stock Chocolate Doom clients also ran this WAD in co-op over a private UDP connection. The native host reported player 1 of 2, the joining client player 2 of 2. Both received movement from both keyboards. Their first 68 game tics contain byte-identical two-player command streams. The recordings retain each player's camera and can be replayed with Freedoom Phase 2. This exercise uses Doom's native netcode. The MMO browser uses Nelua and the selected lobby transport. [Host recording](proof/native-belle.lmp) · [Joining player recording](proof/native-jules.lmp)
+Two unmodified Chocolate Doom clients on separate displays played the palace WAD in co-op. Their recordings agree on both passengers’ commands for all 67 game tics. The optional DeHackEd patch gives the native pistol slot a zero-damage coin projectile. The browser game uses Nelua and its selected lobby transport. [Host recording](proof/native-belle.lmp) · [Joining passenger recording](proof/native-jules.lmp)
 
 ```sh
-chocolate-doom -iwad /path/to/freedoom2.wad -merge web/maps/hellcasino.wad -playdemo doom/proof/native-belle.lmp
+chocolate-doom -iwad /path/to/freedoom2.wad -merge web/maps/hellcasino.wad -deh doom/tipping.deh -playdemo doom/proof/native-belle.lmp
 ```
 
 ## Native walkthrough and rebuilding

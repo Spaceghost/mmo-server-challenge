@@ -61,6 +61,9 @@ export function routeFromURL() {
   const q = new URLSearchParams(location.search);
   const key = q.get("room") ?? "salon-1";
   return {
+    layer: /^-?\d{1,10}$/.test(q.get("passage") || "")
+      ? Number(q.get("passage")) | 0
+      : 0,
     key: /^[a-z0-9-]{1,32}$/.test(key) ? key : "salon-1",
     deck: /^\d{1,6}$/.test(q.get("deck") || "") ? Number(q.get("deck")) : 0,
     gateway: /^\d{1,4}$/.test(q.get("gate") || "")

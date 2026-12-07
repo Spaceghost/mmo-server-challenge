@@ -1,15 +1,17 @@
 # Hell Casino
 
-A vampire steward welcomes you aboard an endless Mississippi riverboat. Board with 100 play chips, walk up to a felt table, and sit down to play the house or another passenger. The browser runs DoomGeneric's real Doom 1.9 renderer in WebAssembly. Where WebGPU works, James Randall’s path tracer lights the same WAD. Doom draws passengers, weapons, cards, sky and automap in both views. [The WAD, engine sources and multiplayer proof](doom/README.md)
+A Mississippi palace packet is taking on passengers in 1878. Board from the painted title screen and follow the runner between II and III. The grand stair climbs again every time it reaches the landing. A vampire maître d’hôtel, a horned porter, a skeleton waiter and Madame Celeste attend the tables and promenades. The client runs the original Doom renderer at 640 × 400, with James Randall’s WebGPU path tracer on supported browsers. [The WAD, engine and multiplayer proof](doom/README.md)
 
 | Control | Action |
 | --- | --- |
 | WASD or on-screen arrows | Walk. Drag to look around in first person. Q and X turn in steps. |
 | Click the felt, then E or **Sit down** | Walk to the table and take a seat. Choose the house, a duel or a tournament. |
-| Space, F, or a click on a passenger | Use the confetti popper. Only the shooter and nearby recipient see a hit. A seated passenger is protected. Hits cost neither player chips or movement. |
-| R or the room-number plaque | Open the directory to walk to either table, dial a room, visit a landmark, or copy your room link. A mirror door leads back through its pair. |
+| Space, F, or a click on a passenger | Toss a house coin to the person you aim at, including the staff. Watch it arc to their hand. The gratuity leaves both play-chip racks intact. |
+| R or **Passage register** | Open the directory to walk to either table, dial a room, visit a landmark, or copy your room link. A mirror door leads back through its pair. |
 | V or **Automap** | Open or close Doom’s automap. |
-| Brass bell | Ring for a play-chip comp. Shooting and the bell share the v1 USE cooldown. |
+| Brass bell | Ring for a play-chip comp. Tipping and the bell share the v1 USE cooldown. |
+
+Walk the moonlight promenade for a view over the gunwale. Taking the same stair brings friends to the same landing, and walking it in reverse brings them back. The four invitations in a Midnight Passage vary each run. Find the purser by the bell, visit the hosts on your card and spend lamp oil for three seals. Their other offers range from a sure dance for two seals to a double-or-nothing encore. Carry the key to Cabin Zero. Its trunk offers a silver palisade for two center defenses or a signet for one rank of guards in the next game against the house.
 
 **Hold’em Keep** deals two private cards and a five-card board. Your 25-chip buy-in becomes your fortress. Each street telegraphs a raid on one of three gates. Guard, buy a permanent sentry, or put two chips into the pot. A raise gives the other player a call-or-fold choice. The best five-card hand takes the pot at showdown. Chips spent on defense are also chips removed from the fortress.
 
@@ -59,11 +61,11 @@ For a non-challenge deployment, run the same game and bridge plus the standalone
   -origin https://casino.example:8097
 ```
 
-In the **deployed copy** of `web/deployment.json`, set `{"location":"webrtc","gateways":["https://casino.example:8098/"]}`. Use the actual tailnet DNS name and address. Comma-separate allowed browser origins when exposing more than one port. The browser signals via HTTPS, then sends four-byte direction updates on an unordered WebRTC data channel with zero retransmissions. The gateway simulates movement at 10 Hz, expires stale directions after 350 ms, and builds a 5 + 8N byte absolute snapshot once per occupied room. Each room fits 32 passengers. New arrivals fill another room when one is full. Each gateway has a configurable peer limit. Identical room names choose the same gateway from a consistently ordered endpoint list. Snapshots reach clients directly over DTLS/SCTP/UDP. The game socket stays connected through a location outage.
+In the **deployed copy** of `web/deployment.json`, set `{"location":"webrtc","gateways":["https://casino.example:8098/"]}`. Use the actual tailnet DNS name and address. Comma-separate allowed browser origins when exposing more than one port. The browser signals via HTTPS, then sends four-byte direction updates on an unordered WebRTC data channel with zero retransmissions. The gateway simulates movement at 10 Hz, expires stale directions after 350 ms, and builds a 9 + 8N byte absolute snapshot once per occupied landing (5 + 8N for legacy clients). Each room fits 32 passengers. New arrivals fill another room when one is full. Each gateway has a configurable peer limit. Identical room names choose the same gateway from a consistently ordered endpoint list. Snapshots reach clients directly over DTLS/SCTP/UDP. The game socket stays connected through a location outage.
 
-The optional deployment supports numbered salons up to 999,999,999,999,999,999. The directory and mirror doors switch the presence connection while the table socket and chip rack stay live. A shareable room address identifies its salon, physical annex and gateway. Each full 32-passenger room spills into another annex. An exact link to a full annex offers the next available one. Gateway capacity is finite and configurable. The challenge maps its 625 salons onto physical 400-unit squares and walks the authoritative player to a selected address. [Independent gateway](presence/main.go) · [Room addressing](web/rooms.js)
+The optional deployment supports numbered salons up to 999,999,999,999,999,999. The directory and mirror doors switch the presence connection while the table socket and chip rack stay live. A shareable room address identifies its salon, physical annex, gateway and signed stair-crossing count. Each full 32-passenger room spills into another annex. An exact link to a full annex offers the next available one. Gateway capacity is finite and configurable. The challenge maps its 625 salons onto physical 400-unit squares and walks the authoritative player to a selected address. [Independent gateway](presence/main.go) · [Room addressing](web/rooms.js)
 
-A plain core USE chooses the nearest eligible visible passenger within 150 units. The client can send an explicit aim immediately before USE. The server validates the hit and sends one disposable 12-byte effect to its two participants. WebRTC carries targeting and a 9-byte hit locally. The table server receives neither the WebRTC target ID nor either lobby position. Seated browsers discard late effects. The gateway receives a versioned availability flag, with periodic refresh for packet loss.
+A plain core USE chooses the nearest eligible visible passenger within 150 units. The client can send an explicit aim immediately before USE. The server validates a passenger tip and sends one disposable 12-byte effect to its two participants. WebRTC carries targeting and a 9-byte gratuity event locally. The table server receives neither the WebRTC target ID nor either lobby position. Seated browsers discard late effects. The gateway receives a versioned availability flag, with periodic refresh for packet loss.
 
 ## Reproducing checks
 
@@ -73,11 +75,13 @@ nelua --release checks/rules.nelua
 node checks/tournament.mjs http://127.0.0.1:8090/
 ```
 
-With Playwright Core and Chromium installed, the optional two-browser check takes one or more game URLs. Set `CHROME_BIN` if Chromium is installed separately. It checks both directions of confetti, protections at the table, and a real hand. In WebRTC mode it also checks room travel, play through a gateway interruption, and return to the same salon on reload.
+With Playwright Core and Chromium installed, the optional two-browser check takes one or more game URLs. Set `CHROME_BIN` if Chromium is installed separately. It checks tips in both directions, protections at the table, and a real hand. In WebRTC mode it also checks room travel, play through a gateway interruption, and return to the same salon on reload.
 
 ```sh
 node checks/promenade.mjs http://127.0.0.1:8090/
 node checks/doom-multiplayer.mjs http://127.0.0.1:8090/ /tmp/hellcasino-proof
+node checks/passage.mjs http://127.0.0.1:8090/
+node checks/staircase.mjs https://your-webrtc-deployment.example/
 ```
 
 The deck check traverses the binary BSP and verifies both table sectors and the passage anchors. The rules check enumerates all 2,598,960 five-card hands and plays 128 complete runs. The tournament check uses four real WebSocket/UDP sessions at each table, plays a hand, applies simultaneous upgrades and settles a tournament after a disconnect. For performance, the official referee judges five-minute holds. The accompanying shootout records the earlier server implementations and the separately tested production rendering codec. [Server shootout](research/shootout/README.md) · [Fanout measurements and capacity model](research/fanout/README.md)

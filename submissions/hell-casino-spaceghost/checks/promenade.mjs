@@ -29,7 +29,19 @@ async function board(url, name) {
     window.gameTraffic = { aims: [], uses: 0, moves: 0, deals: 0, joins: 0 };
     document.addEventListener("world:floor", ({ detail }) => {
       window.lastFloorPosition = detail.self;
+      const peer = Array.from(detail.people).find(
+        ([id, q]) => id !== detail.own && Number.isFinite(q.x),
+      );
+      if (peer && detail.self) {
+        const a = detail.project(detail.self, detail.self),
+          b = detail.project(peer[1], detail.self);
+        window.tipHeading = Math.atan2(b.x - a.x, a.z - b.z);
+      }
     });
+    document.addEventListener(
+      "world:heading",
+      (e) => (window.facing = e.detail.yaw),
+    );
     const Socket = window.WebSocket;
     window.WebSocket = class extends Socket {
       constructor(...args) {
@@ -80,6 +92,7 @@ async function board(url, name) {
   const link = new URL(url);
   link.searchParams.set("name", name);
   await page.goto(link.toString(), { waitUntil: "domcontentloaded" });
+  await page.locator("#boardPacket").click();
   await page.locator("#scene[data-renderer]").waitFor({ timeout: 40000 });
   assert.equal(await page.locator("form").count(), 0);
   await page.waitForFunction(
@@ -147,13 +160,28 @@ try {
         );
         assert.equal(await a.evaluate(() => window.gameTraffic.joins), 1);
       }
+      for (const p of [a, b]) {
+        await p.bringToFront();
+        await p.waitForFunction(() => Number.isFinite(window.tipHeading));
+        const delta = await p.evaluate(() =>
+          Math.atan2(
+            Math.sin(window.tipHeading - window.facing),
+            Math.cos(window.tipHeading - window.facing),
+          ),
+        );
+        const box = await p.locator("#scene").boundingBox();
+        await p.mouse.move(box.width / 2, box.height / 2);
+        await p.mouse.down();
+        await p.mouse.move(box.width / 2 + delta / 0.008, box.height / 2);
+        await p.mouse.up();
+      }
       // Repeat only until the first lossy event arrives. This also tolerates a lost initial status.
       await a.waitForFunction(
         () => {
           if (
             document
               .querySelector("#popStatus")
-              .textContent.startsWith("You popped")
+              .textContent.startsWith("You tipped")
           )
             return true;
           document.body.dispatchEvent(
@@ -164,11 +192,9 @@ try {
         null,
         { polling: 450, timeout: 6500 },
       );
-      await b
-        .getByText(/showered you with confetti/)
-        .waitFor({ timeout: 15000 });
+      await b.getByText(/tipped you a gold coin/).waitFor({ timeout: 15000 });
       await b.locator("#pop").dispatchEvent("click");
-      await a.getByText(/showered you with confetti/).waitFor();
+      await a.getByText(/tipped you a gold coin/).waitFor();
       for (const p of [a, b])
         assert.equal(await p.locator("#bank").innerText(), "100");
       for (const p of [a, b]) {
@@ -236,7 +262,7 @@ try {
       console.log(
         base,
         rtc ? "WebRTC" : "Challenge",
-        "two-way confetti, seated protection, unchanged chip racks and live table decision passed",
+        "two-way tips, seated protection, unchanged chip racks and live table decision passed",
       );
     } finally {
       await a.close();

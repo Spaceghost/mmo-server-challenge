@@ -30,3 +30,29 @@ console.log(
   deck.map.subsectors.length,
   "subsectors, both tables, three passages and mirror return routes passed",
 );
+
+const grid = await readFile(new URL("../presence/deck.bin", import.meta.url));
+const marker = file.indexOf(grid);
+assert(marker >= 12, "Both transports must use the shipped WAD walk grid");
+const positions = await readFile(
+  new URL("../presence/staff.bin", import.meta.url),
+);
+assert.equal(positions.length, deck.staff.length * 4);
+for (const [i, p] of deck.staff.entries()) {
+  assert.equal(positions.readInt16LE(4 * i), p.x);
+  assert.equal(positions.readInt16LE(4 * i + 2), p.y);
+}
+for (const stop of deck.places.filter((p) => p.tag >= 203)) {
+  const route = deck.nav.path({ x: 0, y: -165 }, stop);
+  assert(route.length > 0, stop.name);
+  let previous = { x: 0, y: -165 };
+  for (const segment of route) {
+    assert(deck.nav.visible(previous, segment), stop.name);
+    previous = segment;
+  }
+}
+assert(deck.map.linedefs.some((l) => l.specialType === 97));
+assert(deck.map.sectors.some((s) => s.specialType === 9));
+console.log(
+  "All physical routes, shared staff, repeatable Doom stair teleports and secret sector passed.",
+);

@@ -24,9 +24,22 @@ export async function traceDeck(
     return null;
   }
   const format = navigator.gpu.getPreferredCanvasFormat();
-  const maxWidth = adapter.info?.isFallbackAdapter ? 272 : 480;
+  const fallback =
+    adapter.info?.isFallbackAdapter ||
+    /swiftshader/i.test(adapter.info?.description || "");
+  const budget = fallback ? 384 : 1440;
+  const maxWidth = Math.min(
+    budget,
+    Math.max(
+      320,
+      Math.round(
+        (canvas.clientWidth || document.documentElement.clientWidth || 960) *
+          Math.min(devicePixelRatio, 1.5),
+      ),
+    ),
+  );
   canvas.width = maxWidth;
-  canvas.height = Math.round((maxWidth * 168) / 320);
+  canvas.height = Math.round((maxWidth * 200) / 320);
   const close = () => {
     active = false;
     context.unconfigure();

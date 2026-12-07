@@ -40,3 +40,30 @@ for kind:uint8=0,1 do
   end
 end
 print('All 2598960 stud hands, a shared-board tie and 128 roguelite runs passed.')
+
+local voyage=require 'voyage'
+for seed:uint32=1,64 do
+  local v:voyage.Passage
+  assert(voyage.choose(&v,0,0,0,seed))
+  local offers:cint=0
+  for i:uint8=1,6 do if (v.open & (1_u8<<(i-1)))~=0 then offers=offers+1 end end
+  assert(offers==4 and v.oil==4)
+  assert(not voyage.choose(&v,0,1,0,0))
+  assert(not voyage.choose(&v,v.rev,7,0,0))
+  for i:uint8=1,6 do
+    if v.phase==1 and (v.open & (1_u8<<(i-1)))~=0 then
+      local rev=v.rev
+      assert(voyage.choose(&v,rev,i,0,0))
+      assert(not voyage.choose(&v,rev,i,0,0))
+      assert(not voyage.choose(&v,v.rev,i,0,0))
+    end
+  end
+  assert(v.phase==2 and v.seals==3 and v.oil==1)
+  local choice=uint8(seed%2)
+  assert(voyage.choose(&v,v.rev,7,choice,0))
+  assert(voyage.redeem(&v)==choice+1 and voyage.redeem(&v)==0)
+end
+local spent:voyage.Passage={phase=1,open=1,oil=1}
+assert(voyage.choose(&spent,0,1,0,0) and spent.phase==4)
+assert(voyage.choose(&spent,spent.rev,0,0,813) and spent.phase==1)
+print('64 midnight passages, late and duplicate decisions, exhaustion and single-use favors passed.')

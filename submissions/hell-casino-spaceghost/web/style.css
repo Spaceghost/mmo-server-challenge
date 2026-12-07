@@ -665,7 +665,7 @@ body.at-table .lanes button {
   image-rendering: pixelated;
 }
 #traced {
-  height: 84%;
+  height: 100%;
   pointer-events: none;
   transform: scaleX(-1);
 }
@@ -677,4 +677,223 @@ body.at-table .lanes button {
 }
 .hud {
   pointer-events: none;
+}
+#inspect {
+  position: absolute;
+  left: 50%;
+  bottom: 25%;
+  transform: translateX(-50%);
+  border: 1px solid #d8b578;
+  color: #fff0cc;
+  background: #261915eb;
+  border-radius: 3px;
+  padding: 8px 14px;
+  font:
+    600 15px Georgia,
+    serif;
+}
+#passageState {
+  color: #ffe1a8;
+}
+#register,
+#guidebook,
+#encounter {
+  max-height: 88dvh;
+  overflow-y: auto;
+}
+#encounter {
+  max-width: min(390px, 88vw);
+}
+#encounter #encounterText {
+  font:
+    1.12rem/1.38 Georgia,
+    serif;
+  color: #fff1d3;
+}
+#register h3 {
+  margin: 15px 0 6px;
+}
+/* A turn-of-the-century packet broadside, framed against the landing's cypress shade. */
+#titleScreen {
+  position: relative;
+  isolation: isolate;
+  height: 100%;
+  overflow: hidden;
+  background: #111a16;
+  color: #f8eed8;
+}
+.packetArt {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 61% center;
+  z-index: -3;
+}
+#titleScreen::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -2;
+  background:
+    linear-gradient(
+      90deg,
+      #0b100fe6 0%,
+      #101815ae 23%,
+      #10181430 52%,
+      transparent 72%
+    ),
+    linear-gradient(0deg, #0a110fcf, transparent 26%);
+}
+#titleScreen::after {
+  content: "";
+  pointer-events: none;
+  position: absolute;
+  inset: clamp(10px, 1.65vw, 30px);
+  border: 1px solid #dbc18d6e;
+  outline: 1px solid #d7bc8b2b;
+  outline-offset: -5px;
+}
+.broadside {
+  box-sizing: border-box;
+  height: 100%;
+  margin: 0 auto;
+  padding: clamp(34px, 5.7vh, 86px) clamp(30px, 6.7vw, 130px);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: space-between;
+}
+.packetLine,
+.broadside footer {
+  font:
+    600 clamp(10px, 0.77vw, 14px) Georgia,
+    serif;
+  letter-spacing: 0.19em;
+  text-transform: uppercase;
+  color: #e8c894;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.lineSpade {
+  font-size: 23px;
+  line-height: 1;
+}
+.invitation {
+  margin-top: auto;
+  margin-bottom: auto;
+}
+#packetTitle {
+  margin: 0 0 clamp(14px, 3vh, 38px);
+  color: #f7e5c8;
+  font:
+    normal clamp(74px, min(10.1vw, 16vh), 178px) / 0.79 "Baskervville",
+    Georgia,
+    serif;
+  letter-spacing: -0.067em;
+  text-shadow: 0 3px 25px #16111066;
+}
+#packetTitle i {
+  font-weight: normal;
+}
+.hostessWords {
+  margin: 0 0 clamp(18px, 3.8vh, 40px);
+  font:
+    italic clamp(18px, 1.65vw, 29px) / 1.28 "Baskervville",
+    Georgia,
+    serif;
+  color: #f3ddbe;
+}
+#boardPacket {
+  position: relative;
+  min-width: 203px;
+  padding: 15px 32px;
+  border: 1px solid #e8cc91;
+  outline: 1px solid #806137;
+  outline-offset: -5px;
+  color: #342415;
+  background: #e6c98f;
+  font:
+    bold 17px Georgia,
+    serif;
+  box-shadow: 0 6px 25px #07090677;
+}
+#boardPacket:hover {
+  background: #f8dfaa;
+}
+#boardingNote:empty {
+  display: none;
+}
+.broadside footer {
+  letter-spacing: 0.1em;
+  gap: 16px;
+  font-size: 11px;
+  color: #dbc39c;
+}
+#menuGuide {
+  padding: 5px 0;
+  border: 0;
+  border-bottom: 1px solid #c5aa78;
+  background: transparent;
+  color: #f5dfbd;
+  font: inherit;
+  text-transform: inherit;
+}
+#titleGuide {
+  max-width: min(420px, 88vw);
+}
+@media (max-width: 650px) {
+  .packetArt {
+    height: 64%;
+    object-position: 67% center;
+  }
+  #titleScreen::before {
+    background: linear-gradient(
+      0deg,
+      #111915 0%,
+      #111915 32%,
+      #111915d9 43%,
+      transparent 65%
+    );
+  }
+  .broadside {
+    padding: 30px 30px 33px;
+  }
+  .invitation {
+    margin-top: auto;
+    margin-bottom: 22px;
+  }
+  #packetTitle {
+    font-size: clamp(69px, 10vh, 100px);
+  }
+  .hostessWords {
+    font-size: 19px;
+    margin: 15px 0;
+  }
+  .broadside footer {
+    font-size: 9px;
+    gap: 10px;
+  }
+  .packetLine {
+    background: #111915a6;
+    padding: 4px 7px;
+  }
+}
+@media (max-height: 430px) and (min-width: 651px) {
+  .broadside {
+    padding: 22px 48px;
+  }
+  #packetTitle {
+    font-size: 64px;
+    margin-bottom: 8px;
+  }
+  .hostessWords {
+    font-size: 16px;
+    margin-bottom: 8px;
+  }
+  #boardPacket {
+    padding: 10px 20px;
+  }
 }

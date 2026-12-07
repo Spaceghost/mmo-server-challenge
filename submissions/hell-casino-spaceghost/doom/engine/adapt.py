@@ -23,3 +23,15 @@ replace('r_things.c','    patch = W_CacheLumpNum (vis->patch+firstspritelump, PU
 replace('r_things.c','    colfunc = basecolfunc;\n}', '    colfunc = basecolfunc;\n    casino_peer_column = 0;\n}')
 replace('r_main.c','    R_ClearPlanes ();','    extern void casino_begin_view(void);\n    casino_begin_view();\n    R_ClearPlanes ();')
 replace('r_plane.c','    colfunc ();','    extern void casino_column(int,int,int,int);\n                    casino_column(dc_x,dc_yl,dc_yh,0);\n                    colfunc ();')
+
+
+# The view renders four times as many native pixels. Visplane columns must hold y=399.
+replace('i_video.h','#define SCREENWIDTH  320','#define SCREENWIDTH  640')
+replace('i_video.h','#define SCREENHEIGHT 200','#define SCREENHEIGHT 400')
+p=Path('r_defs.h')
+import re
+p.write_text(re.sub(r'byte(\s+)(pad[1-4]|top\[SCREENWIDTH\]|bottom\[SCREENWIDTH\]);',r'unsigned short\1\2;',p.read_text()).replace('MAXDRAWSEGS\t\t256','MAXDRAWSEGS\t\t2048'))
+p=Path('r_plane.c')
+p.write_text(p.read_text().replace('!= 0xff)', '!= 0xffff)').replace('= 0xff;', '= 0xffff;').replace('MAXVISPLANES\t128','MAXVISPLANES\t1024').replace('SCREENWIDTH*64','SCREENWIDTH*256').replace('dc_iscale = pspriteiscale>>detailshift;', 'dc_iscale = (pspriteiscale/2)>>detailshift;'))
+replace('m_menu.c','screenblocks = 10','screenblocks = 11')
+p=Path('d_main.c');p.write_text(p.read_text().replace('viewheight == 200','viewheight == SCREENHEIGHT'))

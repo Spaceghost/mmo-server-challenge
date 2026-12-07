@@ -12,7 +12,7 @@ python3 "$here/adapt.py"
 
 sources=$(sed -n 's/^SRC_DOOM = //p' Makefile | sed 's/doomgeneric_xlib.o//;s/\.o/.c/g')
 # shellcheck disable=SC2086
-emcc -O2 -w -DNORMALUNIX -DLINUX -DDOOMGENERIC_RESX=320 -DDOOMGENERIC_RESY=200 -I. $sources "$here/casino.c" \
+emcc -O2 -w -DNORMALUNIX -DLINUX -DDOOMGENERIC_RESX=640 -DDOOMGENERIC_RESY=400 -I. $sources "$here/casino.c" \
   --no-entry -sEMULATE_FUNCTION_POINTER_CASTS=1 -sMODULARIZE=1 -sEXPORT_ES6=1 -sENVIRONMENT=web -sFILESYSTEM=1 -sFORCE_FILESYSTEM=1 \
   -sEXPORTED_RUNTIME_METHODS="['FS']" -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=33554432 -sEXIT_RUNTIME=0 \
   -o "$out/engine.js"

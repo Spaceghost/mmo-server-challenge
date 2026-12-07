@@ -78,32 +78,30 @@ export async function resources(map) {
   return out.buffer;
 }
 
-// A pressed fire button unlocks the browser audio context. Decode the original WAD sound once.
-export function popSound(wad) {
-  const lump = entries(wad).find((l) => l.name === "DSPISTOL");
-  if (!lump || lump.size < 41 || !window.AudioContext) return () => {};
-  const header = new DataView(wad, lump.offset, lump.size);
-  if (header.getUint16(0, true) !== 3) return () => {};
-  const rate = header.getUint16(2, true),
-    count = Math.min(lump.size - 8, header.getUint32(4, true)) - 32;
-  if (rate < 1000 || count < 1) return () => {};
-  const samples = new Uint8Array(wad, lump.offset + 24, count);
-  let audio, buffer;
+// Two short inharmonic partials give the brass coin a clink without a separate sound download.
+export function coinSound() {
+  let ctx;
   return (volume) => {
-    if (!navigator.userActivation?.hasBeenActive) return;
-    if (!audio) {
-      audio = new AudioContext();
-      buffer = audio.createBuffer(1, count, rate);
-      const dest = buffer.getChannelData(0);
-      for (let i = 0; i < count; i++) dest[i] = (samples[i] - 128) / 128;
+    if (!window.AudioContext || !navigator.userActivation?.hasBeenActive)
+      return;
+    ctx ||= new AudioContext();
+    if (ctx.state === "suspended") ctx.resume().catch(() => {});
+    for (const [pitch, amount] of [
+      [1478, 1],
+      [2237, 0.45],
+      [3380, 0.18],
+    ]) {
+      const osc = ctx.createOscillator(),
+        g = ctx.createGain(),
+        t = ctx.currentTime + 0.12;
+      osc.frequency.value = pitch;
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(volume * amount, t + 0.006);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.24);
+      osc.connect(g);
+      g.connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.25);
     }
-    if (audio.state === "suspended") audio.resume().catch(() => {});
-    const src = audio.createBufferSource(),
-      gain = audio.createGain();
-    src.buffer = buffer;
-    gain.gain.value = volume;
-    src.connect(gain);
-    gain.connect(audio.destination);
-    src.start();
   };
 }

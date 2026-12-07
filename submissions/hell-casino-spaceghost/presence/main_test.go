@@ -31,3 +31,22 @@ func TestAnnexAddresses(t *testing.T) {
 		t.Fatal("released seat was not reusable")
 	}
 }
+
+func TestLandingAndStaff(t *testing.T) {
+	p := &guest{x: lobbyX, y: lobbyY + float64(gangwayY-stairThreshold)/2 - 1}
+	crossStair(p, p.y+4)
+	if p.layer != 1 || !canWalk(p.x, p.y) {
+		t.Fatal("crossing the upper stair")
+	}
+	old := p.y
+	p.y += 5
+	crossStair(p, old)
+	if p.layer != 0 || !canWalk(p.x, p.y) {
+		t.Fatal("return stair")
+	}
+	p.x = lobbyX + 40
+	p.y = lobbyY + float64(gangwayY-480)/2
+	if !nearbyStaff(p, firstStaff+2) || nearbyStaff(p, firstStaff+9) {
+		t.Fatal("staff distance")
+	}
+}

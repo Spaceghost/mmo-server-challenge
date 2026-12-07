@@ -5,13 +5,15 @@ import {
   setSeated,
   walkTo,
   walkOnDeck,
-  tryPop,
+  tryTip,
+  setTipAim,
   travel,
   destinations,
   currentRoom,
   roomLimit,
   separate,
 } from "./lobby.js";
+import { midnightPassage } from "./passage.js";
 import { landmarks } from "./rooms.js";
 import { createWorld, cardName } from "./world.js";
 
@@ -58,8 +60,7 @@ let canvas = $("scene");
 function interact(action, a, b) {
   if (action === "table") select(a);
   if (action === "walk" && !table) walkOnDeck(a, b);
-  if (action === "pop") tryPop(a);
-  if (action === "fire") tryPop();
+  if (action === "tip") tryTip(a);
   if (action === "lane") {
     lane = a;
     render();
@@ -74,7 +75,18 @@ try {
     "The Doom engine could not load. Reload to board again.";
   throw error;
 }
-document.addEventListener("world:floor", (e) => world.sync(e.detail));
+setTipAim(world.aim);
+const passage = midnightPassage((rev, stop, pick) =>
+  send(0xa6, 6, (d, i) => {
+    d.setUint32(i, rev, true);
+    d.setUint8(i + 4, stop);
+    d.setUint8(i + 5, pick);
+  }),
+);
+document.addEventListener("world:floor", (e) => {
+  world.sync(e.detail);
+  passage.floor(e.detail);
+});
 document.addEventListener("world:pop", (e) => world.emitBurst(e.detail));
 document.addEventListener("world:clearPops", () => world.clearPops());
 function roomSigns(info) {
@@ -94,6 +106,7 @@ function openRegister() {
   replaceDigit = true;
   $("dialed").textContent = roomDigits;
   $("registryStatus").textContent = "";
+  passage.directory();
   $("register").showModal();
 }
 $("directory").onclick = openRegister;
@@ -145,7 +158,8 @@ document.addEventListener("floorfull", () => {
   });
 });
 document.addEventListener("keydown", (e) => {
-  if (e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
+  if ($("voyage").hidden || e.metaKey || e.ctrlKey || e.altKey || e.repeat)
+    return;
   if ($("register").open) {
     if (/^\d$/.test(e.key)) {
       e.preventDefault();
@@ -159,7 +173,7 @@ document.addEventListener("keydown", (e) => {
     }
     return;
   }
-  if ($("guidebook").open) return;
+  if ($("guidebook").open || $("encounter").open) return;
   if (e.key.toLowerCase() === "r") {
     e.preventDefault();
     openRegister();
@@ -263,6 +277,7 @@ function render() {
     playing = !!t && t.phase !== 3,
     atTable = online && near === choice;
   setSeated(playing || finalist || previewSeat);
+  passage.seated(playing || queued || finalist || previewSeat);
   world.setTable(t, lane, previewSeat ? choice : null);
   document.body.classList.toggle("at-table", !!t || previewSeat);
   $("seat").hidden = !(t || queued || atTable);
@@ -421,6 +436,8 @@ function processFrame(op, b) {
         "The house sent " + [1, 5, 25, 100, 1000, 10000][s(4)] + " chips.";
     }
     coreFloor(op, b);
+  } else if (op === 0xa7 && b.byteLength === 10) {
+    passage.snapshot(b);
   } else if (op === 0xa1 && b.byteLength === 4) {
     wallet = u(0);
     render();
@@ -560,6 +577,7 @@ function board() {
     waiting = false;
     near = -1;
     closeFloor();
+    passage.reset();
     $("status").textContent = "Disconnected";
     $("feedback").textContent = "The gangway is reconnecting.";
     setTimeout(board, 2500);

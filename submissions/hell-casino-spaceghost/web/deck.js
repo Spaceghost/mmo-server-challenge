@@ -1,4 +1,5 @@
 import { WadParser } from "./vendor/wad-parser.js";
+import { navigation } from "./navigation.js";
 const units = 50;
 // Port of PointOnVectorSide / PointInSubsector from the MIT 3DO Doom release.
 // Coordinates here are map units. The disk BSP uses a high-bit leaf index.
@@ -27,26 +28,12 @@ export function decodeDeck(buffer) {
       ],
     });
   }
-  const boundaries = map.sectors.map(() => []);
-  for (const l of map.linedefs)
-    for (const idx of [l.rightSidedef, l.leftSidedef]) {
-      if (idx < 0) continue;
-      boundaries[map.sidedefs[idx].sector].push(
-        map.vertices[l.startVertex],
-        map.vertices[l.endVertex],
-      );
-    }
-  const anchors = new Map();
-  map.sectors.forEach((s, i) => {
-    const verts = boundaries[i];
-    if (!verts.length) return;
-    const xs = verts.map((v) => v.x),
-      ys = verts.map((v) => v.y);
-    anchors.set(s.tag, {
-      x: (Math.min(...xs) + Math.max(...xs)) / (2 * units),
-      z: -(Math.min(...ys) + Math.max(...ys)) / (2 * units),
-    });
-  });
+  const lump = (name) => wad.getLumpData(wad.getLumpByName(name));
+  const places = JSON.parse(new TextDecoder().decode(lump("HCPLACES")));
+  const anchors = new Map(
+    places.map((p) => [p.tag, { x: p.x / units, z: -p.y / units }]),
+  );
+  const nav = navigation(lump("HCNAV"));
   function sectorAt(x, z) {
     const mx = x * units,
       my = -z * units;
@@ -65,6 +52,9 @@ export function decodeDeck(buffer) {
   return {
     map,
     anchors,
+    places,
+    staff: JSON.parse(new TextDecoder().decode(lump("HCSTAFF"))),
+    nav,
     sectorAt,
     units,
     spawn: {
