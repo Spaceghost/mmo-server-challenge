@@ -12,6 +12,7 @@ local widow = require 'widow'
 local Bytes = @*[0]uint8
 
 local function net_open(): cint <cimport, nodecl> end
+local NET_RX_BATCH: cint <cimport, nodecl>
 local function net_read(port: cint): cint <cimport, nodecl> end
 local function net_bytes(index: cint): Bytes <cimport, nodecl> end
 local function net_size(index: cint): cint <cimport, nodecl> end
@@ -35,6 +36,7 @@ local function cos(n: float64): float64 <cimport, nodecl> end
 local function sin(n: float64): float64 <cimport, nodecl> end
 local function exit(code: cint) <cimport, nodecl> end
 
+local chat = require 'chat'
 local CAPACITY <comptime> = 65536
 local GRID <comptime> = 313  -- 32-unit cells cover both endpoints of [0,10000].
 local REL_QUEUE <comptime> = 64
@@ -65,6 +67,12 @@ local Segment = @WireSegment
 local function net_segments(port: cint): *[0]Segment <cimport, nodecl> end
 local function net_send_snapshot(port: cint, peer: uint64, parts: *Segment, count: cint) <cimport, nodecl> end
 
+-- Chat owns separate, bounded storage. Quiet sessions add no replication work.
+local ChatMessage = @record{from: uint32, opponent: uint32, seat: cint, scope: uint8, size: cint, body: [120]uint8}
+local ChatLimit = @record{spoken: boolean, last: uint32, error_tick: uint32, reported: boolean, received_tick: uint32, received: uint8}
+local chat_limits: [CAPACITY]ChatLimit
+local chat_inbox: [256]ChatMessage
+local chat_count: cint
 local players: [CAPACITY]Player
 local active: [CAPACITY]cint
 local active_count: cint
@@ -86,10 +94,11 @@ local retired_next: [5][CAPACITY]cint
 local retired_head: [5][40*40]cint
 local spatial_order: [CAPACITY]Point
 local cell_start: [GRID * GRID + 1]cint
-local cell_fill: [GRID * GRID]cint
 local player_cell: [CAPACITY]cint
 local fresh_head: [GRID * GRID]cint
 local fresh_next: [CAPACITY]cint
+local fresh_bins: [CAPACITY]cint
+local fresh_bins_count: cint
 local peer_head: [CAPACITY]cint
 local peer_next: [CAPACITY]cint
 local ordered_rows: [CAPACITY][13]uint8
@@ -591,6 +600,47 @@ local function service_tables()
 end
 
 
+local function clamp(x: float32): float32
+  if x < 0.0 then return 0.0 end
+  if x > 10000.0 then return 10000.0 end
+  return x
+end
+
+local function cell(x: float32): cint
+  return cint(x * (1.0_f32 / 32))
+end
+
+-- Consult the spatial index for an ordinary USE. The sparse list owned by
+-- replication only contains recent arrivals and the 150..155-unit buffer.
+local function nearest_guest(p: *Player): uint32
+  local best: float32 = 150*150
+  local target: uint32 = 0
+  local cx, cy = cell(p.x), cell(p.y)
+  -- Search the current cell first. Most crowded-floor queries finish there.
+  for ring: cint = 0, 5 do
+    for y: cint = cy-ring, cy+ring do
+      if y < 0 or y >= GRID then continue end
+      for x: cint = cx-ring, cx+ring do
+        if x < 0 or x >= GRID or (x > cx-ring and x < cx+ring and y > cy-ring and y < cy+ring) then continue end
+        local bin = y*GRID+x
+        for i: cint = cell_start[bin], cell_start[bin+1]-1 do
+          local q = &spatial_order[i]
+          local dx, dy = q.x-p.x, q.y-p.y
+          local d = dx*dx+dy*dy
+          if q.id ~= p.id and d <= best then
+            local peer = live_player(q.id)
+            if peer ~= nilptr and on_promenade(peer) then best, target = d, q.id end
+          end
+        end
+      end
+    end
+    local x0, x1 = p.x-(cx-ring)*32, (cx+ring+1)*32-p.x
+    local y0, y1 = p.y-(cy-ring)*32, (cy+ring+1)*32-p.y
+    if x0*x0 >= best and x1*x1 >= best and y0*y0 >= best and y1*y1 >= best then break end
+  end
+  return target
+end
+
 local function do_use(p: *Player, seq: uint32)
   local aimed, aim = p.aimed and tick - p.aim_tick < 40, p.aim_id
   p.aimed = false
@@ -609,20 +659,7 @@ local function do_use(p: *Player, seq: uint32)
   elseif on_promenade(p) then
     -- A plain v1 USE tips the nearest eligible neighbor. An explicit aim
     -- of zero leaves the coin flight to the local deck or WebRTC gateway.
-    if not aimed then
-      local nearest: float32 = 150 * 150
-      aim = 0
-      for i: cint = 0, p.visible_size - 1 do
-        local id = p.visible[i]
-        local slot = cint(id % CAPACITY)
-        local q = &points[slot]
-        local dx, dy = q.x - p.x, q.y - p.y
-        local d = dx*dx + dy*dy
-        if q.id == id and d <= nearest and not players[slot].closing and on_promenade(&players[slot]) then
-          nearest, aim = d, id
-        end
-      end
-    end
+    if not aimed then aim = nearest_guest(p) end
     if aim ~= 0 then tip_guest(p, aim) end
   end
 end
@@ -661,6 +698,37 @@ local function join(p: *Player, name: Bytes, size: cint)
   wallet_update(p)
 end
 
+local function chat_error(p: *Player, reason: uint8)
+  local limit = &chat_limits[p.id % CAPACITY]
+  if p.next_out-p.acked >= REL_QUEUE-4 or (limit.reported and limit.error_tick == tick) then return end
+  limit.reported, limit.error_tick = true, tick
+  reject(p, 0xAA, reason)
+end
+
+local function chat_opponent(m: *tables.Match, id: uint32): uint32
+  if m.players[0] == id then return m.players[1] end
+  return m.players[0]
+end
+
+local function accept_chat(p: *Player, b: Bytes, n: cint)
+  if n < 2 or b[0] > 1 or not chat.valid(Bytes(&b[1]), n-1) then chat_error(p, 1); return end
+  if (b[0] == 1 and p.table_slot == 0) or (b[0] == 0 and not on_promenade(p)) then
+    chat_error(p, 3); return
+  end
+  local limit = &chat_limits[p.id % CAPACITY]
+  if limit.spoken and tick-limit.last < 40 then chat_error(p, 2); return end
+  if chat_count == 256 then chat_error(p, 4); return end
+  local msg = &chat_inbox[chat_count]
+  msg.from, msg.scope, msg.seat, msg.size = p.id, b[0], p.table_slot, n-1
+  if msg.scope == 1 then
+    local m = &booked[msg.seat-1].m
+    msg.opponent = chat_opponent(m,p.id)
+  end
+  memcpy(&msg.body[0], &b[1], csize(n-1))
+  chat_count = chat_count+1
+  limit.spoken, limit.last = true, tick
+end
+
 local function deliver(p: *Player, data: Bytes, size: cint): boolean
   local i: cint = 0
   while i + 3 <= size do
@@ -697,6 +765,8 @@ local function deliver(p: *Player, data: Bytes, size: cint): boolean
       passage_state(p)
     elseif op == 0xA8 and length == 7 then
       supper_command(p,b)
+    elseif op == 0xAA then
+      accept_chat(p, b, length-1)
     elseif op < 0xA0 then
       return false
     end
@@ -772,6 +842,7 @@ local function on_packet(port: cint, peer: uint64, data: Bytes, size: cint, epoc
       id = generation[slot] + uint32(slot)
       peer_next[slot], peer_head[bucket] = peer_head[bucket], slot + 1
       local p = &players[slot]
+      chat_limits[slot] = (@ChatLimit){}
       p.id, p.peer, p.port, p.nonce = id, peer, port, nonce
       p.incoming, p.acked, p.next_out, p.sent = 1, 1, 1, 1
       p.heard, p.hello_due = tick, tick + 100
@@ -813,16 +884,6 @@ local function on_packet(port: cint, peer: uint64, data: Bytes, size: cint, epoc
   end
 end
 
-local function clamp(x: float32): float32
-  if x < 0.0 then return 0.0 end
-  if x > 10000.0 then return 10000.0 end
-  return x
-end
-
-local function cell(x: float32): cint
-  return cint(x * (1.0_f32 / 32))
-end
-
 local function remove_player(slot: cint)
   local p = &players[slot]
   local link = &peer_head[peer_bucket(p.port, p.peer)]
@@ -858,9 +919,9 @@ local function move_and_index()
   end
   for port: cint = 0, 15 do port_head[port] = -1 end
   if active_count == 0 then return end
-  for bin: cint = 0, GRID * GRID - 1 do
-    cell_fill[bin], fresh_head[bin] = 0, 0
-  end
+  for i: cint = 0, fresh_bins_count-1 do fresh_head[fresh_bins[i]] = 0 end
+  fresh_bins_count = 0
+  for bin: cint = 0, GRID * GRID - 1 do cell_start[bin] = 0 end
   local i: cint = 0
   while i < active_count do
     local slot = active[i]
@@ -877,26 +938,32 @@ local function move_and_index()
         points[slot] = (@Point){id=p.id, x=p.x, y=p.y}
         history[history_index][slot] = points[slot]
         player_cell[slot] = bin
-        cell_fill[bin] = cell_fill[bin] + 1
+        cell_start[bin] = cell_start[bin] + 1
         if tick - p.born < 4 then
+          if fresh_head[bin] == 0 then
+            fresh_bins[fresh_bins_count] = bin
+            fresh_bins_count = fresh_bins_count+1
+          end
           fresh_next[slot], fresh_head[bin] = fresh_head[bin], slot + 1
         end
       end
       i = i + 1
     end
   end
+  -- Inclusive ends become the next tick's immutable starts as we fill
+  -- backwards. Reversing the dense input preserves the order within a cell.
   local total: cint = 0
-  for bin: cint = 0, GRID * GRID - 1 do
-    local n = cell_fill[bin]
-    cell_start[bin], cell_fill[bin] = total, total
-    total = total + n
+  for bin: cint = 0, GRID*GRID-1 do
+    total = total+cell_start[bin]
+    cell_start[bin] = total
   end
-  cell_start[GRID * GRID] = total
-  for j: cint = 0, active_count - 1 do
+  cell_start[GRID*GRID] = total
+  for j: cint = active_count-1, 0, -1 do
     local slot = active[j]
     if points[slot].id ~= 0 then
       local bin = player_cell[slot]
-      local index = cell_fill[bin]
+      local index = cell_start[bin]-1
+      cell_start[bin] = index
       order_index[slot] = index
       spatial_order[index] = points[slot]
       sorted_ports[index] = uint8(players[slot].port)
@@ -905,7 +972,6 @@ local function move_and_index()
       put_float(Bytes(&row[4]), points[slot].x)
       put_float(Bytes(&row[8]), points[slot].y)
       row[12] = 0
-      cell_fill[bin] = index + 1
     end
   end
   -- Walk recipients in spatial order so nearby viewers reuse the same cell rows.
@@ -914,6 +980,64 @@ local function move_and_index()
     local port = sorted_ports[index]
     port_next[slot], port_head[port] = port_head[port], slot
   end
+end
+
+local function chat_to(q: *Player, p: *Player, msg: *ChatMessage)
+  if q.next_out-q.acked >= REL_QUEUE-4 then return end
+  local limit = &chat_limits[q.id % CAPACITY]
+  if limit.received_tick ~= tick then limit.received_tick, limit.received = tick, 0 end
+  if q ~= p and limit.received >= 8 then return end
+  limit.received = limit.received+1
+  local b = queue(q, 0xAB, 6+p.name_len+msg.size)
+  if b == nilptr then return end
+  b[0], b[5] = msg.scope, uint8(p.name_len)
+  write_le(Bytes(&b[1]), p.id, 4)
+  memcpy(&b[6], &p.name[0], csize(p.name_len))
+  memcpy(&b[6+p.name_len], &msg.body[0], csize(msg.size))
+end
+
+local function salon_axis(v: float32): cint
+  if v >= 9600 then return 24 end
+  return cint(v)//400
+end
+
+local function dispatch_chat()
+  -- Admit a whole audience before starting a floor delivery. A crowded tick
+  -- can decline a line without monopolizing time needed for the game.
+  local remaining: cint = 32768
+  for which: cint = 0, chat_count-1 do
+    local msg = &chat_inbox[which]
+    local p = live_player(msg.from)
+    if p == nilptr then continue end
+    if msg.scope == 1 then
+      if p.table_slot ~= msg.seat then chat_error(p,3); continue end
+      local m = &booked[msg.seat-1].m
+      if chat_opponent(m,p.id) ~= msg.opponent then chat_error(p,3); continue end
+      for side: cint = 0, 1 do
+        local q = live_player(m.players[side])
+        if q ~= nilptr and q.table_slot == msg.seat then chat_to(q,p,msg) end
+      end
+    elseif on_promenade(p) then
+      local x0, x1 = cell(clamp(p.x-150)), cell(clamp(p.x+150))
+      local y0, y1 = cell(clamp(p.y-150)), cell(clamp(p.y+150))
+      local visits: cint = 0
+      for y: cint = y0, y1 do visits = visits+cell_start[y*GRID+x1+1]-cell_start[y*GRID+x0] end
+      if visits > remaining then chat_error(p,4); continue end
+      remaining = remaining-visits
+      local sx, sy = salon_axis(p.x), salon_axis(p.y)
+      for y: cint = y0, y1 do
+        for i: cint = cell_start[y*GRID+x0], cell_start[y*GRID+x1+1]-1 do
+          local point = &spatial_order[i]
+          local dx, dy = point.x-p.x, point.y-p.y
+          if dx*dx+dy*dy <= 150*150 and salon_axis(point.x)==sx and salon_axis(point.y)==sy then
+            local q = &players[point.id%CAPACITY]
+            if on_promenade(q) then chat_to(q,p,msg) end
+          end
+        end
+      end
+    else chat_error(p,3) end
+  end
+  chat_count = 0
 end
 
 local function leave(p: *Player, ids: *[0]uint32, n: cint)
@@ -981,6 +1105,8 @@ local function axis_bounds(x: float32, cell_index: cint): (float32, float32)
   return lo*lo, (d+16)*(d+16)
 end
 
+-- The high word identifies the current viewer visit. The low word keeps
+-- the entire session ID so a recycled slot cannot inherit its old name.
 local VISIT_INCREMENT <comptime> = 0x100000000_u64
 local function inside_previous_radius(history_points: *[CAPACITY]Point, center: *Point, id: uint32): boolean
   local old = &history_points[id % CAPACITY]
@@ -1078,6 +1204,10 @@ local function survey(w: *Fanout, p: *Player)
         end
         continue
       end
+      -- Decide membership once for entire interior/exterior cells. Only
+      -- the perimeter and cells with arrivals need subject history lookups.
+      local previously_full = not first_view and pxhi+pyhi <= safe2 and fresh_head[bin] == 0
+      local previously_possible = not first_view and pxlo+pylo <= possible2
       local run = first
       for i: cint = first, stop-1 do
         local q = &spatial_order[i]
@@ -1086,7 +1216,7 @@ local function survey(w: *Fanout, p: *Player)
         local show = false
         if i ~= own then
           local marked = w.known[slot] == (w.visit | q.id)
-          local old_core = not first_view and inside_previous_radius(previous, center, q.id)
+          local old_core = previously_full or (previously_possible and inside_previous_radius(previous, center, q.id))
           if band >= 2 then
             show = true
             if not (marked or old_core) then info(p, &players[slot]) end
@@ -1175,9 +1305,14 @@ end
 local function emit_reliable(w: *Fanout, p: *Player): *Segment
   local s = open_segment(w)
   local nrel: uint16 = 0
+  -- Budget retries after a stall. New reliable INFO always precedes the state
+  -- that refers to it. Every full 64-chunk queue fits in four retry budgets.
+  local retry_budget: cint = 24*1024
   for seq: uint32 = p.acked, p.next_out - 1 do
     local chunk = p.outgoing[seq % REL_QUEUE]
-    if seq >= p.sent or tick - chunk.last >= 5 then
+    local fresh = seq >= p.sent
+    if fresh or (tick-chunk.last >= 5 and chunk.size+6 <= retry_budget) then
+      if not fresh then retry_budget = retry_budget-chunk.size-6 end
       if s.size + 6 + chunk.size > 1400 then
         write_le(Bytes(&s.bytes[19]), nrel, 2)
         s = open_segment(w)
@@ -1309,17 +1444,18 @@ while true do
   local epoch = deadline // 30000000000_u64
   for port: cint = 0, 15 do
     -- Bound ingress per socket so continuous traffic cannot starve simulation.
-    for batch: cint = 1, 128 do
+    for batch: cint = 1, 4096//NET_RX_BATCH do
       local n = net_read(port)
       if n <= 0 then break end
       for i: cint = 0, n - 1 do
         on_packet(port, net_peer(i), net_bytes(i), net_size(i), epoch)
       end
-      if n < 32 then break end
+      if n < NET_RX_BATCH then break end
     end
   end
   service_tables()
   move_and_index()
+  if chat_count > 0 then dispatch_chat() end
   net_fanout(replicate_port, active_count)
   tick = tick + 1
   deadline = deadline + TICK_NS

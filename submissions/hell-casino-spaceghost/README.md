@@ -5,6 +5,7 @@ A Mississippi palace packet is taking on passengers in 1878. Choose **New Game**
 | Control | Action |
 | --- | --- |
 | ↑ / ↓, Enter, Esc | Choose a menu item, enter it, or go back. During a visit, Esc opens the main menu and **Resume Game** returns to the same session. |
+| T or Chat | Speak to nearby passengers on your landing. During a poker hand, speak privately to your opponent. Enter sends and Esc returns to play. |
 | WASD or on-screen arrows | Walk. Drag to look around in first person. Q and X turn in steps. |
 | E at the Widow’s table | Buy in for five play chips and choose your first keepsake. H hits, S stands, X snips with the shears, and 1 or 2 chooses a reflection. |
 | Click a poker table sign, then E or **Sit down** | Walk to the table and take a seat. Choose the house, a duel or a tournament. |
@@ -73,6 +74,10 @@ The optional deployment supports numbered salons up to 999,999,999,999,999,999. 
 
 A plain core USE chooses the nearest eligible visible passenger within 150 units. The browser sends an explicit aim immediately before USE. For passenger tips the server sends a disposable 12-byte effect to both participants. For staff it checks the target against the same WAD roster as the gateway, validates range and acknowledges the gratuity. Each member of staff has a line of their own. An empty toss lands on the deck. WebRTC carries targeting and a 9-byte gratuity event locally. Seated browsers discard late effects. The gateway receives a versioned availability flag, with periodic refresh for packet loss.
 
+Floor speech reaches passengers within 150 units on the same landing. Tournament and duel opponents can talk across their table even if they boarded in different salons. A line allows 120 UTF-8 bytes. Each passenger can send once every two seconds. The HUD keeps the last 32 lines.
+
+The official bridge carries reliable `0xAA` requests (scope byte followed by text) and `0xAB` deliveries (scope, little-endian sender ID, one-byte name length, alias, text). Scope 0 addresses the promenade and scope 1 addresses the sender’s current table. In WebRTC deployment, floor speech travels over the ordered, reliable `chat-v1` channel on the same peer connection as lobby movement. The gateway uses its own room, annex, landing and seat state. The game server routes table speech in both deployments.
+
 ## Reproducing checks
 
 ```sh
@@ -81,7 +86,7 @@ nelua --release checks/rules.nelua
 node checks/tournament.mjs http://127.0.0.1:8090/
 ```
 
-With Playwright Core and Chromium installed, the optional two-browser check takes one or more game URLs. Set `CHROME_BIN` if Chromium is installed separately. It checks tips in both directions, protections at the table, and a real hand. In WebRTC mode it also checks room travel, play through a gateway interruption, and return to the same salon on reload.
+With Playwright Core and Chromium installed, the optional two-browser check takes one or more game URLs. Set `CHROME_BIN` if Chromium is installed separately. It checks two-way tipping, UTF-8 chat and keyboard focus, privacy at the table, and a real hand. In WebRTC mode it also checks room travel, play through a gateway interruption, and return to the same salon on reload.
 
 ```sh
 node checks/menu.mjs http://127.0.0.1:8090/

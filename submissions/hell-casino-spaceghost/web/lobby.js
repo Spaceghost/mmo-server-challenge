@@ -39,6 +39,8 @@ let own = 0,
   generation = 0,
   connection,
   channel,
+  chatChannel,
+  alias,
   retry,
   sequence = 0,
   lastTick,
@@ -201,6 +203,17 @@ window.addEventListener("keyup", (e) => {
   const k = bindings[e.key.toLowerCase()];
   if (k) key(k, false);
 });
+document.addEventListener("chatfocus", () => {
+  keys.clear();
+  target = null;
+  autoDir = [0, 0];
+  sendDirection();
+});
+export function speakOnFloor(text) {
+  if (chatChannel?.readyState !== "open" || chatChannel.bufferedAmount > 8192) return false;
+  chatChannel.send(text);
+  return true;
+}
 window.addEventListener("blur", () => {
   keys.clear();
   target = null;
@@ -234,6 +247,7 @@ async function requestOffer(pc) {
       new URL(config.gateways[index], location.href),
     );
     url.searchParams.set("room", route.key);
+    url.searchParams.set("alias", alias);
     if (route.deck) url.searchParams.set("deck", route.deck);
     if (route.layer) url.searchParams.set("passage", route.layer);
     const res = await fetch(url, {
@@ -257,6 +271,7 @@ async function connectLocation(run) {
     if (generation !== run || !active || (pc && connection !== pc)) return;
     connection = null;
     channel = null;
+    chatChannel = null;
     people.clear();
     setSeated(seated);
     draw();
@@ -276,6 +291,15 @@ async function connectLocation(run) {
       maxRetransmits: 0,
     });
     channel = dc;
+    const speech = pc.createDataChannel("chat-v1");
+    speech.binaryType = "arraybuffer";
+    chatChannel = speech;
+    speech.onmessage = ({ data }) => {
+      if (generation !== run || speech !== chatChannel || !(data instanceof ArrayBuffer)) return;
+      const b = new DataView(data);
+      if (b.byteLength === 2 && b.getUint8(0) === 0x88) emit("floorchaterror", b.getUint8(1));
+      else emit("floorchat", b);
+    };
     lastTick = undefined;
     let ready = false;
     const timeout = setTimeout(() => {
@@ -379,8 +403,9 @@ async function connectLocation(run) {
     }
   }
 }
-export function openFloor(id, px, py, move, pop) {
+export function openFloor(id, px, py, move, pop, name) {
   closeFloor();
+  alias = name;
   active = true;
   moveCore = move;
   popCore = pop;
@@ -408,6 +433,7 @@ export function closeFloor() {
   const pc = connection;
   connection = null;
   channel = null;
+  chatChannel = null;
   emit("world:clearPops");
   popStatus.textContent = "";
   nextPop = 0;
@@ -605,6 +631,7 @@ export function travel(number, freeAnnex = false) {
   const old = connection;
   connection = null;
   channel = null;
+  chatChannel = null;
   if (old) old.close();
   keys.clear();
   people.clear();

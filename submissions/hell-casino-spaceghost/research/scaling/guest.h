@@ -8,13 +8,16 @@
 #include <string.h>
 #include <time.h>
 
+static unsigned chat_percent;
+static const uint8_t chat_text[] = "Bonsoir!";
 typedef struct {
     uint64_t nonce, cookie;
     uint32_t session, received, seq, last_tick, move_seq;
     unsigned index, stage, pending_len, last_tx;
     uint8_t pending[48];
     float x, y, target_x, target_y, offset_x, offset_y;
-    unsigned chasing, last_use, move_epoch;
+    unsigned chasing, last_use, move_epoch, speaks, next_chat, pending_chat;
+    uint64_t chat_attempts, chat_lines, chat_echoes, chat_rejects;
     uint64_t ends, gaps, partial, bytes, records, results, errors;
     uint64_t seen[4];
     uint32_t assembling;
@@ -72,6 +75,8 @@ static float unit(uint32_t n) {
 }
 static void guest_init(Guest *g, unsigned i, unsigned chase_percent) {
     g->index = i;
+    g->speaks = unit(i+811) * 100 < chat_percent;
+    g->next_chat = 80 + i%200;
     g->nonce = 0x8301140000ULL + i;
     g->seq = g->received = 1;
     g->last_tx = g->last_use = (unsigned)-100;
@@ -128,6 +133,16 @@ static int guest_output(Guest *g, unsigned step, uint8_t *out) {
                 g->pending_len += 7;
                 g->last_use = step;
             }
+            if (g->speaks && step >= g->next_chat) {
+                uint8_t *line = g->pending + g->pending_len;
+                w16(line, 2 + sizeof chat_text - 1);
+                line[2] = 0xaa;
+                line[3] = 0;
+                memcpy(line + 4, chat_text, sizeof chat_text - 1);
+                g->pending_len += 4 + sizeof chat_text - 1;
+                g->pending_chat = 1;
+                g->next_chat = step + 200;
+            }
         }
     }
     memset(out, 0, 21);
@@ -169,6 +184,20 @@ static void guest_frames(Guest *g, const uint8_t *p, unsigned n, int measured, u
                 ++g->errors;
             else if (measured)
                 g->records += u16(b + 4);
+            break;
+        case 0xab:
+            if (len < 9 || b[0] != 0 || !b[5] || b[5] > 16 ||
+                len != 7 + b[5] + sizeof chat_text - 1 ||
+                memcmp(b + 6 + b[5], chat_text, sizeof chat_text - 1) != 0)
+                ++g->errors;
+            else if (measured) {
+                ++g->chat_lines;
+                g->chat_echoes += u32(b+1) == g->session;
+            }
+            break;
+        case 0x88:
+            if (measured && len == 3 && b[0] == 0xaa)
+                ++g->chat_rejects;
             break;
         case 0x85:
             if (len != 15)
@@ -259,6 +288,8 @@ static void guest_input(Guest *g, const uint8_t *p, unsigned n, int measured) {
     }
     if (ack == g->seq + 1 && g->pending_len) {
         g->seq = ack;
+        if (measured) g->chat_attempts += g->pending_chat;
+        g->pending_chat = 0;
         g->pending_len = 0;
     }
     unsigned nrel = u16(p + 19);

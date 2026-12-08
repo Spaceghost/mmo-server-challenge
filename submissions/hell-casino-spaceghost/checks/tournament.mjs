@@ -24,6 +24,8 @@ class Passenger {
     let pending = Buffer.alloc(0);
     this.socket.onopen = () =>
       this.frame(1, Buffer.concat([Buffer.of(name.length), Buffer.from(name)]));
+    this.chat = [];
+    this.chatErrors = [];
     this.socket.onerror = () => {};
     this.socket.onmessage = (e) => {
       pending = Buffer.concat([pending, Buffer.from(e.data)]);
@@ -33,6 +35,11 @@ class Passenger {
         const op = pending[2],
           b = pending.subarray(3, n + 2);
         pending = pending.subarray(n + 2);
+        if (op === 0xab) {
+          const n = b[5];
+          this.chat.push([b[0], b.readUInt32LE(1), b.toString("utf8", 6, 6 + n), b.toString("utf8", 6 + n)]);
+        }
+        if (op === 0x88 && b[0] === 0xaa) this.chatErrors.push(b[1]);
         if (op === 0x81) this.id = b.readUInt32LE();
         if (op === 0x84) this.known.add(b.readUInt32LE());
         if (op === 0xa5) {
@@ -148,6 +155,19 @@ for (const kind of [0, 1]) {
       b = party.find((p) => p.id === a.state.other);
     const c = party.find((p) => p !== a && p !== b),
       d = party.find((p) => p.id === c.state.other);
+    a.frame(0xaa, Buffer.from([1, 0xc0, 0xaf]));
+    await until(() => a.chatErrors.includes(1), "malformed table speech rejected");
+    a.frame(0xaa, Buffer.concat([Buffer.of(1), Buffer.from("Votre jeu ♦")]));
+    await until(() => a.chat.length && b.chat.length, "two-seat private table speech");
+    assert.deepEqual(a.chat, b.chat);
+    assert.deepEqual(a.chat[0].slice(0, 2), [1, a.id]);
+    assert.equal(a.chat[0][3], "Votre jeu ♦");
+    a.frame(0xaa, Buffer.from([1, 101]));
+    await until(() => a.chatErrors.includes(2), "speaker cooldown");
+    c.frame(0xaa, Buffer.from([0, 101]));
+    await until(() => c.chatErrors.includes(3), "seated speaker cannot address promenade");
+    assert.equal(c.chat.length + d.chat.length, 0);
+    assert.equal(b.chat.length, 1);
     // Play all four streets in one semifinal; exercise raises, calls and duplicate commands.
     let moves = 0;
     while (a.state.phase === 1) {
@@ -189,7 +209,7 @@ for (const kind of [0, 1]) {
     assert.equal(c.chips, 175);
     console.log(
       (kind ? "Stud" : "Hold’em") +
-        " four-player bracket, hidden cards, raises, upgrades, disconnect and 100-chip purse passed",
+        " four-player bracket, private UTF-8 chat, hidden cards, raises, upgrades, disconnect and 100-chip purse passed",
     );
   } finally {
     party.forEach((p) => p.close());

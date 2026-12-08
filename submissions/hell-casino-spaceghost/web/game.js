@@ -11,12 +11,14 @@ import {
   destinations,
   currentRoom,
   roomLimit,
+  speakOnFloor,
   separate,
 } from "./lobby.js";
 import { midnightPassage } from "./passage.js";
 import { landmarks } from "./rooms.js";
 import { cardName, cardFan } from "./cards.js";
 import { supperTable } from "./widow.js";
+import { passengerChat } from "./chat.js";
 import { cue } from "./saloon-sound.js";
 
 const $ = (id) => document.getElementById(id);
@@ -62,6 +64,17 @@ let world,
   roomDigits = "",
   replaceDigit = true;
 let canvas = $("scene");
+const chat = passengerChat((scope, text, bytes) => {
+  if (!online) return false;
+  if (scope === 0 && separate) return speakOnFloor(text);
+  return send(0xaa, 1 + bytes.length, (d, i) => {
+    d.setUint8(i, scope);
+    new Uint8Array(d.buffer, i + 1).set(bytes);
+  });
+});
+document.addEventListener("floorchat", (e) => chat.line(e.detail));
+document.addEventListener("floorchaterror", (e) => chat.reject(e.detail));
+
 function interact(action, a, b) {
   if (action === "table") select(a);
   if (action === "walk" && !table) walkOnDeck(a, b);
@@ -242,12 +255,13 @@ $("stand").onclick = () => {
   render();
 };
 function send(op, size, write) {
-  if (ws?.readyState !== WebSocket.OPEN) return;
+  if (ws?.readyState !== WebSocket.OPEN) return false;
   const d = new DataView(new ArrayBuffer(size + 3));
   d.setUint16(0, size + 1, true);
   d.setUint8(2, op);
   write(d, 3);
   ws.send(d.buffer);
+  return true;
 }
 function command(verb, arg = 0, l = lane) {
   if (!online || waiting) return;
@@ -370,6 +384,7 @@ function render() {
     playing = !!t && t.phase !== 3,
     atTable = online && near === choice;
   setSeated(playing || finalist || previewSeat || supper.showing);
+  chat.context(!online || supper.showing || finalist || (previewSeat && !playing) ? null : playing ? 1 : 0);
   passage.seated(
     playing || queued || finalist || previewSeat || supper.showing,
   );
@@ -565,8 +580,13 @@ function processFrame(op, b) {
           o.setFloat32(i + 8, y, true);
         }),
       use,
+      new TextDecoder().decode(new Uint8Array(b.buffer, b.byteOffset + 17, v(16))),
     );
     render();
+  } else if (op === 0xab && b.byteLength && (!separate || v(0) === 1)) {
+    chat.line(b);
+  } else if (op === 0x88 && b.byteLength === 2 && v(0) === 0xaa) {
+    chat.reject(v(1));
   } else if ((op >= 0x82 && op <= 0x87) || op === 0xa5) {
     if (op === 0x85 && u(0) === compSeq) {
       $("compResult").textContent =

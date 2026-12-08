@@ -135,6 +135,13 @@ int main(int argc, char **argv) {
         offset = atoi(argv[5]);
     if (!port || port > 65520 || !count || count > 65000 || !seconds || chase > 100)
         return 2;
+    const char *speech = getenv("CHAT_PERCENT");
+    if (speech) {
+        char *end;
+        unsigned long n = strtoul(speech, &end, 10);
+        if (!*speech || *end || n > 100) return 2;
+        chat_percent = n;
+    }
     unsigned groups = (count + PORTS - 1) / PORTS;
     channels = groups;
     const char *shared = getenv("CROWD_CHANNELS");
@@ -251,6 +258,7 @@ int main(int argc, char **argv) {
             read_channel(ready[i].data.u32, measure != 0);
     }
     uint64_t ends = 0, gaps = 0, partial = 0, errors = 0, records = 0, uses = 0, total = 0;
+    uint64_t attempts = 0, lines = 0, echoes = 0, rejects = 0;
     uint64_t minimum = UINT64_MAX;
     online = 0;
     for (unsigned i = 0; i < count; i++) {
@@ -265,6 +273,10 @@ int main(int argc, char **argv) {
         records += g->records;
         uses += g->results;
         total += g->bytes;
+        attempts += g->chat_attempts;
+        lines += g->chat_lines;
+        echoes += g->chat_echoes;
+        rejects += g->chat_rejects;
     }
     double duration = measure ? (ns_now() - measure) / 1e9 : 0,
            hz = duration ? ends / duration / count : 0, slowest = duration ? minimum / duration : 0;
@@ -273,11 +285,13 @@ int main(int argc, char **argv) {
            "\"mean_hz\":%.3f,\"slowest_hz\":%.3f,\"tick_ends\":%llu,\"tick_gaps\":%llu,"
            "\"incomplete\":%llu,\"errors\":%"
            "llu,"
-           "\"state_records\":%llu,\"use_results\":%llu,\"bytes_per_player_s\":%.1f}\n",
+           "\"state_records\":%llu,\"use_results\":%llu,\"bytes_per_player_s\":%.1f,"
+           "\"chat_percent\":%u,\"chat_requests\":%llu,\"chat_deliveries\":%llu,\"chat_echoes\":%llu,\"chat_rejects\":%llu}\n",
            channels, count, online, duration, hz, slowest, (unsigned long long)ends,
            (unsigned long long)gaps, (unsigned long long)partial, (unsigned long long)errors,
            (unsigned long long)records, (unsigned long long)uses,
-           duration ? total / duration / count : 0);
+           duration ? total / duration / count : 0, chat_percent, (unsigned long long)attempts,
+           (unsigned long long)lines, (unsigned long long)echoes, (unsigned long long)rejects);
     return online != count || errors || slowest < 19.9 ||
            (ends && (double)(gaps + partial) / ends > .005);
 }

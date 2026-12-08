@@ -23,20 +23,23 @@ const seats = 32
 var roomName = regexp.MustCompile("^[a-z0-9-]{1,32}$")
 
 type guest struct {
-	id               uint32
-	pc               *webrtc.PeerConnection
-	dc               *webrtc.DataChannel
-	x, y             float64
-	dx, dy           int8
-	seq              uint16
-	seen             bool
-	input            time.Time
-	seatSeen         bool
-	seated           bool
-	seatSeq          uint32
-	lastPop, lastHit time.Time
-	layer            int32
-	gallery          bool
+	id                  uint32
+	pc                  *webrtc.PeerConnection
+	dc                  *webrtc.DataChannel
+	chat                *webrtc.DataChannel
+	alias               string
+	lastChat, chatError time.Time
+	x, y                float64
+	dx, dy              int8
+	seq                 uint16
+	seen                bool
+	input               time.Time
+	seatSeen            bool
+	seated              bool
+	seatSeq             uint32
+	lastPop, lastHit    time.Time
+	layer               int32
+	gallery             bool
 }
 type room struct {
 	deck   int
@@ -210,6 +213,10 @@ func (g *gateway) offer(w http.ResponseWriter, req *http.Request) {
 	}
 	g.mu.Lock()
 	p.layer = int32(layer)
+	p.alias = req.URL.Query().Get("alias")
+	if !aliasPattern.MatchString(p.alias) {
+		p.alias = "Passenger"
+	}
 	g.mu.Unlock()
 	keep := false
 	defer func() {
@@ -227,6 +234,10 @@ func (g *gateway) offer(w http.ResponseWriter, req *http.Request) {
 		}
 	})
 	pc.OnDataChannel(func(d *webrtc.DataChannel) {
+		if d.Label() == "chat-v1" {
+			g.attachChat(r, p, d)
+			return
+		}
 		retries := d.MaxRetransmits()
 		if d.Label() != "lobby-v1" || d.Ordered() || retries == nil || *retries != 0 {
 			go d.Close()

@@ -83,7 +83,8 @@ async function board(url, name) {
     window.RTCPeerConnection = class extends Peer {
       createDataChannel(...args) {
         const dc = super.createDataChannel(...args);
-        window.lobbyChannel = dc;
+        if (args[0] === "lobby-v1") window.lobbyChannel = dc;
+        if (args[0] === "chat-v1") window.speechChannel = dc;
         return dc;
       }
     };
@@ -99,6 +100,22 @@ async function board(url, name) {
   );
   await page.locator("#pop:enabled").waitFor({ timeout: 25000 });
   return page;
+}
+async function say(page, text) {
+  await page.bringToFront();
+  await page.keyboard.press("t");
+  await page.locator("#chatInput").fill(text);
+  await page.keyboard.press("Enter");
+  await page.waitForFunction((t) => document.querySelector("#chatLog").textContent.includes(t), text);
+  await page.keyboard.press("Escape");
+  assert.equal(await page.locator("#voyage").isVisible(), true);
+  assert.equal(await page.locator("#chatInput").isVisible(), false);
+}
+async function heard(page, text, from) {
+  await page.waitForFunction((t) => document.querySelector("#chatLog").textContent.includes(t), text);
+  const row = page.locator("#chatLog p").filter({ hasText: text });
+  assert.equal(await row.locator("strong").innerText(), from);
+  assert.equal(await row.locator("img, b").count(), 0);
 }
 try {
   for (const base of urls) {
@@ -149,7 +166,10 @@ try {
           );
         }
         await passage(a);
+        await a.waitForFunction(() => window.speechChannel?.readyState === "open");
+        await say(a, "Only this annex.");
         await passage(b);
+        assert.equal(await b.locator("#chatLog").textContent(), "");
         const roomA = new URL(a.url()).searchParams,
           roomB = new URL(b.url()).searchParams;
         assert.equal(roomA.get("deck"), roomB.get("deck"));
@@ -159,6 +179,8 @@ try {
         );
         assert.equal(await a.evaluate(() => window.gameTraffic.joins), 1);
       }
+      await say(b, "Bienvenue, chère <b>amie</b> ♦");
+      await heard(a, "Bienvenue, chère <b>amie</b> ♦", "Promenade · Jules");
       for (const [p, friend] of [
         [a, b],
         [b, a],
@@ -233,6 +255,8 @@ try {
       await b.waitForTimeout(600);
       assert.equal(await a.locator("#popStatus").innerText(), "");
       assert.equal(await a.locator("#bank").innerText(), "75");
+      await say(a, "Private hand.");
+      assert.equal(await b.locator("#chatLog").textContent().then(t => t.includes("Private hand.")), false);
       const traffic = await a.evaluate(() => window.gameTraffic);
       assert(traffic.uses > 0);
       if (rtc) {
@@ -268,7 +292,7 @@ try {
       console.log(
         base,
         rtc ? "WebRTC" : "Challenge",
-        "two-way tips, seated protection, unchanged chip racks and live table decision passed",
+        "two-way tips, local and private chat, seated protection and live table decision passed",
       );
     } finally {
       await a.close();

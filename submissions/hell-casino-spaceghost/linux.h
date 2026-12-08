@@ -1,6 +1,7 @@
 #ifndef METEOR_LINUX_H
 #define METEOR_LINUX_H
 #include <stdint.h>
+#define NET_RX_BATCH 64
 int net_open(void);
 int net_read(int port);
 uint8_t *net_bytes(int index);

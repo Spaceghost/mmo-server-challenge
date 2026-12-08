@@ -18,11 +18,10 @@ enum { PORTS = 16, BATCH = 32, MTU = 1400 };
 static int fds[PORTS];
 static unsigned char secret[32];
 typedef struct {
-    uint8_t bytes[BATCH][MTU];
-    struct sockaddr_in addr[BATCH];
-    struct iovec iov[BATCH];
-    struct mmsghdr msg[BATCH];
-    int used;
+    uint8_t bytes[NET_RX_BATCH][MTU];
+    struct sockaddr_in addr[NET_RX_BATCH];
+    struct iovec iov[NET_RX_BATCH];
+    struct mmsghdr msg[NET_RX_BATCH];
 } Batch;
 static Batch rx;
 
@@ -143,10 +142,29 @@ int net_open(void) {
         setsockopt(fds[i], SOL_SOCKET, SO_RCVBUF, &size, sizeof size);
         setsockopt(fds[i], SOL_SOCKET, SO_SNDBUF, &size, sizeof size);
     }
-    for (int i = 0; i < BATCH; ++i) prepare(&rx, i, MTU);
+    for (int i = 0; i < NET_RX_BATCH; ++i) prepare(&rx, i, MTU);
     for (int port = 0; port < PORTS; ++port) {
         PortQueue *q = &tx[port];
-        q->io.gso = 1;
+        Transmit *io = &q->io;
+        io->gso = 1;
+        /* Prepare immutable sendmmsg addresses, vectors and GSO control
+         * headers once. Per destination only the address and lengths change. */
+        for (int j = 0; j < BATCH; ++j) {
+            io->addresses[j].sin_family = AF_INET;
+            struct msghdr *h = &io->msg[j].msg_hdr;
+            h->msg_name = &io->addresses[j];
+            h->msg_namelen = sizeof io->addresses[j];
+            h->msg_iov = &io->iov[j];
+            h->msg_iovlen = 1;
+            h->msg_control = io->controls[j].data;
+            h->msg_controllen = sizeof io->controls[j].data;
+            struct cmsghdr *c = CMSG_FIRSTHDR(h);
+            c->cmsg_level = IPPROTO_UDP;
+            c->cmsg_type = UDP_SEGMENT;
+            c->cmsg_len = CMSG_LEN(sizeof(uint16_t));
+            const uint16_t width = MTU;
+            memcpy(CMSG_DATA(c), &width, sizeof width);
+        }
         q->current = &q->blocks[0];
         for (int i = 0; i < DEPTH; ++i) {
             q->blocks[i].port = port;
@@ -178,7 +196,7 @@ static void prepare(Batch *b, int i, int size) {
 }
 
 int net_read(int port) {
-    return recvmmsg(fds[port], rx.msg, BATCH, MSG_DONTWAIT, NULL);
+    return recvmmsg(fds[port], rx.msg, NET_RX_BATCH, MSG_DONTWAIT, NULL);
 }
 
 uint8_t *net_bytes(int i) { return rx.bytes[i]; }
@@ -227,28 +245,13 @@ static void flush_messages(int port) {
     b->count = 0;
 }
 
-static int message(int port, uint64_t peer, uint16_t segment) {
+static int message(int port, uint64_t peer, int segmented) {
     Transmit *b = &tx[port].io;
     if (b->count == BATCH) flush_messages(port);
     int i = b->count++;
-    b->addresses[i] = (struct sockaddr_in){
-        .sin_family = AF_INET, .sin_port = (uint16_t)peer,
-        .sin_addr.s_addr = (uint32_t)(peer >> 16),
-    };
-    b->msg[i] = (struct mmsghdr){.msg_hdr = {
-        .msg_name = &b->addresses[i], .msg_namelen = sizeof b->addresses[i],
-        .msg_iov = &b->iov[i], .msg_iovlen = 1,
-    }};
-    if (segment) {
-        struct msghdr *h = &b->msg[i].msg_hdr;
-        h->msg_control = b->controls[i].data;
-        h->msg_controllen = sizeof b->controls[i].data;
-        struct cmsghdr *c = CMSG_FIRSTHDR(h);
-        c->cmsg_level = IPPROTO_UDP;
-        c->cmsg_type = UDP_SEGMENT;
-        c->cmsg_len = CMSG_LEN(sizeof segment);
-        memcpy(CMSG_DATA(c), &segment, sizeof segment);
-    }
+    b->addresses[i].sin_port = (uint16_t)peer;
+    b->addresses[i].sin_addr.s_addr = (uint32_t)(peer >> 16);
+    b->msg[i].msg_hdr.msg_controllen = segmented ? sizeof b->controls[i].data : 0;
     return i;
 }
 
@@ -261,7 +264,7 @@ static void pack_messages(int port, uint64_t peer, WireSegment *parts, int count
             memset(parts[n-1].bytes + parts[n-1].size, 0, MTU - parts[n-1].size);
             ++n;
         }
-        int idx = message(port, peer, n > 1 ? MTU : 0);
+        int idx = message(port, peer, n > 1);
         size_t length = (size_t)(n - 1) * MTU + parts[n - 1].size;
         b->iov[idx] = (struct iovec){parts[0].bytes, length};
         parts += n;

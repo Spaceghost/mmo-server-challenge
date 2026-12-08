@@ -50,3 +50,28 @@ func TestLandingAndStaff(t *testing.T) {
 		t.Fatal("staff distance")
 	}
 }
+
+func TestChatAudienceAndText(t *testing.T) {
+	p := &guest{layer: -14, seatSeen: true}
+	q := &guest{layer: -14, x: 90, y: 120, seatSeen: true}
+	if !localEarshot(p, q) {
+		t.Fatal("boundary passenger missing")
+	}
+	q.x++
+	if localEarshot(p, q) {
+		t.Fatal("distant passenger heard the floor")
+	}
+	q.x, q.layer = 0, -13
+	if localEarshot(p, q) {
+		t.Fatal("another stair heard the floor")
+	}
+	q.layer, q.seated = p.layer, true
+	if localEarshot(p, q) {
+		t.Fatal("seated passenger heard the floor")
+	}
+	for text, want := range map[string]bool{"Bonsoir ♦": true, "": false, "   ": false, "wow\n": false, "\u0085": false, "\xff": false} {
+		if validChat(text) != want {
+			t.Errorf("validChat(%q) should be %v", text, want)
+		}
+	}
+}

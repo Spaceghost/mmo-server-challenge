@@ -211,6 +211,19 @@
         </div>
         <button id="stand" hidden>Back to the promenade</button>
       </section>
+      <aside id="passengerChat" aria-label="Passenger chat">
+        <p id="chatPeek" hidden></p>
+        <section id="chatPanel" hidden aria-labelledby="chatLabel">
+          <header><strong id="chatLabel">Promenade talk</strong>
+            <button id="chatClose" aria-label="Close passenger chat">×</button></header>
+          <div id="chatLog" role="log" aria-live="polite" aria-label="Conversation"></div>
+          <div class="chat-compose"><input id="chatInput" aria-label="Message" maxlength="120"
+            autocomplete="off" enterkeyhint="send" placeholder="Say something…" />
+            <button id="chatSend">Send</button></div>
+          <small id="chatStatus" role="status"></small>
+        </section>
+        <button id="chatToggle" aria-controls="chatPanel" aria-expanded="false" disabled><kbd>T</kbd> Chat</button>
+      </aside>
       <div class="foot-hud">
         <div class="place">
           <span class="live-dot"></span

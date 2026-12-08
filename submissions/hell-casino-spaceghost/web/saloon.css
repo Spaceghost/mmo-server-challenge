@@ -874,3 +874,34 @@ dialog:not(#widowTable)[open] .dialoghead::before {
     --h: 30px;
   }
 }
+
+#passengerChat {
+  position: absolute;
+  z-index: 5;
+  left: max(14px, 3vw);
+  bottom: max(3.5rem, calc(env(safe-area-inset-bottom) + 3rem));
+  pointer-events: none;
+  color: #f3e3c7;
+  font: .83rem/1.4 system-ui, sans-serif;
+}
+#passengerChat button, #chatPanel { pointer-events: auto; }
+#chatToggle, #chatPanel, #chatPeek { background: #241b19ed; border: 1px solid #ac8155; }
+#chatToggle { color: #f4deb6; padding: .28rem .6rem; }
+#chatPanel, #chatPeek {
+  width: min(21rem, 84vw);
+  margin: 0 0 .35rem;
+  padding: .55rem .7rem;
+  border-radius: 3px;
+  overflow-wrap: anywhere;
+}
+#chatPanel header, .chat-compose { display: flex; align-items: center; gap: .4rem; }
+#chatPanel header { justify-content: space-between; color: #edca90; }
+#chatLog { overflow-y: auto; max-height: min(8rem, 21dvh); margin: .2rem 0; }
+#chatLog p { margin: .18rem 0; white-space: pre-wrap; }
+#chatLog strong { color: #efcd99; }
+#chatInput { min-width: 0; flex: 1; font: inherit; color: #fff2dc; background: #181210; border: 1px solid #967554; padding: .3rem; }
+#chatStatus { display: block; color: #f0b997; }
+body.at-table #passengerChat { bottom: auto; top: 4rem; }
+@media (pointer: coarse) {
+  body:not(.at-table) #passengerChat { bottom: max(7.8rem, calc(env(safe-area-inset-bottom) + 7.8rem)); }
+}
