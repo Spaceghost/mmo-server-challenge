@@ -19,6 +19,8 @@ compile -c "$out/bend.c" -o "$out/bend.o"
 stage=$(mktemp -d "$out/hybrid-source.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
 cp ./*.nelua research/shootout/aoi.nelua "$stage/"
+mkdir -p "$stage/presence"
+cp presence/staff.bin "$stage/presence/"
 cp research/shootout/hybrid/visibility.nelua "$stage/visibility.nelua"
 pair() {
     "$nelua_bin" --code --release -o "$out/$2.c" "$1"

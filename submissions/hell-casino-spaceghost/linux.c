@@ -3,6 +3,8 @@
 #include <arpa/inet.h>
 #include <errno.h>
 #include <pthread.h>
+#include <sched.h>
+#include <linux/udp.h>
 #include <stdatomic.h>
 #include <openssl/hmac.h>
 #include <stdio.h>
@@ -22,7 +24,42 @@ typedef struct {
     struct mmsghdr msg[BATCH];
     int used;
 } Batch;
-static Batch rx, tx[PORTS];
+static Batch rx;
+
+/* A snapshot occupies up to 255 segments (nseg is u8). Blocks stay owned
+ * until sendmmsg returns. Four blocks bound outstanding work on each port. */
+enum { MAX_SEGMENTS = 255, ARENA_PARTS = 512, CLIENTS = 128, DEPTH = 4, GSO_PARTS = 46 };
+typedef struct { uint64_t peer; int first, count; } Delivery;
+typedef struct TxBlock {
+    uint8_t payload[ARENA_PARTS * MTU];
+    WireSegment parts[ARENA_PARTS];
+    Delivery clients[CLIENTS];
+    int count, cursor, bytes, port;
+    struct TxBlock *next;
+} TxBlock;
+typedef struct {
+    pthread_mutex_t lock;
+    pthread_cond_t ready, returned;
+    TxBlock *first, *last;
+} Sender;
+typedef union { struct cmsghdr alignment; char data[CMSG_SPACE(sizeof(uint16_t))]; } Control;
+typedef struct {
+    struct sockaddr_in addresses[BATCH];
+    struct iovec iov[BATCH];
+    struct mmsghdr msg[BATCH];
+    Control controls[BATCH];
+    int count, gso;
+} Transmit;
+typedef struct {
+    TxBlock blocks[DEPTH], *current, *free;
+    Transmit io;
+    Sender *sender;
+} PortQueue;
+static PortQueue tx[PORTS];
+static Sender senders[PORTS];
+static int sender_count, async_started;
+static void start_senders(void);
+static void prepare(Batch *batch, int index, int size);
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t ready = PTHREAD_COND_INITIALIZER, finished = PTHREAD_COND_INITIALIZER;
@@ -53,6 +90,7 @@ static void *worker_loop(void *arg) {
 }
 
 void net_fanout(PortJob job, int online) {
+    if (online >= 512 && sender_count && !async_started) start_senders();
     if (worker_count == 1 || online < BATCH * 2) {
         for (int port = 0; port < PORTS; ++port) job(0, port);
         return;
@@ -105,7 +143,21 @@ int net_open(void) {
         setsockopt(fds[i], SOL_SOCKET, SO_RCVBUF, &size, sizeof size);
         setsockopt(fds[i], SOL_SOCKET, SO_SNDBUF, &size, sizeof size);
     }
-    worker_count = (int)env_uint("FANOUT_WORKERS", 2, PORTS);
+    for (int i = 0; i < BATCH; ++i) prepare(&rx, i, MTU);
+    for (int port = 0; port < PORTS; ++port) {
+        PortQueue *q = &tx[port];
+        q->io.gso = 1;
+        q->current = &q->blocks[0];
+        for (int i = 0; i < DEPTH; ++i) {
+            q->blocks[i].port = port;
+            if (i) { q->blocks[i].next = q->free; q->free = &q->blocks[i]; }
+        }
+    }
+    cpu_set_t cpus;
+    int available = sched_getaffinity(0, sizeof cpus, &cpus) == 0 ? CPU_COUNT(&cpus) : 1;
+    worker_count = (int)env_uint("FANOUT_WORKERS", available > PORTS ? PORTS : available, PORTS);
+    int default_senders = available <= 2 ? 0 : (available > 8 ? 8 : available);
+    sender_count = (int)env_uint("FANOUT_SENDERS", default_senders, PORTS);
     if (worker_count < 1) { fputs("Invalid FANOUT_WORKERS\n", stderr); return -1; }
     for (int worker = 1; worker < worker_count; ++worker) {
         pthread_t thread;
@@ -126,7 +178,6 @@ static void prepare(Batch *b, int i, int size) {
 }
 
 int net_read(int port) {
-    for (int i = 0; i < BATCH; ++i) prepare(&rx, i, MTU);
     return recvmmsg(fds[port], rx.msg, BATCH, MSG_DONTWAIT, NULL);
 }
 
@@ -138,29 +189,186 @@ uint64_t net_peer(int i) {
     return ((uint64_t)rx.addr[i].sin_addr.s_addr << 16) | rx.addr[i].sin_port;
 }
 
-void net_flush_port(int port) {
-    Batch *b = &tx[port];
-    int offset = 0;
-    while (offset < b->used) {
-        int sent = sendmmsg(fds[port], b->msg + offset, b->used - offset, MSG_DONTWAIT);
-        if (sent > 0) offset += sent;
-        else if (errno == EINTR) continue;
-        else if (errno == EAGAIN || errno == ENOBUFS) break;
-        else ++offset;
+/* A route or device may reject GSO after the socket is open. Replay that
+ * message as ordinary datagrams, including in a partially sent batch. */
+static void send_separately(int fd, struct msghdr header) {
+    const struct iovec *packed = header.msg_iov;
+    char *data = packed->iov_base;
+    size_t left = packed->iov_len;
+    uint16_t width;
+    memcpy(&width, CMSG_DATA(CMSG_FIRSTHDR(&header)), sizeof width);
+    header.msg_control = NULL;
+    header.msg_controllen = 0;
+    while (left) {
+        size_t n = left < width ? left : width;
+        struct iovec piece = {data, n};
+        header.msg_iov = &piece;
+        if (sendmsg(fd, &header, MSG_DONTWAIT) < 0 && errno == EINTR) continue;
+        left -= n;
+        data += n;
     }
-    b->used = 0;
 }
 
-void net_send(int port, uint64_t peer, const uint8_t *bytes, int size) {
-    Batch *b = &tx[port];
-    int i = b->used++;
-    b->addr[i] = (struct sockaddr_in){
+static void flush_messages(int port) {
+    Transmit *b = &tx[port].io;
+    int i = 0;
+    while (i < b->count) {
+        int n = sendmmsg(fds[port], &b->msg[i], b->count - i, MSG_DONTWAIT);
+        if (n > 0) { i += n; continue; }
+        if (n < 0 && errno == EINTR) continue;
+        if (n < 0 && (errno == EAGAIN || errno == ENOBUFS)) break;
+        if (b->msg[i].msg_hdr.msg_controllen) {
+            if (errno == EINVAL || errno == EOPNOTSUPP || errno == ENOPROTOOPT || errno == EIO || errno == EMSGSIZE)
+                b->gso = 0;
+            send_separately(fds[port], b->msg[i].msg_hdr);
+        }
+        ++i;
+    }
+    b->count = 0;
+}
+
+static int message(int port, uint64_t peer, uint16_t segment) {
+    Transmit *b = &tx[port].io;
+    if (b->count == BATCH) flush_messages(port);
+    int i = b->count++;
+    b->addresses[i] = (struct sockaddr_in){
         .sin_family = AF_INET, .sin_port = (uint16_t)peer,
         .sin_addr.s_addr = (uint32_t)(peer >> 16),
     };
-    prepare(b, i, size);
-    memcpy(b->bytes[i], bytes, size);
-    if (b->used == BATCH) net_flush_port(port);
+    b->msg[i] = (struct mmsghdr){.msg_hdr = {
+        .msg_name = &b->addresses[i], .msg_namelen = sizeof b->addresses[i],
+        .msg_iov = &b->iov[i], .msg_iovlen = 1,
+    }};
+    if (segment) {
+        struct msghdr *h = &b->msg[i].msg_hdr;
+        h->msg_control = b->controls[i].data;
+        h->msg_controllen = sizeof b->controls[i].data;
+        struct cmsghdr *c = CMSG_FIRSTHDR(h);
+        c->cmsg_level = IPPROTO_UDP;
+        c->cmsg_type = UDP_SEGMENT;
+        c->cmsg_len = CMSG_LEN(sizeof segment);
+        memcpy(CMSG_DATA(c), &segment, sizeof segment);
+    }
+    return i;
+}
+
+static void pack_messages(int port, uint64_t peer, WireSegment *parts, int count) {
+    Transmit *b = &tx[port].io;
+    while (count) {
+        int n = 1;
+        /* Stop after a short tail, rather than padding it to another MTU. */
+        while (b->gso && n < count && n < GSO_PARTS && parts[n-1].size >= MTU - 80) {
+            memset(parts[n-1].bytes + parts[n-1].size, 0, MTU - parts[n-1].size);
+            ++n;
+        }
+        int idx = message(port, peer, n > 1 ? MTU : 0);
+        size_t length = (size_t)(n - 1) * MTU + parts[n - 1].size;
+        b->iov[idx] = (struct iovec){parts[0].bytes, length};
+        parts += n;
+        count -= n;
+    }
+}
+
+static void send_block(TxBlock *block) {
+    int port = block->port;
+    for (int i = 0; i < block->count; ++i) {
+        Delivery *d = &block->clients[i];
+        pack_messages(port, d->peer, &block->parts[d->first], d->count);
+    }
+    flush_messages(port);
+    block->bytes = block->cursor = block->count = 0;
+}
+
+static void *send_loop(void *arg) {
+    Sender *s = arg;
+    pthread_mutex_lock(&s->lock);
+    for (;;) {
+        while (!s->first) pthread_cond_wait(&s->ready, &s->lock);
+        TxBlock *block = s->first;
+        s->first = block->next;
+        if (!s->first) s->last = NULL;
+        pthread_mutex_unlock(&s->lock);
+        send_block(block);
+        pthread_mutex_lock(&s->lock);
+        PortQueue *q = &tx[block->port];
+        block->next = q->free;
+        q->free = block;
+        pthread_cond_broadcast(&s->returned);
+    }
+    return NULL;
+}
+
+static void start_senders(void) {
+    for (int i = 0; i < sender_count; ++i) {
+        Sender *s = &senders[i];
+        pthread_mutex_init(&s->lock, NULL);
+        pthread_cond_init(&s->ready, NULL);
+        pthread_cond_init(&s->returned, NULL);
+        pthread_t thread;
+        int err = pthread_create(&thread, NULL, send_loop, s);
+        if (err) { fprintf(stderr, "UDP sender: %s\n", strerror(err)); break; }
+        pthread_detach(thread);
+        for (int port = i; port < PORTS; port += sender_count) tx[port].sender = s;
+    }
+    async_started = 1;
+}
+
+void net_flush_port(int port) {
+    PortQueue *q = &tx[port];
+    TxBlock *block = q->current;
+    if (!block || !block->count) return;
+    Sender *s = q->sender;
+    if (!s) { send_block(block); return; }
+    block->next = NULL;
+    q->current = NULL;
+    pthread_mutex_lock(&s->lock);
+    if (s->last) s->last->next = block;
+    else s->first = block;
+    s->last = block;
+    pthread_cond_signal(&s->ready);
+    pthread_mutex_unlock(&s->lock);
+}
+
+static TxBlock *reserve_block(int port, int space) {
+    PortQueue *q = &tx[port];
+    if (q->current && (q->current->cursor + space > ARENA_PARTS ||
+                       q->current->bytes + space * MTU > (int)sizeof q->current->payload ||
+                       q->current->count == CLIENTS))
+        net_flush_port(port);
+    if (!q->current) {
+        Sender *s = q->sender;
+        pthread_mutex_lock(&s->lock);
+        while (!q->free) pthread_cond_wait(&s->returned, &s->lock);
+        q->current = q->free;
+        q->free = q->free->next;
+        pthread_mutex_unlock(&s->lock);
+    }
+    return q->current;
+}
+
+WireSegment *net_segments(int port) {
+    TxBlock *block = reserve_block(port, MAX_SEGMENTS);
+    WireSegment *first = &block->parts[block->cursor];
+    first->bytes = &block->payload[block->bytes];
+    return first;
+}
+
+void net_send_snapshot(int port, uint64_t peer, WireSegment *parts, int count) {
+    TxBlock *block = tx[port].current;
+    block->clients[block->count++] = (Delivery){peer, (int)(parts - block->parts), count};
+    block->cursor += count;
+    /* Inside one snapshot every part starts MTU bytes after its predecessor.
+     * The next recipient starts just after the actual tail, even for a tiny tick. */
+    block->bytes += (count-1)*MTU + parts[count-1].size;
+}
+
+void net_send(int port, uint64_t peer, const uint8_t *bytes, int size) {
+    TxBlock *block = reserve_block(port, 1);
+    WireSegment *part = &block->parts[block->cursor];
+    part->bytes = &block->payload[block->bytes];
+    memcpy(part->bytes, bytes, size);
+    part->size = size;
+    net_send_snapshot(port, peer, part, 1);
 }
 
 uint64_t net_cookie(int port, uint64_t peer, uint64_t nonce, uint64_t epoch) {

@@ -1,0 +1,240 @@
+{
+  "official_previous": {
+    "commit": "579b7b1",
+    "url": "https://github.com/arjaythedev/mmo-server-challenge/pull/3#issuecomment-7489344994",
+    "five_minute_holds": [
+      {
+        "players": 5000,
+        "verdict": "pass",
+        "p95_ms": 14,
+        "p99_ms": 19
+      },
+      {
+        "players": 6000,
+        "verdict": "fail",
+        "p95_ms": 420,
+        "p99_ms": 682
+      }
+    ]
+  },
+  "fedora": {
+    "cpu": "i7-9700K",
+    "allowed_cpus": [
+      0,
+      1,
+      2,
+      3
+    ],
+    "kernel": "7.1.10-200.fc44.x86_64",
+    "world_seed": 390247388,
+    "bot_seed": 718,
+    "compiler_commit": "a58450563e2d2ec49bff499865c8b5cfdf6ff81a",
+    "server_sha256": "917b0b045c5aee988b74b075129b85d63334d94d8d11b7ff4b740ac156b7eb7b",
+    "referee_sha256": "98ba1f1daa4d6fc7da0786153bb1bbf14fd9b071ef11b33c6408712eeffc56c5"
+  },
+  "stock_referee": {
+    "server_cpus": [
+      0,
+      1
+    ],
+    "referee_cpus": [
+      2,
+      3
+    ],
+    "ramp": [
+      {
+        "players": 1000,
+        "verdict": "pass",
+        "tick_p95": 3,
+        "tick_p99": 4,
+        "input_p95": 47,
+        "missed": 0,
+        "drops": 0,
+        "visibility": 1,
+        "bytes_per_player_s": 1853,
+        "failures": [],
+        "visibility_checks": 125252,
+        "protocol_violations": 0
+      },
+      {
+        "players": 2000,
+        "verdict": "pass",
+        "tick_p95": 6,
+        "tick_p99": 7,
+        "input_p95": 51,
+        "missed": 0,
+        "drops": 0,
+        "visibility": 1,
+        "bytes_per_player_s": 3776,
+        "failures": [],
+        "visibility_checks": 529058,
+        "protocol_violations": 0
+      },
+      {
+        "players": 3000,
+        "verdict": "fail",
+        "tick_p95": 72,
+        "tick_p99": 74,
+        "input_p95": 54,
+        "missed": 0,
+        "drops": 0,
+        "visibility": 1,
+        "bytes_per_player_s": 8028,
+        "failures": [
+          "tick p95 72ms"
+        ],
+        "visibility_checks": 1387666,
+        "protocol_violations": 0
+      },
+      {
+        "players": 2500,
+        "verdict": "pass",
+        "tick_p95": 36,
+        "tick_p99": 48,
+        "input_p95": 53,
+        "missed": 0,
+        "drops": 0,
+        "visibility": 1,
+        "bytes_per_player_s": 14515,
+        "failures": [],
+        "visibility_checks": 2515913,
+        "protocol_violations": 0
+      }
+    ],
+    "five_minute_hold": [
+      {
+        "players": 2500,
+        "verdict": "pass",
+        "tick_p95": 8,
+        "tick_p99": 11,
+        "input_p95": 53,
+        "missed": 0,
+        "drops": 0,
+        "visibility": 1,
+        "bytes_per_player_s": 12002,
+        "failures": [],
+        "visibility_checks": 14282880,
+        "protocol_violations": 0
+      }
+    ]
+  },
+  "development_comparison": [
+    {
+      "build": "prior",
+      "server_sha256": "e6dc03905de7bae2fda99bf770312ad1190a59473a8a99bf2c1ac98f80c65efe",
+      "seconds": 120,
+      "steps": [
+        {
+          "players": 3000,
+          "verdict": "fail",
+          "tick_p95": 49,
+          "tick_p99": 287,
+          "input_p95": 73,
+          "missed": 0,
+          "drops": 0,
+          "visibility": 1,
+          "bytes_per_player_s": 12724,
+          "failures": [
+            "tick p99 287ms"
+          ],
+          "visibility_checks": 6019290,
+          "protocol_violations": 0
+        }
+      ]
+    },
+    {
+      "build": "first_revision",
+      "server_sha256": "25ce8b15513c05f123d616efd1d7e0dfa0ef91db41b6c0e8abe0def047d18b5e",
+      "seconds": 120,
+      "steps": [
+        {
+          "players": 3000,
+          "verdict": "pass",
+          "tick_p95": 28,
+          "tick_p99": 48,
+          "input_p95": 66,
+          "missed": 0,
+          "drops": 0,
+          "visibility": 1,
+          "bytes_per_player_s": 13415,
+          "failures": [],
+          "visibility_checks": 6485137,
+          "protocol_violations": 0
+        }
+      ]
+    },
+    {
+      "build": "intermediate",
+      "server_sha256": "8cba26b60f40cac1b48a7580ea87eeece064addf509998f5cd1f30a5c0a79318",
+      "seconds": 300,
+      "steps": [
+        {
+          "players": 3000,
+          "verdict": "pass",
+          "tick_p95": 41,
+          "tick_p99": 90,
+          "input_p95": 65,
+          "missed": 0,
+          "drops": 0,
+          "visibility": 1,
+          "bytes_per_player_s": 14576,
+          "failures": [],
+          "visibility_checks": 17601548,
+          "protocol_violations": 0
+        }
+      ]
+    }
+  ],
+  "udp": {
+    "server_cpus": [
+      0,
+      1,
+      2
+    ],
+    "receiver_cpus": [
+      3
+    ],
+    "max_movement_inputs_per_player_s": 5,
+    "cases": [
+      {
+        "case": "five-minute crowd",
+        "chase_percent": 40,
+        "fanout_workers": 3,
+        "senders": 3,
+        "transport": "loopback UDP",
+        "players": 20000,
+        "online": 20000,
+        "seconds": 300.03,
+        "mean_hz": 13.14,
+        "tick_ends": 78849369,
+        "tick_gaps": 0,
+        "incomplete": 0,
+        "errors": 0,
+        "state_records": 13090233588,
+        "use_results": 997498,
+        "bytes_per_player_s": 29888.9
+      }
+    ]
+  },
+  "visibility_oracle": {
+    "directed_pair_checks": 98990420,
+    "oracle_errors": 0,
+    "forced_fallbacks": 17,
+    "transport": "memory",
+    "players": 256,
+    "online": 256,
+    "warm_ticks": 1400,
+    "sample_ticks": 120,
+    "tick_ends": 30720,
+    "tick_gaps": 0,
+    "errors": 0,
+    "state_records": 3289987,
+    "use_results": 250,
+    "bytes_per_player_s": 29254.6,
+    "work_p50_ms": 0.389,
+    "work_p95_ms": 1.112,
+    "work_p99_ms": 1.411,
+    "over_50ms": 0,
+    "client_callback_ms_per_tick": 0.2
+  }
+}
