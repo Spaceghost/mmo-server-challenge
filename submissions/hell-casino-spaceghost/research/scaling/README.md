@@ -2,7 +2,81 @@
 
 The last official five-minute hold passed at **5,000 players** with 19 ms p99 tick jitter. At 6,000, p99 reached 682 ms while visibility remained 100% and the referee recorded zero drops or missed ticks. That run used a dedicated eight-vCPU game server and a separate load generator. [Official benchmark and logs](https://github.com/arjaythedev/mmo-server-challenge/pull/3#issuecomment-7489344994)
 
-## What changed in the server
+## Current release on Fedora
+
+The release uses the standard upstream Nelua release settings with GCC. The two compiler profiles consumed within 1% of each other’s CPU time on the same replay. The standard profile had the lower p95 elapsed time in both comparisons. The build preserves upstream integer wrapping and aliasing settings when the C compiler is invoked as `cc`. [Game source](https://github.com/Spaceghost/mmo-server-challenge/tree/2c77041f169266a8f70b59c1802d3c1a5ac7f3a3/submissions/hell-casino-spaceghost) · [Machine-readable results](results.json)
+
+In the five-minute real-UDP hold, all **20,000** passengers stayed connected. Forty percent pursued the moving hotspot and one percent attempted a nearby chat message every ten seconds. The mean delivered rate was **9.943 Hz** and the slowest guest saw **9.941 Hz**. The clients recorded 0 missing tick markers, 0 incomplete ticks and 0 protocol errors. They sent 6,138 chat requests and received 1,862,267 copies, including 6,138 sender echoes. They observed 0 rejections. The kernel counted 0 receive-buffer errors across the two ends and 0 server-socket drops.
+
+The stock referee’s 3,000-player five-minute hold **failed**, at 267 ms p95 and 573 ms p99 tick jitter. It recorded 100.00% visibility, 0 missed ticks and 0 drops. The 200-player, two-minute conformance check passed. The independent oracle passed all 98,867,108 directed pair checks while replacing half of 256 sessions and forcing a segmented-write fallback.
+
+## Changes tested against the other submissions
+
+- Starfall Arena batches reads and reuses socket structures. Hell Casino now accepts up to 64 datagrams per read and prepares each send vector, destination structure and UDP segmentation header once. Its port queues recycle packet storage. Starfall Arena scored 15,000 on the official hardware. [UDP implementation](https://github.com/arjaythedev/mmo-server-challenge/blob/df5a3f96f62d28ac0d7ab654077cd9db6b132339/submissions/starfall-arena-Kamkmgamer/crates/server/src/udp.rs) · [Official result](https://github.com/arjaythedev/mmo-server-challenge/pull/4#issuecomment-7490218045)
+- Starfall Meadow separates socket input from the tick and supports a 150-unit exit radius. We compared a dedicated socket reader with direct batched input, and compared 150 and 155 units with real game movement. Reliable retries have a 24 KiB budget per recipient per tick. New identity records still precede positions. Starfall Meadow scored 14,000 officially. [Visibility implementation](https://github.com/arjaythedev/mmo-server-challenge/blob/684956238dc4da9133ef2a90a45945c168ab71f5/submissions/starfall-stohirov/src/fan.rs) · [Official result](https://github.com/arjaythedev/mmo-server-challenge/pull/5#issuecomment-7490711051)
+- Ghost Town classifies interior spatial runs and copies pre-encoded records for everyone in the run. Hell Casino now also proves when an entire cell was inside or outside the previous survey, so only ambiguous rows call for individual history lookups. [Ghost Town fan-out](https://github.com/arjaythedev/mmo-server-challenge/blob/6a9ce5ec4153a3a373077db3d1b589e18df1be25/submissions/ghost-town-0xlorenz/src/fanout.valk)
+- Snow Man’s Land counting-sorts backwards in one array and groups far subjects by phase. We adopted its in-place counting sort and tested its subject-phase bitset approach against surveying a quarter of viewers each tick. Its PR lists per-client send pacing as future work. [Spatial index](https://github.com/arjaythedev/mmo-server-challenge/blob/1eda0f6e8b21372d67501030d7695394a8ae21b1/submissions/snow-mans-land-unorig-username/crates/server/src/grid.rs) · [Subject-phase visibility](https://github.com/arjaythedev/mmo-server-challenge/blob/1eda0f6e8b21372d67501030d7695394a8ae21b1/submissions/snow-mans-land-unorig-username/crates/server/src/vis.rs)
+
+### Five minutes over real UDP with chat and the -O3/LTO build
+
+One percent of sessions attempted a nearby line every ten seconds while every client moved and used the game. The game was pinned to three shared Fedora cores and the lightweight UDP client to the fourth. The receiver had 64 loopback sockets and every guest had a distinct endpoint on its server port.
+
+| Players | Movement | Mean / slowest tick rate | Requests | Recipient deliveries | Rejected | Gaps / incomplete ticks |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| 10,000 | 40% chasing hotspot | 18.997 / 18.996 Hz | 2,880 | 581,082 | 0 | 0 / 0 |
+| 12,500 | 40% chasing hotspot | 17.012 / 17.002 Hz | 3,559 | 885,034 | 0 | 32,592 / 1 |
+| 20,000 | 40% chasing hotspot | 11.588 / 11.583 Hz | 6,149 | 2,199,322 | 0 | 54,260 / 1 |
+| 20,000 | Wandering | 14.384 / 14.382 Hz | 6,166 | 94,507 | 0 | 0 / 0 |
+
+The stock referee’s separate five-minute hold at 3,000 players returned **fail**, with 178 ms p95 and 237 ms p99 tick jitter, 100.000% visibility and 0% dropped connections. The 200-player, two-minute conformance check passed. The official hardware score for Hell Casino is still 5,000 on commit `579b7b1`. [Machine-readable runs and hashes](results.json)
+
+### Repeated 20,000-player hotspot holds
+
+These runs used the same UDP workload, 40% hotspot pursuit and 1% speaking. Each started a fresh server and ran the full five-minute measurement.
+
+| Game build | Mean / slowest | Tick gaps | Incomplete | Chat requests / deliveries |
+| --- | ---: | ---: | ---: | ---: |
+| -O3/LTO, first hold | 11.588 / 11.583 Hz | 54,260 | 1 | 6,149 / 2,199,322 |
+| First chat release (fc179e6) | 9.667 / 9.655 Hz | 253,052 | 1 | 6,125 / 2,138,773 |
+| -O3/LTO, repeat | 7.199 / 7.196 Hz | 0 | 0 | 6,098 / 1,535,070 |
+
+The first chat release falls between the two runs of the -O3/LTO build. The end-to-end effect on this shared host remains unresolved.
+
+The isolated network namespace recorded 253,299 receive-buffer errors and 0 server-socket drops on the first chat release and 0 receive-buffer errors and 0 server-socket drops on the -O3/LTO repeat hold. These counters cover both ends of the loopback test. At 10,000 players the kernel recorded zero receive-buffer errors and zero server-socket drops, and the clients reported zero tick gaps.
+
+In the first 20,000-player holds, the population with 40% pursuing the hotspot received 24.8 kB/s per guest on average. The roaming population averaged 2.2 kB/s. The respective client totals were 10,837,075,667 and 597,362,680 decoded position records.
+
+### Competing visibility and I/O paths
+
+Each simulation used the same fixed game clock, 20,000 clients, 2,400 warmup ticks and 600 measured ticks. The two lowest initial p95 times were retested in reverse order. Selection used the mean p95 across the two runs. The rightmost column counts position records across all 600 ticks. Changing the exit radius or the phase assignment can change that count within the visibility rules.
+
+| Visibility | p50 | p95 | Repeat p95 | p99 | Position records |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 32-unit cells, 155-unit exit | 31.7 ms | 47.1 ms | — | 60.7 ms | 2,730,310,493 |
+| Occupied cell bounds, 155-unit exit | 31.8 ms | 43.4 ms | — | 52.4 ms | 2,730,310,493 |
+| Occupied cell bounds, 150-unit exit | 29.6 ms | 39.7 ms | 33.1 ms | 44.7 ms | 2,675,873,610 |
+| 32-unit cells, 150-unit exit | 29.9 ms | 39.7 ms | 74.6 ms | 45.2 ms | 2,675,873,610 |
+| Phase by subject with membership bitsets | 47.1 ms | 61.7 ms | — | 76.7 ms | 2,730,304,308 |
+Changing from full 32-unit cell bounds and a 155-unit exit to the chosen 150-unit survey removed 54,436,883 position records in the same 600 ticks. At 13 bytes per record that is 707,679,479 bytes of position payload.
+
+
+The two retests varied with host load. The selected implementation uses **occupied cell bounds, 150-unit exit**. Its independent oracle checked 98,990,420 directed passenger pairs through crowd movement, session reuse and a forced UDP segmentation fallback. The 120-second socket trials at 20,000 with chat averaged **16.402 Hz** with direct batched input and **15.124 Hz** with a dedicated reader. The socket trials use freshly spawned populations. The release uses direct batched input.
+
+To include speech in the UDP workload below, set `CHAT_PERCENT=1` on the loopback client. Zero is the default.
+
+During one 12.2-second sample of the 20,000-player socket hold, CPU utilization across the four allowed cores ranged from 87% to 96%. The server received 1.41 cores of CPU time on average. The load generator received 0.43. These Fedora measurements share the host with other workloads.
+
+Starfall Arena, Starfall Meadow and Snow Man’s Land enable compiler link-time optimization. With the same Nelua code, the 600-tick replay took 30.9 / 47.3 / 74.8 ms (p50 / p95 / p99) with the existing compiler settings and 49.6 / 76.9 / 114.4 ms with GCC `-O3 -flto` across the network and game code. Both produced 2,675,873,610 position records. Both keep exact float operations.
+
+A second pair ran concurrently in separate network namespaces on the same two cores. Each used one game worker, the same 2,400 warmup ticks and the same 600 measured ticks. The original compiler settings consumed 68.31 ms of process CPU per measured tick. The `-O3 -flto` build consumed 67.88 ms. Each produced 2,675,873,610 position records. Process CPU includes the in-process clients and excludes the time Linux scheduled other workloads.
+
+The -O3/LTO binary also passed 98,867,108 pair checks during simultaneous replacement of 128 out of 256 sessions, including a forced GSO fallback.
+
+The real-UDP transport control sent only a 42-byte tick marker to each of 20,000 endpoints. It delivered 7,200,000 of 7,200,000 markers in 18.03 seconds (19.965 Hz). The full game holds above also carry player positions, actions and chat.
+
+We also tried building each reliable frame directly in pooled storage. The same simulation measured 42.9 ms p50 and 76.8 ms p95, against 49.6 and 76.9 ms with per-player staging. This did not meet the trial threshold of a lower median and a 5% reduction in p95 at equal output.
+
+## Earlier capacity revision (3e82be4)
 
 - One simulation advances everyone’s movement, wallets and tables. It builds a counting-sorted grid of 32-unit cells and writes each player’s exact 13-byte STATE row once per tick.
 - Each viewer sees nearby players every tick. One quarter of viewers survey the wider area on each tick. Whole cells inside a distance band become runs of rows. At the edges the worker checks the exact squared distance. New passengers receive reliable INFO before their first position. LEAVE carries up to 256 departing identities per frame.
@@ -10,25 +84,36 @@ The last official five-minute hold passed at **5,000 players** with 19 ms p99 ti
 - The sixteen UDP ports divide snapshot construction among the CPUs available to the process. Finished datagrams remain immutable in bounded per-port queues until the sending thread returns their storage. When a sender falls behind, the producer waits for a free block. Linux can segment one large write per destination into legal datagrams. Routes that reject UDP segmentation use ordinary UDP. Each port retains its order through either path.
 - Cookie-validated reconnects look up the peer in a hash table. The 65,536 session slots carry generation-checked identities. Humans and load clients go through the same handshake, game, visibility and socket code. Browser assets stay with the bridge.
 
-## Measuring a crowded ship
+## Earlier Fedora measurements (3e82be4 and predecessors)
 
 The Fedora tests used an i7-9700K with four available CPU cores. The stock referee and server each received two. The lightweight UDP driver used one core and the server received the other three. Each socket test ran over Linux loopback. The world seed was 390247388 and the stock referee’s bot seed was 718.
 
 | Stock referee on Fedora | Players | Tick jitter p95 / p99 | Result |
 | --- | ---: | ---: | --- |
-| Five-minute hold | 2,500 | 8 / 11 ms | **Pass**. All visibility checks passed, 0% missed ticks, 0% drops.  |
+| Five-minute hold, initial revision | 2,500 | 8 / 11 ms | **Pass**. All visibility checks passed, 0% missed ticks, 0% drops.  |
+| Five-minute hold, 3e82be4 | 3,000 | 10 / 13 ms | **Pass**. All visibility checks passed, 0% missed ticks, 0% drops.  |
+| One-minute ramp, 3e82be4 | 1,000 | 3 / 5 ms | **Pass**.  |
+| One-minute ramp, 3e82be4 | 2,000 | 6 / 8 ms | **Pass**.  |
+| One-minute ramp, 3e82be4 | 3,000 | 75 / 123 ms | **Fail**. tick p95 75ms tick p99 123ms USE answered late 51/19582 |
+| One-minute ramp, 3e82be4 | 2,500 | 66 / 88 ms | **Fail**. tick p95 66ms |
 | One-minute ramp, initial revision | 3,000 | 72 / 74 ms | **Fail** on p95 jitter. All visibility checks passed. The 2,500-player half-step passed. |
 
 | Real UDP workload | Players | Duration | Mean rate | Slowest guest |
 | --- | ---: | ---: | ---: | ---: |
-| 40% pursuing the hotspot | 10,000 | 300 s | **20.000 Hz** | 19.999 Hz |
+| 40% pursuing the hotspot, packed UDP and spatial runs | 10,000 | 300 s | **20.000 Hz** | 19.999 Hz |
+| 40% pursuing the hotspot, 64 receive sockets | 12,500 | 300 s | **20.000 Hz** | 19.999 Hz |
+| 40% pursuing the hotspot, 64 receive sockets | 15,000 | 300 s | **19.832 Hz** | 19.832 Hz |
 | 40% pursuing the hotspot, packed UDP and spatial runs | 20,000 | 300 s | **13.140 Hz** | Unrecorded |
 | 40% pursuing the hotspot, shared position history | 20,000 | 300 s | **13.555 Hz** | 13.552 Hz |
+| 40% pursuing the hotspot, shared position history, 64 receive sockets | 20,000 | 300 s | **14.221 Hz** | 14.219 Hz |
 | Wandering between waypoints | 20,000 | 120 s | **19.677 Hz** | 19.671 Hz |
+| Wandering between waypoints, 64 receive sockets | 20,000 | 300 s | **19.999 Hz** | 19.999 Hz |
 
-At 10,000 the five-minute crowded run delivered 60,003,210 tick ends and 5,533,720,373 position records. Every passenger stayed online and the driver reported zero tick gaps or incomplete snapshots. At 20,000 the initial revision delivered 78,849,369 tick ends in five minutes. Sustaining 20 Hz at that population requires 120 million. The 42-byte transport control delivered all 7.2 million expected datagrams at 19.97 Hz. [Machine-readable results, failures and build hashes](results.json)
+At 10,000 the five-minute crowded run delivered 60,003,210 tick ends and 5,533,720,373 position records. Every passenger stayed online and the driver reported zero tick gaps or incomplete snapshots. At 20,000 the initial revision delivered 78,849,369 tick ends in five minutes. Sustaining 20 Hz at that population requires 120 million. The 42-byte transport control delivered all 7.2 million expected datagrams at 19.98 Hz. [Machine-readable results, failures and build hashes](results.json)
 
 The matched two-minute stock-referee hold at 3,000 went from 287 ms p99 on the previous build to 48 ms on the first revision. An intermediate build passed a five-minute hold at 3,000 with 90 ms p99. The results include the original binary hashes. Each official score requires the challenge host.
+
+The in-process replay drove 20,000 sessions through 6,000 measured simulation ticks after 2,400 warmup ticks. Work took 29.9 ms p50, 42.5 ms p95 and 52.8 ms p99. 90 ticks exceeded the 50 ms budget. Wall-clock UDP delivery is measured in the table above. At the required cadence the busiest rolling second would send 1,203,842 UDP datagrams and peak at 10.23 Gbit/s including IPv4 and UDP headers.
 
 The 256-player oracle made 98,990,420 pair checks, found 0 errors and exercised 15 kernel-segmentation fallbacks. Disconnecting and reconnecting half of a concentrated group at once passed another 98,867,108 checks, including removal of the previous session identities.
 
@@ -73,7 +158,7 @@ ulimit -Sn 8192
 CROWD_SWEEP=1 taskset -c 3 ./build/scaling/loopback 19632 20000 300 40
 ```
 
-The replay driver sends the same protocol to the built executable in process. It replaces the UDP syscalls and the tick sleep, and decodes every produced datagram. Delivery is synchronous at the worker barrier. The reported tick work includes fixture callbacks and omits kernel transmission and wall-clock pacing. Set `REPLAY_CLOCK=1` to fix the clock that seeds spawns and casino decisions when comparing builds. The driver still measures elapsed work on the host clock. A small independent oracle compares every directed player pair against authoritative self positions every tick. The stress case forces reconnects, a concentrated crowd and kernel rejection of segmented writes.
+The replay driver sends the same protocol to the built executable in process. It replaces the UDP syscalls and the tick sleep, and decodes every produced datagram. Delivery is synchronous at the worker barrier. The reported tick work includes fixture callbacks and omits kernel transmission and wall-clock pacing. Set `REPLAY_CLOCK=1` to fix the clock that seeds spawns and casino decisions when comparing builds. The driver measures elapsed work on the host clock and reports process CPU milliseconds per measured tick. A small independent oracle compares every directed player pair against authoritative self positions every tick. The stress case forces reconnects, a concentrated crowd and kernel rejection of segmented writes.
 
 ```sh
 export BIND_ADDRESS=127.0.0.1 PORT=19600 HOTSPOT_SEED=390247388
