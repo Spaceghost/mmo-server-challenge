@@ -87,10 +87,11 @@ local ordered_rows: [CAPACITY][13]uint8
 local order_index: [CAPACITY]cint
 local port_head: [16]cint
 local port_next: [CAPACITY]cint
+local sorted_ports: [CAPACITY]uint8
 -- Each dispatch worker owns its own stamps and UDP segmentation scratch.
 local Span = @record{first: cint, stop: cint}
 local Fanout = @record{
-  known: [CAPACITY]uint64, identity: [CAPACITY]uint32, visit: uint64,
+  known: [CAPACITY]uint64, visit: uint64,
   next_ids: [CAPACITY]uint32, spans: [CAPACITY]Span, span_count: cint, row_count: cint,
   departed: [256]uint32, packets: *[0]Segment, discard: Segment, discard_bytes: [1400]uint8,
   packet_count: cint, overflow: boolean
@@ -858,8 +859,6 @@ local function move_and_index()
         if tick - p.born < 4 then
           fresh_next[slot], fresh_head[bin] = fresh_head[bin], slot + 1
         end
-        port_next[slot] = port_head[p.port]
-        port_head[p.port] = slot
       end
       i = i + 1
     end
@@ -878,6 +877,7 @@ local function move_and_index()
       local index = cell_fill[bin]
       order_index[slot] = index
       spatial_order[index] = points[slot]
+      sorted_ports[index] = uint8(players[slot].port)
       local row = Bytes(&ordered_rows[index][0])
       write_le(row, points[slot].id, 4)
       put_float(Bytes(&row[4]), points[slot].x)
@@ -885,6 +885,12 @@ local function move_and_index()
       row[12] = 0
       cell_fill[bin] = index + 1
     end
+  end
+  -- Walk recipients in spatial order so nearby viewers reuse the same cell rows.
+  for index:cint=0,total-1 do
+    local slot = cint(spatial_order[index].id % CAPACITY)
+    local port = sorted_ports[index]
+    port_next[slot], port_head[port] = port_head[port], slot
   end
 end
 
@@ -953,16 +959,17 @@ local function axis_bounds(x: float32, cell_index: cint): (float32, float32)
   return lo*lo, (d+16)*(d+16)
 end
 
+local EPOCH <comptime> = 0x100000000_u64
 local function member(w: *Fanout, p: *Player, id: uint32)
   local slot = cint(id % CAPACITY)
-  if w.known[slot] ~= w.visit or w.identity[slot] ~= id then info(p, &players[slot]) end
-  w.known[slot], w.identity[slot] = w.visit+1, id
+  if w.known[slot] ~= (w.visit | id) then info(p, &players[slot]) end
+  w.known[slot] = (w.visit + EPOCH) | id
 end
 
 local function survey(w: *Fanout, p: *Player)
   for i: cint = 0, p.visible_size - 1 do
     local id = p.visible[i]
-    w.known[id % CAPACITY], w.identity[id % CAPACITY] = w.visit, id
+    w.known[id % CAPACITY] = w.visit | id
   end
   local n: cint = 0
   local own = order_index[p.id % CAPACITY]
@@ -991,7 +998,7 @@ local function survey(w: *Fanout, p: *Player)
           local slot = cint(q.id % CAPACITY)
           local band = visibility.band(q.x-p.x, q.y-p.y)
           if i ~= own and (band >= 2 or
-              (band == 1 and w.known[slot] == w.visit and w.identity[slot] == q.id)) then
+              (band == 1 and w.known[slot] == (w.visit | q.id))) then
             member(w, p, q.id)
             w.next_ids[n] = q.id; n = n + 1
           else
@@ -1006,7 +1013,7 @@ local function survey(w: *Fanout, p: *Player)
   for i: cint = 0, p.visible_size - 1 do
     local id = p.visible[i]
     local slot = cint(id % CAPACITY)
-    if w.known[slot] ~= w.visit+1 or w.identity[slot] ~= id then
+    if w.known[slot] ~= ((w.visit + EPOCH) | id) then
       w.departed[departures] = id; departures = departures + 1
       if departures == 256 then
         leave(p, (@*[0]uint32)(&w.departed[0]), departures)
@@ -1025,7 +1032,7 @@ local function nearby(w: *Fanout, p: *Player)
   -- both can move at most five units per tick. Only new spawns need fresh INFO.
   for i: cint = p.survey_size, p.visible_size-1 do
     local id = p.visible[i]
-    w.known[id % CAPACITY], w.identity[id % CAPACITY] = w.visit, id
+    w.known[id % CAPACITY] = w.visit | id
   end
   local own = order_index[p.id % CAPACITY]
   local x0, x1 = cell(clamp(p.x-50)), cell(clamp(p.x+50))
@@ -1053,7 +1060,7 @@ local function nearby(w: *Fanout, p: *Player)
         local slot = link-1
         local q = &points[slot]
         if tick-players[slot].born < tick-p.survey_tick and
-            (w.known[slot] ~= w.visit or w.identity[slot] ~= q.id) and distance2(p, q) <= 50*50 then
+            (w.known[slot] ~= (w.visit | q.id)) and distance2(p, q) <= 50*50 then
           if not reserve_visible(p, p.visible_size+1) then return end
           info(p, &players[slot])
           p.visible[p.visible_size] = q.id; p.visible_size = p.visible_size+1
@@ -1183,7 +1190,11 @@ local function replicate_port(worker: cint, port: cint)
   local slot = port_head[port]
   while slot >= 0 do
     local p = &players[slot]
-    w.visit = w.visit + 2
+    w.visit = w.visit + 2*EPOCH
+    if w.visit == 0 then
+      for i: cint=0,CAPACITY-1 do w.known[i]=0 end
+      w.visit = 2*EPOCH
+    end
     w.row_count, w.span_count = 0, 0
     if p.born == tick or (tick + p.id) % 4 == 0 then
       survey(w, p)
