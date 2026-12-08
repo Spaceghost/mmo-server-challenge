@@ -2,6 +2,8 @@
 #define _GNU_SOURCE
 #include <arpa/inet.h>
 #include <errno.h>
+#include <dlfcn.h>
+#include <sys/syscall.h>
 #include <linux/udp.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -11,15 +13,60 @@
 static Guest *guests;
 static unsigned count, warm, sample, step, base, cursor[16], joined_limit;
 static uint64_t start, *elapsed, *compute, io_time[16], reading;
-static int ports[1024], reject_gso;
-static unsigned reconnect_step, chase_percent;
+typedef struct {
+    uint64_t bytes, datagrams;
+} Traffic;
+static struct __attribute__((aligned(64))) {
+    Traffic value;
+} per_port[16];
+static Traffic window[20], rate, peak;
+static uint64_t peak_ipv4;
+static void record_rate(void) {
+    Traffic current = {0};
+    for (unsigned port = 0; port < 16; port++) {
+        current.bytes += per_port[port].value.bytes;
+        current.datagrams += per_port[port].value.datagrams;
+        per_port[port].value = (Traffic){0};
+    }
+    unsigned i = (step - warm) % 20;
+    rate.bytes = rate.bytes - window[i].bytes + current.bytes;
+    rate.datagrams = rate.datagrams - window[i].datagrams + current.datagrams;
+    window[i] = current;
+    if (step - warm + 1 < 20)
+        return;
+    uint64_t ipv4 = rate.bytes + 28 * rate.datagrams;
+    if (rate.bytes > peak.bytes)
+        peak.bytes = rate.bytes;
+    if (rate.datagrams > peak.datagrams)
+        peak.datagrams = rate.datagrams;
+    if (ipv4 > peak_ipv4)
+        peak_ipv4 = ipv4;
+}
+static int ports[1024], reject_gso, replay_clock;
+static int (*system_clock)(clockid_t, struct timespec *);
+static unsigned reconnect_step, reconnect_stride, chase_percent;
 static _Atomic unsigned fallback_count;
 #include "audit.h"
 static unsigned setting(const char *name, unsigned fallback) {
     const char *s = getenv(name);
     return s ? (unsigned)strtoul(s, NULL, 10) : fallback;
 }
+/* Fix the clock that seeds the game and its spawn stream for paired runs.
+ * The fixture measures elapsed work with the host's monotonic raw clock. */
+int clock_gettime(clockid_t clock, struct timespec *time) {
+    if (replay_clock && clock == CLOCK_MONOTONIC) {
+        uint64_t now = UINT64_C(19372698461620) + (uint64_t)step * 50000000;
+        time->tv_sec = now / 1000000000;
+        time->tv_nsec = now % 1000000000;
+        return 0;
+    }
+    if (system_clock)
+        return system_clock(clock, time);
+    return syscall(SYS_clock_gettime, clock, time);
+}
 __attribute__((constructor)) static void init(void) {
+    system_clock = dlsym(RTLD_NEXT, "clock_gettime");
+    replay_clock = setting("REPLAY_CLOCK", 0);
     /* The deterministic oracle advances one tick only after every client callback.
      * Inline delivery joins the port workers at the production tick barrier. */
     if (setenv("FANOUT_SENDERS", "0", 1))
@@ -46,6 +93,9 @@ __attribute__((constructor)) static void init(void) {
         abort();
     chase_percent = setting("CHASE_PERCENT", 40);
     reconnect_step = setting("RECONNECT_TICK", 0);
+    reconnect_stride = setting("RECONNECT_STRIDE", 17);
+    if (!reconnect_stride)
+        abort();
     unsigned tight = setting("TIGHT_CROWD", 0);
     for (unsigned i = 0; i < count; i++) {
         guest_init(&guests[i], i, chase_percent);
@@ -85,7 +135,8 @@ int recvmmsg(int fd, struct mmsghdr *ms, unsigned max, int flags, struct timespe
         struct msghdr *m = &ms[n].msg_hdr;
         uint8_t *data = m->msg_iov[0].iov_base;
         int size;
-        if (reconnect_step && step == reconnect_step && i % 17 == 0 && guests[i].stage == 3) {
+        if (reconnect_step && step == reconnect_step && i % reconnect_stride == 0 &&
+            guests[i].stage == 3) {
             uint32_t old = guests[i].session;
             memset(&guests[i], 0, sizeof guests[i]);
             guest_init(&guests[i], i, chase_percent);
@@ -94,6 +145,10 @@ int recvmmsg(int fd, struct mmsghdr *ms, unsigned max, int flags, struct timespe
                 memset(&pairs[i * count], 0, count * sizeof *pairs);
                 for (unsigned j = 0; j < count; j++) {
                     Pair *v = &pairs[j * count + i];
+                    if (v->named == old) {
+                        v->retired = old;
+                        v->leave_due = step + 4;
+                    }
                     v->inside = v->outside = v->seen = 0;
                 }
             }
@@ -127,6 +182,11 @@ static void receive(unsigned port, struct msghdr *m) {
         struct cmsghdr *segment = CMSG_FIRSTHDR(m);
         if (!segment || segment->cmsg_type != UDP_SEGMENT)
             abort();
+        if (step >= warm) {
+            for (size_t i = 0; i < m->msg_iovlen; i++)
+                per_port[port].value.bytes += m->msg_iov[i].iov_len;
+            per_port[port].value.datagrams += m->msg_iovlen;
+        }
         for (size_t i = 0; i < m->msg_iovlen; i++)
             guest_input(&guests[index], m->msg_iov[i].iov_base, m->msg_iov[i].iov_len,
                         step >= warm);
@@ -142,6 +202,10 @@ static void receive(unsigned port, struct msghdr *m) {
     }
     if (!width)
         abort();
+    if (step >= warm) {
+        per_port[port].value.bytes += remaining;
+        per_port[port].value.datagrams += (remaining + width - 1) / width;
+    }
     while (remaining) {
         unsigned n = remaining < width ? remaining : width;
         guest_input(&guests[index], p, n, step >= warm);
@@ -192,6 +256,7 @@ int clock_nanosleep(clockid_t clk, int flags, const struct timespec *abs, struct
         io_time[p] = 0;
     }
     if (step >= warm) {
+        record_rate();
         elapsed[step - warm] = work;
         compute[step - warm] = sink + reading;
     }
@@ -221,12 +286,14 @@ int clock_nanosleep(clockid_t clk, int flags, const struct timespec *abs, struct
                "records\":%llu,\"use_results\":%llu,"
                "\"bytes_per_player_s\":%.1f,\"work_p50_ms\":%.3f,\"work_p95_ms\":%.3f,\"work_p99_"
                "ms\":%.3f,"
-               "\"over_50ms\":%llu,\"client_callback_ms_per_tick\":%.3f}\n",
+               "\"over_50ms\":%llu,\"client_callback_ms_per_tick\":%.3f,\"peak_payload_gbps\":%.3f,"
+               "\"peak_ipv4_gbps\":%.3f,\"peak_datagrams_s\":%llu}\n",
                count, online, warm, sample, (unsigned long long)ends, (unsigned long long)gaps,
                (unsigned long long)partial, (unsigned long long)errors, (unsigned long long)records,
                (unsigned long long)uses, bytes * 20.0 / count / sample, elapsed[sample / 2] / 1e6,
                elapsed[(sample - 1) * 95 / 100] / 1e6, elapsed[(sample - 1) * 99 / 100] / 1e6,
-               (unsigned long long)late, sum * 1e-6 / sample);
+               (unsigned long long)late, sum * 1e-6 / sample, peak.bytes * 8e-9, peak_ipv4 * 8e-9,
+               (unsigned long long)peak.datagrams);
         if (reject_gso)
             fprintf(stderr, "%u GSO fallbacks\n", fallback_count);
         if (pairs)

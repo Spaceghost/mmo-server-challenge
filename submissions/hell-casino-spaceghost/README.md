@@ -51,7 +51,7 @@ Open `http://127.0.0.1:8090`. The committed browser configuration uses v1 MOVE, 
 
 ## Game and network architecture
 
-The 20 Hz simulation indexes exact positions in 32-unit cells and encodes each passenger’s 13-byte STATE row once per tick. A viewer gets everyone within 50 units every tick. The server staggers the wider, 150-unit survey across four ticks, retains known passengers out to 155 units and copies contiguous runs of rows into the wire format. New arrivals get reliable names before their first positions.
+The 20 Hz simulation indexes exact positions in 32-unit cells and encodes each passenger’s 13-byte STATE row once per tick. A viewer gets everyone within 50 units every tick. The server staggers the wider, 150-unit survey across four ticks, retains known passengers out to 155 units and copies contiguous runs of rows into the wire format. Five ticks of shared positions let a worker copy cells that stayed in view without rebuilding a membership list for everyone inside them. New arrivals get reliable names before their first positions.
 
 Sixteen UDP ports share the simulation. A worker owns a port’s recipients while building their snapshots. On Linux with at least three available CPUs, a bounded queue lets senders deliver completed snapshots as the next ones are built. Each port keeps its transmit order. The server uses recvmmsg, sendmmsg and UDP segmentation when the route supports it. `FANOUT_WORKERS` and `FANOUT_SENDERS` can override the CPU-affinity defaults. Zero senders selects inline delivery. The session table holds 65,536 identities. Measured capacity depends on how densely players gather and whether their ticks arrive on time. [Capacity tests and reproduction](research/scaling/README.md)
 

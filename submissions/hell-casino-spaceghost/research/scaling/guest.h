@@ -26,7 +26,11 @@ static void audit_frame(Guest *, uint8_t, const uint8_t *, unsigned, uint32_t);
 #endif
 static uint64_t ns_now(void) {
     struct timespec time;
+#ifdef CROWD_ORACLE
+    clock_gettime(CLOCK_MONOTONIC_RAW, &time);
+#else
     clock_gettime(CLOCK_MONOTONIC, &time);
+#endif
     return (uint64_t)time.tv_sec * 1000000000 + time.tv_nsec;
 }
 static uint16_t u16(const uint8_t *p) {

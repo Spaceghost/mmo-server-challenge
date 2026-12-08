@@ -75,6 +75,15 @@ local generation: [CAPACITY]uint32
 -- those cache lines. Each cell occupies one contiguous range in spatial_order.
 local Point = @record{id: uint32, x: float32, y: float32}
 local points: [CAPACITY]Point
+-- Five post-move samples distinguish new arrivals from passengers who already
+-- occupied the previous survey circle. Only the 150..155 buffer needs history
+-- specific to the viewer. Newly announced spawns share that short list.
+local history_index:cint = 4
+local history: [5][CAPACITY]Point
+local retired: [5][CAPACITY]uint32
+local retired_count: [5]cint
+local retired_next: [5][CAPACITY]cint
+local retired_head: [5][40*40]cint
 local spatial_order: [CAPACITY]Point
 local cell_start: [GRID * GRID + 1]cint
 local cell_fill: [GRID * GRID]cint
@@ -93,7 +102,7 @@ local Span = @record{first: cint, stop: cint}
 local Fanout = @record{
   known: [CAPACITY]uint64, visit: uint64,
   next_ids: [CAPACITY]uint32, spans: [CAPACITY]Span, span_count: cint, row_count: cint,
-  departed: [256]uint32, packets: *[0]Segment, discard: Segment, discard_bytes: [1400]uint8,
+  departed: [256]uint32, departure_count: cint, packets: *[0]Segment, discard: Segment, discard_bytes: [1400]uint8,
   packet_count: cint, overflow: boolean
 }
 local fanout: [16]Fanout
@@ -819,6 +828,13 @@ local function remove_player(slot: cint)
   local link = &peer_head[peer_bucket(p.port, p.peer)]
   while $link ~= slot + 1 do link = &peer_next[$link - 1] end
   $link = peer_next[slot]
+  if p.joined then
+    local i = retired_count[history_index]
+    local bin = cint(p.y/256)*40 + cint(p.x/256)
+    retired[history_index][i] = p.id
+    retired_next[history_index][i], retired_head[history_index][bin] = retired_head[history_index][bin], i+1
+    retired_count[history_index] = i+1
+  end
   points[slot].id = 0
   if widow.seated(&p.supper) then supper_chairs=supper_chairs-1 end
   leave_tables(p)
@@ -835,6 +851,11 @@ local function remove_player(slot: cint)
 end
 
 local function move_and_index()
+  history_index = (history_index+1)%5
+  if retired_count[history_index] > 0 then
+    for i:cint=0,40*40-1 do retired_head[history_index][i]=0 end
+    retired_count[history_index]=0
+  end
   for port: cint = 0, 15 do port_head[port] = -1 end
   if active_count == 0 then return end
   for bin: cint = 0, GRID * GRID - 1 do
@@ -854,6 +875,7 @@ local function move_and_index()
         p.y = clamp(p.y + 5.0_f32 * p.dy)
         local bin = cell(p.y) * GRID + cell(p.x)
         points[slot] = (@Point){id=p.id, x=p.x, y=p.y}
+        history[history_index][slot] = points[slot]
         player_cell[slot] = bin
         cell_fill[bin] = cell_fill[bin] + 1
         if tick - p.born < 4 then
@@ -959,72 +981,135 @@ local function axis_bounds(x: float32, cell_index: cint): (float32, float32)
   return lo*lo, (d+16)*(d+16)
 end
 
-local EPOCH <comptime> = 0x100000000_u64
-local function member(w: *Fanout, p: *Player, id: uint32)
-  local slot = cint(id % CAPACITY)
-  if w.known[slot] ~= (w.visit | id) then info(p, &players[slot]) end
-  w.known[slot] = (w.visit + EPOCH) | id
+local VISIT_INCREMENT <comptime> = 0x100000000_u64
+local function inside_previous_radius(history_points: *[CAPACITY]Point, center: *Point, id: uint32): boolean
+  local old = &history_points[id % CAPACITY]
+  if old.id ~= id then return false end
+  local dx, dy = old.x-center.x, old.y-center.y
+  return dx*dx+dy*dy <= 150*150
+end
+
+local function queue_departure(w: *Fanout, p: *Player, id: uint32)
+  w.departed[w.departure_count] = id
+  w.departure_count = w.departure_count + 1
+  if w.departure_count == 256 then
+    leave(p, (@*[0]uint32)(&w.departed[0]), 256)
+    w.departure_count = 0
+  end
+end
+
+local function previous_members(w: *Fanout, p: *Player, previous: *[CAPACITY]Point, center: *Point, age: cint)
+  -- A viewer remembers the hysteresis band and recent spawns. All other
+  -- previous memberships follow from the shared exact position history.
+  w.departure_count = 0
+  for i: cint = 0, p.visible_size-1 do
+    local id = p.visible[i]
+    local slot = cint(id % CAPACITY)
+    if points[slot].id == id then
+      w.known[slot] = w.visit | id
+      if distance2(p, &points[slot]) > 155*155 then queue_departure(w, p, id) end
+    else queue_departure(w, p, id) end
+  end
+  for dt: cint = 0, age-1 do
+    local k = (history_index+5-dt)%5
+    if retired_count[k] <= 16 then
+      for j: cint = 0, retired_count[k]-1 do
+        local id = retired[k][j]
+        if inside_previous_radius(previous, center, id) then queue_departure(w, p, id) end
+      end
+    else
+      -- A subject visible at the old center could move at most 20 units
+      -- before disconnecting. Use its last cell during a large departure.
+      for y: cint = cint(clamp(center.y-171)/256), cint(clamp(center.y+171)/256) do
+        for x: cint = cint(clamp(center.x-171)/256), cint(clamp(center.x+171)/256) do
+          local link = retired_head[k][y*40+x]
+          while link ~= 0 do
+            local j = link-1
+            local id = retired[k][j]
+            if inside_previous_radius(previous, center, id) then queue_departure(w, p, id) end
+            link = retired_next[k][j]
+          end
+        end
+      end
+    end
+  end
 end
 
 local function survey(w: *Fanout, p: *Player)
-  for i: cint = 0, p.visible_size - 1 do
-    local id = p.visible[i]
-    w.known[id % CAPACITY] = w.visit | id
-  end
-  local n: cint = 0
-  local own = order_index[p.id % CAPACITY]
-  local x0, x1 = cell(clamp(p.x-155)), cell(clamp(p.x+155))
-  for y: cint = cell(clamp(p.y-155)), cell(clamp(p.y+155)) do
+  local first_view = p.born == tick
+  local own_slot = cint(p.id % CAPACITY)
+  local age: cint = 0
+  if not first_view then age = cint(tick-p.survey_tick) end
+  local previous = &history[(history_index+5-age)%5]
+  local center = &previous[own_slot]
+  previous_members(w, p, previous, center, age)
+  local retained: cint = 0
+  -- A subject can move at most five units per tick, or ten relative to its
+  -- viewer. The extra unit covers cumulative f32 rounding at the map edges.
+  local reach: float32 = 151+10*age
+  if reach < 155 then reach = 155 end
+  local safe: float32 = 149-5*age
+  local possible: float32 = 151+5*age
+  local safe2, possible2 = safe*safe, possible*possible
+  local own = order_index[own_slot]
+  local x0, x1 = cell(clamp(p.x-reach)), cell(clamp(p.x+reach))
+  for y: cint = cell(clamp(p.y-reach)), cell(clamp(p.y+reach)) do
     local ylo, yhi = axis_bounds(p.y, y)
+    local pylo, pyhi = axis_bounds(center.y, y)
     for x: cint = x0, x1 do
-      local bin = y*GRID+x
+      local bin = y*GRID + x
       local first, stop = cell_start[bin], cell_start[bin+1]
       if first == stop then continue end
       local xlo, xhi = axis_bounds(p.x, x)
-      if xlo+ylo > 155*155 then continue end
-      if xhi+yhi <= 150*150 then
+      if xlo+ylo > reach*reach then continue end
+      local pxlo, pxhi = axis_bounds(center.x, x)
+      if xlo+ylo > 155*155 and (first_view or pxlo+pylo > possible2) then continue end
+      -- Everyone in this cell fits inside both survey circles even after
+      -- travel. Copy all rows and inspect only subjects born between surveys.
+      if not first_view and xhi+yhi <= 150*150 and pxhi+pyhi <= safe2 then
         span_except_self(w, first, stop, own)
-        for i: cint = first, stop-1 do
-          if i ~= own then
-            local id = spatial_order[i].id
-            member(w, p, id)
-            w.next_ids[n] = id; n = n + 1
-          end
+        local link = fresh_head[bin]
+        while link ~= 0 do
+          local slot = link-1
+          local q = &points[slot]
+          if tick-players[slot].born < uint32(age) and slot ~= own_slot and
+             w.known[slot] ~= (w.visit | q.id) then info(p, &players[slot]) end
+          link = fresh_next[slot]
         end
-      else
-        local run = first
-        for i: cint = first, stop-1 do
-          local q = &spatial_order[i]
-          local slot = cint(q.id % CAPACITY)
-          local band = visibility.band(q.x-p.x, q.y-p.y)
-          if i ~= own and (band >= 2 or
-              (band == 1 and w.known[slot] == (w.visit | q.id))) then
-            member(w, p, q.id)
-            w.next_ids[n] = q.id; n = n + 1
-          else
-            span(w, run, i); run = i+1
-          end
-        end
-        span(w, run, stop)
+        continue
       end
+      local run = first
+      for i: cint = first, stop-1 do
+        local q = &spatial_order[i]
+        local slot = cint(q.id % CAPACITY)
+        local band = visibility.band(q.x-p.x, q.y-p.y)
+        local show = false
+        if i ~= own then
+          local marked = w.known[slot] == (w.visit | q.id)
+          local old_core = not first_view and inside_previous_radius(previous, center, q.id)
+          if band >= 2 then
+            show = true
+            if not (marked or old_core) then info(p, &players[slot]) end
+          elseif band == 1 then
+            show = marked or old_core
+            if show then
+              w.next_ids[retained] = q.id
+              retained = retained + 1
+            end
+          elseif old_core then queue_departure(w, p, q.id) end
+        end
+        if not show then
+          span(w, run, i)
+          run = i+1
+        end
+      end
+      span(w, run, stop)
     end
   end
-  local departures: cint = 0
-  for i: cint = 0, p.visible_size - 1 do
-    local id = p.visible[i]
-    local slot = cint(id % CAPACITY)
-    if w.known[slot] ~= ((w.visit + EPOCH) | id) then
-      w.departed[departures] = id; departures = departures + 1
-      if departures == 256 then
-        leave(p, (@*[0]uint32)(&w.departed[0]), departures)
-        departures = 0
-      end
-    end
-  end
-  leave(p, (@*[0]uint32)(&w.departed[0]), departures)
-  if not reserve_visible(p, n) then return end
-  if n > 0 then memcpy(p.visible, &w.next_ids[0], csize(n)*4) end
-  p.visible_size, p.survey_size, p.survey_tick = n, n, tick
+  leave(p, (@*[0]uint32)(&w.departed[0]), w.departure_count)
+  if not reserve_visible(p, retained) then return end
+  if retained > 0 then memcpy(p.visible, &w.next_ids[0], csize(retained)*4) end
+  p.visible_size, p.survey_size, p.survey_tick = retained, retained, tick
 end
 
 local function nearby(w: *Fanout, p: *Player)
@@ -1190,10 +1275,10 @@ local function replicate_port(worker: cint, port: cint)
   local slot = port_head[port]
   while slot >= 0 do
     local p = &players[slot]
-    w.visit = w.visit + 2*EPOCH
+    w.visit = w.visit + VISIT_INCREMENT
     if w.visit == 0 then
       for i: cint=0,CAPACITY-1 do w.known[i]=0 end
-      w.visit = 2*EPOCH
+      w.visit = VISIT_INCREMENT
     end
     w.row_count, w.span_count = 0, 0
     if p.born == tick or (tick + p.id) % 4 == 0 then

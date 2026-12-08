@@ -1,7 +1,7 @@
 /* During small replays, compare every directed pair with both players' exact
  * post-move TICK_END. This oracle does not use the server's spatial index. */
 typedef struct {
-    uint32_t named, seen, inside, outside;
+    uint32_t named, seen, inside, outside, retired, leave_due;
     float x, y;
 } Pair;
 static Pair *pairs;
@@ -31,6 +31,18 @@ static void audit_frame(Guest *p, uint8_t op, const uint8_t *b, unsigned size, u
     } else if (op == 0x83 && size >= 6 && size == 6u + 4u * u16(b + 4)) {
         for (unsigned i = 0; i < u16(b + 4); i++) {
             uint32_t id = u32(b + 6 + 4 * i);
+            /* A reconnected guest may already own the low bits of a different ID. */
+            if (reconnect_step && tick >= reconnect_step && tick <= reconnect_step + 4) {
+                Pair *row = &pairs[p->index * count];
+                for (unsigned j = 0; j < count; j++) {
+                    if (row[j].retired == id) {
+                        row[j].retired = 0;
+                        if (row[j].named == id)
+                            row[j].named = 0;
+                        break;
+                    }
+                }
+            }
             Pair *v = pair_for(p, id, tick);
             if (v && v->named == id)
                 v->named = 0;
@@ -62,6 +74,10 @@ static void audit_tick(uint32_t tick) {
         for (unsigned j = 0; j < count; j++) {
             Guest *q = &guests[j];
             Pair *v = &pairs[i * count + j];
+            if (v->retired && tick >= v->leave_due) {
+                audit_error("disconnected session still visible", i, v->retired, tick);
+                v->retired = 0;
+            }
             if (i == j || q->stage != 3 || q->last_tick != tick)
                 continue;
             float dx = p->x - q->x, dy = p->y - q->y, d2 = dx * dx + dy * dy;
