@@ -4,6 +4,12 @@ const notes = {
   stamp: [392, 587, 784],
   win: [392, 494, 587, 784],
   loss: [311, 294, 196],
+  low: [294],
+  middle: [370],
+  high: [440],
+  firefly: [784, 988],
+  wheel: [147, 220],
+  whistle: [294, 370, 440, 587],
 };
 let ctx,
   enabled = true;

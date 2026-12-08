@@ -22,7 +22,7 @@ replace('r_things.c','    patch = W_CacheLumpNum (vis->patch+firstspritelump, PU
     patch = W_CacheLumpNum (vis->patch+firstspritelump, PU_CACHE);''')
 replace('r_things.c','    colfunc = basecolfunc;\n}', '    colfunc = basecolfunc;\n    casino_peer_column = 0;\n}')
 replace('r_main.c','    R_ClearPlanes ();','    extern void casino_begin_view(void);\n    casino_begin_view();\n    R_ClearPlanes ();')
-replace('r_plane.c','    colfunc ();','    extern void casino_column(int,int,int,int);\n                    casino_column(dc_x,dc_yl,dc_yh,0);\n                    colfunc ();')
+replace('r_plane.c','    colfunc ();','    extern void casino_column(int,int,int,int);\n                    casino_column(dc_x,dc_yl,dc_yh,-1);\n                    colfunc ();')
 
 
 # The view renders four times as many native pixels. Visplane columns must hold y=399.

@@ -15,6 +15,7 @@ import {
   separate,
 } from "./lobby.js";
 import { midnightPassage } from "./passage.js";
+import { midnightRevue } from "./revue.js";
 import { landmarks } from "./rooms.js";
 import { cardName, cardFan } from "./cards.js";
 import { supperTable } from "./widow.js";
@@ -88,7 +89,7 @@ function interact(action, a, b) {
 function loadWorld() {
   if (!openingWorld) {
     openingWorld = import("./world.js")
-      .then((m) => m.createWorld(canvas, interact))
+      .then((m) => m.createWorld(canvas, interact, revue))
       .then((ready) => {
         world = ready;
         setTipAim(world.aim);
@@ -132,12 +133,17 @@ const passage = midnightPassage((rev, stop, pick) =>
     d.setUint8(i + 5, pick);
   }),
 );
+const revue = midnightRevue(openRegister);
 document.addEventListener("world:floor", (e) => {
   lastFloor = e.detail;
   world?.sync(e.detail);
   passage.floor(e.detail);
+  revue.floor(e.detail);
 });
-document.addEventListener("world:pop", (e) => world?.emitBurst(e.detail));
+document.addEventListener("world:pop", (e) => {
+  world?.emitBurst(e.detail);
+  if (revue.tip(e.detail)) world?.secondLine(e.detail);
+});
 document.addEventListener("world:clearPops", () => world?.clearPops());
 function roomSigns(info) {
   $("roomNo").textContent =
@@ -388,6 +394,7 @@ function render() {
   passage.seated(
     playing || queued || finalist || previewSeat || supper.showing,
   );
+  revue.seated(playing || queued || finalist || previewSeat || supper.showing);
   world?.setTable(t, lane, previewSeat ? choice : null);
   document.body.classList.toggle("at-table", !!t || previewSeat);
   $("seat").hidden = supper.showing || !(t || queued || atTable);
@@ -771,6 +778,7 @@ function board() {
     near = -1;
     closeFloor();
     passage.reset();
+    revue.reset();
     $("status").textContent = "Disconnected";
     $("feedback").textContent = "The gangway is reconnecting.";
     setTimeout(board, 2500);

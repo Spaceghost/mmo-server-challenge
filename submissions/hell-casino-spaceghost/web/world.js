@@ -1,6 +1,7 @@
 import createDoom from "./doom/engine.js";
 import { resources, coinSound } from "./doom/resources.js";
 import { deck, mapBytes } from "./map.js";
+import { revueScenery } from "./revue-world.js";
 
 const scale = deck.units,
   toRad = Math.PI / 180;
@@ -18,7 +19,7 @@ function mapPosition(q) {
   return { x: Math.round(q.x * scale), y: Math.round(-q.z * scale) };
 }
 
-export async function createWorld(canvas, interact) {
+export async function createWorld(canvas, interact, revue) {
   const [doom, iwad] = await Promise.all([createDoom(), resources(mapBytes)]);
   const report = coinSound();
   doom.FS.writeFile("/doom2.wad", new Uint8Array(iwad));
@@ -27,7 +28,7 @@ export async function createWorld(canvas, interact) {
   canvas.width = 640;
   canvas.height = 400;
   const surface = canvas.getContext("2d");
-  let image;
+  let image, pixels, spriteMask;
   const voyageView = document.getElementById("voyage"),
     supperView = document.getElementById("widowTable");
   const traced = document.getElementById("traced");
@@ -63,12 +64,17 @@ export async function createWorld(canvas, interact) {
     dragged = false;
   const slots = new Map(),
     free = [];
-  const pins = marks.map(([id, tag, h]) => ({
-    el: document.getElementById(id),
-    where: mapPosition(deck.anchors.get(tag)),
-    table: tag >= 101 && tag <= 103,
-    h,
-  }));
+  let duet = null;
+  const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+  const pins = marks
+    .map(([id, tag, h]) => ({
+      el: document.getElementById(id),
+      where: mapPosition(deck.anchors.get(tag)),
+      table: tag >= 101 && tag <= 103,
+      h,
+    }))
+    .concat(revue.pins);
+  const scenery = revueScenery(deck, revue, point);
   function heading() {
     document.dispatchEvent(
       new CustomEvent("world:heading", { detail: { yaw, eye: true } }),
@@ -150,6 +156,7 @@ export async function createWorld(canvas, interact) {
         key !== floorKey ||
         Math.hypot(q.x - position.x, q.y - position.y) > 190
       ) {
+        if (key !== floorKey) duet = null;
         position = q;
         vx = vy = 0;
       }
@@ -259,6 +266,7 @@ export async function createWorld(canvas, interact) {
       return;
     }
     if (seated) return;
+    if (scenery.use(fx * 640, ((e.clientY - b.top) * 400) / b.height)) return;
     interact("tip", aim(fx) ?? 0);
   });
   document.addEventListener("keydown", (e) => {
@@ -296,6 +304,38 @@ export async function createWorld(canvas, interact) {
     if (local) canvas.dataset.tips = String(++localTips);
     canvas.dataset.coins = String(++bursts);
     report(local ? 0.075 : 0.035);
+  }
+  function secondLine(e) {
+    duet = {
+      at: performance.now(),
+      dancers: [mapPosition(e.from), mapPosition(e.to)],
+    };
+  }
+  function drawDuet(now) {
+    const t = (now - duet.at) / 1000;
+    if (!floor?.self || seated || t >= 2.4) {
+      duet = null;
+      return;
+    }
+    if (inMap) return;
+    for (const dancer of duet.dancers) {
+      if (!deck.nav.visible(position, dancer, false)) continue;
+      const p = point(dancer, 59);
+      if (!p || p.x < 0 || p.x > 1) continue;
+      const ax = p.x * 640,
+        ay = p.y * 400;
+      for (let i = 0; i < 5; i++) {
+        const phase = i * 1.26 + (reducedMotion.matches ? 0 : t * 1.9);
+        const x = Math.round(ax + Math.cos(phase) * (15 + i * 3));
+        const y = Math.round(
+          ay + Math.sin(phase) * 7 - (reducedMotion.matches ? 9 : t * 13),
+        );
+        surface.fillStyle = i % 2 ? "#a8dbc1" : "#ffe59e";
+        surface.fillRect(x - 2, y, 4, 2);
+        surface.fillRect(x + 1, y - 6, 1, 7);
+        surface.fillRect(x + 2, y - 6, 3, 2);
+      }
+    }
   }
   document.addEventListener("world:stride", ({ detail }) => {
     vx = detail.x;
@@ -335,14 +375,31 @@ export async function createWorld(canvas, interact) {
     );
     const masked = !!gpu && !inMap;
     if (masked) gpu.draw(camera());
-    const off = doom._casino_frame(masked ? 1 : 0);
-    if (!image || image.data.buffer !== doom.HEAPU8.buffer)
+    if (!seated && !inMap && now >= nextPins) scenery.refresh(position);
+    const withProps = !seated && !inMap && scenery.hasVisible();
+    const off = doom._casino_frame(masked ? 1 : withProps ? 2 : 0);
+    const memory = doom.HEAPU8.buffer;
+    if (!image || image.data.buffer !== memory) {
       image = new ImageData(
-        new Uint8ClampedArray(doom.HEAPU8.buffer, off, 640 * 400 * 4),
+        new Uint8ClampedArray(memory, off, 640 * 400 * 4),
         640,
         400,
       );
+      pixels = new Uint32Array(memory, off, 640 * 400);
+      spriteMask = new Uint8Array(
+        memory,
+        doom._casino_sprite_mask(),
+        640 * 400,
+      );
+    }
+    const packetVisible =
+      withProps &&
+      scenery.draw(pixels, spriteMask, now, !reducedMotion.matches);
     surface.putImageData(image, 0, 0);
+    if ((canvas.dataset.ghostPacket === "visible") !== packetVisible)
+      canvas.dataset.ghostPacket = packetVisible ? "visible" : "hidden";
+    if (duet) drawDuet(now);
+    revue.paint(now);
     frames++;
     if (frames === 1 || frames % 5 === 0) {
       canvas.dataset.frames = String(frames);
@@ -383,5 +440,14 @@ export async function createWorld(canvas, interact) {
   rendererName();
   heading();
   requestAnimationFrame(frame);
-  return { sync, setTable, aim, emitBurst, clearPops() {} };
+  return {
+    sync,
+    setTable,
+    aim,
+    emitBurst,
+    secondLine,
+    clearPops() {
+      duet = null;
+    },
+  };
 }

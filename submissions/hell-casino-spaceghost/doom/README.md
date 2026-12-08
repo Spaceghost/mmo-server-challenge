@@ -38,6 +38,14 @@ Inside MAP01, animated gas flames flank two stained-glass transoms depicting the
 
 The original salon illustration depicts an 1878 Creole vampire hostess in black-cherry velvet reaching across green felt, a ghost supper party and a moonlit cypress landing. The transom was generated as a leaded-glass triptych of egrets, a Mississippi packet, paddlewheel and magnolia in teal, ruby and amber, then indexed to the Doom palette. [Salon artwork](../web/art/widows-table.webp) · [Indexed triptych](pilot-glass.idx) · [Earlier blackjack playthrough](proof/celestes-invitation.webm)
 
+## The Midnight Revue
+
+The organ stands on the raised Orpheum stage. A glass heron marks the conservatory, a steam lever marks the paddlewheel gallery and a brass wheel marks the pilothouse. At the moonlight promenade, the silhouette of the Belle follows the river beyond MAP01’s gunwale. Doom’s clipped foreground covers the instruments and the packet when a passenger, waiter or tipping hand passes in front of them. Each instrument loads when it comes into view.
+
+| Answer the Orpheum pianist | Hail the packet at the moonlight rail |
+| --- | --- |
+| ![The painted calliope on its stage with three playable keys](proof/revue-calliope.jpg) | ![A waiter stands in front of the Belle as she sails alongside the promenade](proof/midnight-revue.jpg) |
+
 ## Multiplayer proof
 
 Two independent browsers face each other, walk, and tip each other aboard the packet. One draws the classic view and the other runs the WebGPU tracer. The check reads Doom sprite pixels after wall clipping and measures incoming movement. Each browser sees two coin flights and throws one. Both passengers finish with 100 chips. Clicking the purser from the promenade also earns his own reply. [Recorded measurements](proof/multiplayer.json) · [Earlier two-player recording](https://raw.githubusercontent.com/Spaceghost/mmo-server-challenge/hellcasino/submissions/hell-casino-spaceghost/doom/proof/two-players.webm) · [A tossed coin reaching Baptiste on the earlier deck](proof/tipping-the-purser.jpg) · [Browser check](../checks/doom-multiplayer.mjs)

@@ -6,6 +6,7 @@ A Mississippi palace packet is taking on passengers in 1878. Choose **New Game**
 | --- | --- |
 | ↑ / ↓, Enter, Esc | Choose a menu item, enter it, or go back. During a visit, Esc opens the main menu and **Resume Game** returns to the same session. |
 | T or Chat | Speak to nearby passengers on your landing. During a poker hand, speak privately to your opponent. Enter sends and Esc returns to play. |
+| G at a revue instrument | Play the act. Tap the instrument or use 1, 2 and 3. Choose **Tip a partner** to invite a passenger standing at the same stop. The **Revue** playbill gives walking directions. |
 | WASD or on-screen arrows | Walk. Drag to look around in first person. Q and X turn in steps. |
 | E at the Widow’s table | Buy in for five play chips and choose your first keepsake. H hits, S stands, X snips with the shears, and 1 or 2 chooses a reflection. |
 | Click a poker table sign, then E or **Sit down** | Walk to the table and take a seat. Choose the house, a duel or a tournament. |
@@ -15,6 +16,10 @@ A Mississippi palace packet is taking on passengers in 1878. Choose **New Game**
 | Brass bell | Ring for a play-chip comp. Tipping and the bell share the v1 USE cooldown. |
 
 Walk the moonlight promenade for a view over the gunwale. Taking the same stair brings friends to the same landing, and walking it in reverse brings them back. The four invitations in a Midnight Passage vary each run. Find the purser by the bell, visit the hosts on your card and spend lamp oil for three seals. Their other offers range from a sure dance for two seals to a double-or-nothing encore. Carry the key to Cabin Zero. Its trunk offers a silver palisade for two center defenses or a signet for one rank of guards in the next game against the house.
+
+**The Midnight Revue** has four walk-up acts. Answer the pianist’s melody at the Orpheum. Catch three ghost lights as they rise through the reeds in the Heron Conservatory. Throw the Paddlewheel Gallery’s steam lever on both strokes. Steer between the pilothouse lanterns before the sandbars reach your bow. A returned tip within eight seconds lets both passengers sign a duet at the same act. Four stamps let you call the **Belle of Yesterday** alongside the moonlight promenade. She stays in sight after you put down the playbill. Two passengers can also exchange tips at the rail to bring her alongside them for a minute, on any playbill. A fresh bill deals another tune and river channel. This browser keeps your playbill between visits. The four painted instruments load as they come into view. Calling the Belle loads her portrait. The duet uses the same witnessed tip as the rest of the promenade.
+
+The playbill saves cosmetic stamps in this browser across reloads and tabs. The Doom and WebGPU views project the animated instruments onto the WAD landmarks and the packet onto its river sector. The duet uses the two real passenger tip events already validated by the challenge server or the WebRTC lobby gateway. [Solo and two-passenger browser check](checks/revue.mjs)
 
 **The Widow’s Twenty-One** is a private three-hand blackjack run. Each passenger starts with 100 play chips. Five go on the felt. Before drawing, choose one of two keepsakes. The Borrowed Eye shows the next card, the Pearl Shears snip the last one, the Silver Mirror lets you choose between two actual draws, and Funeral Lace burns the first bust card and forces a stand. Each win doubles the stake. Bank ten or twenty chips, or add a keepsake and risk the lot at the next bell. Celeste stands on 17 at the first bell, 18 at the second, and 17 with ties in her favor at the last. The first two bells return the stake on a tie. Three wins pay forty. Other guests can play in parallel. Madame keeps a public tally of occupied chairs and remembers the last passenger to take the whole purse. [House rules](widow.nelua) · [Two-passenger table check](checks/widow.mjs)
 
@@ -93,6 +98,7 @@ node checks/menu.mjs http://127.0.0.1:8090/
 node checks/promenade.mjs http://127.0.0.1:8090/
 node checks/doom-multiplayer.mjs http://127.0.0.1:8090/ /tmp/hellcasino-proof
 node checks/passage.mjs http://127.0.0.1:8090/
+node checks/revue.mjs http://127.0.0.1:8090/ all
 node checks/widow.mjs http://127.0.0.1:8090/
 node checks/frame-pacing.mjs https://your-webrtc-deployment.example/ auto
 node checks/staircase.mjs https://your-webrtc-deployment.example/

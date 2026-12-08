@@ -564,7 +564,7 @@ function showPop(actor, hit) {
     if (actor === own) popStatus.textContent = "You tipped " + label + ".";
     if (hit === own) popStatus.textContent = label + " tipped you a gold coin.";
   }
-  emit("world:pop", { actor, from: project(from), to });
+  emit("world:pop", { actor, hit, from: project(from), to });
 }
 function mapHere(p) {
   const m = toMap(p, center(p), separate);

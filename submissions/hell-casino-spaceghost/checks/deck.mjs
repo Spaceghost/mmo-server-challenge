@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { WadParser } from "../web/vendor/wad-parser.js";
 import { decodeDeck } from "../web/deck.js";
+import { blitSprite } from "../web/revue-world.js";
 import { doors } from "../web/rooms.js";
 const file = await readFile(
   new URL("../web/maps/hellcasino.wad", import.meta.url),
@@ -92,4 +93,37 @@ assert(deck.map.linedefs.some((l) => l.specialType === 97));
 assert(deck.map.sectors.some((s) => s.specialType === 9));
 console.log(
   "All physical routes, shared staff, repeatable Doom stair teleports and secret sector passed.",
+);
+
+// A painted boat crosses the river sky, behind staff and the player's hand.
+// Exercise both an opaque classic framebuffer and a transparent WebGPU layer.
+const pixels = new Uint32Array(640 * 400),
+  mask = new Uint8Array(pixels.length);
+const tile = {
+  width: 2,
+  height: 2,
+  words: Uint32Array.of(0xff0000ff, 0x80ff0000, 0xffffffff, 0),
+};
+const floorColor = 0xff008000;
+pixels.fill(floorColor);
+mask.set([1, 2, 3, 0], 0);
+assert(blitSprite(pixels, mask, tile, 0, 0, 4, 4, 1));
+assert.deepEqual(
+  [...pixels.slice(0, 4)],
+  [floorColor, 0xff0000ff, floorColor, 0xff804000],
+);
+assert.equal(pixels[640], floorColor, "the gunwale clips the next row");
+pixels.fill(0);
+assert(blitSprite(pixels, mask, tile, -3, 0, 4, 4, 4));
+assert.equal(pixels[0], 0, "the hand covers the translucent edge");
+mask[0] = 2;
+assert(blitSprite(pixels, mask, tile, -3, 0, 4, 4, 4));
+assert.equal(pixels[0], 0x80ff0000, "the GPU background keeps straight alpha");
+assert.equal(
+  pixels[3 * 640],
+  0,
+  "transparent trim leaves the background intact",
+);
+console.log(
+  "Foreground, sky, rail and translucent edges passed for the revue sprites.",
 );

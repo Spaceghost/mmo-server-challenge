@@ -21,7 +21,7 @@
 
 static uint8_t before_sprites[WIDTH * HEIGHT], sprite_mask[WIDTH * HEIGHT];
 static uint32_t frame[WIDTH * HEIGHT], palette[256];
-static int masked_view;
+static int masked_view, capture_sprites;
 static mobj_t *peers[PEERS];
 static int peer_pixels, hand_tics;
 static int shown[15], seat = 0, in_map = 0;
@@ -68,20 +68,26 @@ static void row(int first, int count, int y) {
     }
 }
 API int casino_peer_pixels(void) { return peer_pixels; }
+API const uint8_t *casino_sprite_mask(void) { return sprite_mask; }
 void casino_column(int x, int lo, int hi, int peer) {
     if (x < 0 || x >= WIDTH) return;
     if (lo < 0) lo = 0;
     if (hi >= HEIGHT) hi = HEIGHT-1;
-    if (peer && hi>=lo) peer_pixels += hi-lo+1;
-    if (masked_view) for (int y=lo;y<=hi;y++) sprite_mask[y*WIDTH+x] = 1;
+    if (peer > 0 && hi >= lo) peer_pixels += hi-lo+1;
+    // Mark the painted sky separately so a riverboat can cross the horizon.
+    // The path tracer needs both layers. Classic props only need the foreground.
+    if (capture_sprites && (peer >= 0 || masked_view)) {
+        uint8_t layer = peer < 0 ? 2 : 1;
+        for (int y=lo; y<=hi; y++) sprite_mask[y*WIDTH+x] = layer;
+    }
 }
 void casino_begin_view(void) {
     peer_pixels = 0;
-    if (masked_view) memset(sprite_mask,0,sizeof(sprite_mask));
+    if (capture_sprites) memset(sprite_mask,0,sizeof(sprite_mask));
 }
 void casino_mask(int sprites_drawn) {
     if (!sprites_drawn) {
-        if (masked_view) memcpy(before_sprites, I_VideoBuffer, sizeof(before_sprites));
+        if (capture_sprites) memcpy(before_sprites, I_VideoBuffer, sizeof(before_sprites));
         return;
     }
     if (!seat) picture(438,264,hand_tics ? "HCHAND1":"HCHAND0",1);
@@ -90,7 +96,7 @@ void casino_mask(int sprites_drawn) {
         if (seat == 2) row(5, 5, 77);
         row(10, seat == 3 ? 5 : 2, 113);
     }
-    if (masked_view) for (int i = 0; i < WIDTH*HEIGHT; i++)
+    if (capture_sprites) for (int i = 0; i < WIDTH*HEIGHT; i++)
         sprite_mask[i] |= before_sprites[i] != I_VideoBuffer[i];
 }
 void DG_DrawFrame(void) {}
@@ -118,9 +124,12 @@ API int casino_tick(void) {
     doomgeneric_Tick();
     return gamestate == GS_LEVEL && players[consoleplayer].mo != NULL;
 }
-API uint32_t *casino_frame(int masked) {
+// Mode 1 returns the clipped foreground for the tracer. Mode 2 keeps the
+// classic framebuffer and captures the same foreground for world billboards.
+API uint32_t *casino_frame(int mode) {
     extern void D_Display(void);
-    masked_view=masked;
+    masked_view=mode==1;
+    capture_sprites=mode!=0;
     D_Display();
     return frame;
 }
