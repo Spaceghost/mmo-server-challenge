@@ -12,10 +12,12 @@ async function until(check, what) {
 }
 class Passenger {
   constructor(name) {
+    this.name = name;
     this.socket = new WebSocket(endpoint);
     this.socket.binaryType = "arraybuffer";
     this.seq = 0;
     this.useSeq = 0;
+    this.moveSeq = 0;
     this.chips = -1;
     this.events = [];
     this.states = [];
@@ -41,6 +43,10 @@ class Passenger {
         }
         if (op === 0x88 && b[0] === 0xaa) this.chatErrors.push(b[1]);
         if (op === 0x81) this.id = b.readUInt32LE();
+        if (op === 0x87) {
+          this.x = b.readFloatLE(8);
+          this.y = b.readFloatLE(12);
+        }
         if (op === 0x84) this.known.add(b.readUInt32LE());
         if (op === 0xa5) {
           assert.equal(b.length, 12);
@@ -97,6 +103,13 @@ class Passenger {
   }
   close() {
     this.socket.close();
+  }
+  move(dx, dy) {
+    const f = Buffer.alloc(12);
+    f.writeUInt32LE(++this.moveSeq);
+    f.writeFloatLE(dx, 4);
+    f.writeFloatLE(dy, 8);
+    this.frame(2, f);
   }
   pop(id) {
     const f = Buffer.alloc(4);
@@ -155,19 +168,33 @@ for (const kind of [0, 1]) {
       b = party.find((p) => p.id === a.state.other);
     const c = party.find((p) => p !== a && p !== b),
       d = party.find((p) => p.id === c.state.other);
+    // The challenge movement lane stays active at a table. Separate the
+    // opponents to prove their private chat uses the seat, not floor range.
+    await until(() => Number.isFinite(a.x) && Number.isFinite(b.x), "two self positions");
+    if (Math.hypot(a.x - b.x, a.y - b.y) <= 170) {
+      b.move(a.x < 5000 ? 1 : -1, 0);
+      await until(() => Math.hypot(a.x - b.x, a.y - b.y) > 170, "separate opponents");
+      b.move(0, 0);
+    }
     a.frame(0xaa, Buffer.from([1, 0xc0, 0xaf]));
     await until(() => a.chatErrors.includes(1), "malformed table speech rejected");
     a.frame(0xaa, Buffer.concat([Buffer.of(1), Buffer.from("Votre jeu ♦")]));
     await until(() => a.chat.length && b.chat.length, "two-seat private table speech");
     assert.deepEqual(a.chat, b.chat);
-    assert.deepEqual(a.chat[0].slice(0, 2), [1, a.id]);
-    assert.equal(a.chat[0][3], "Votre jeu ♦");
+    assert.deepEqual(a.chat[0], [1, a.id, a.name, "Votre jeu ♦"]);
     a.frame(0xaa, Buffer.from([1, 101]));
     await until(() => a.chatErrors.includes(2), "speaker cooldown");
     c.frame(0xaa, Buffer.from([0, 101]));
     await until(() => c.chatErrors.includes(3), "seated speaker cannot address promenade");
     assert.equal(c.chat.length + d.chat.length, 0);
     assert.equal(b.chat.length, 1);
+    const maximum = "♦".repeat(40);
+    b.frame(0xaa, Buffer.concat([Buffer.of(1), Buffer.from(maximum + "!")]));
+    await until(() => b.chatErrors.includes(1), "121-byte message rejected");
+    b.frame(0xaa, Buffer.concat([Buffer.of(1), Buffer.from(maximum)]));
+    await until(() => a.chat.length === 2 && b.chat.length === 2, "120-byte message delivered");
+    assert.deepEqual(a.chat[1], [1, b.id, b.name, maximum]);
+    assert.equal(c.chat.length + d.chat.length, 0);
     // Play all four streets in one semifinal; exercise raises, calls and duplicate commands.
     let moves = 0;
     while (a.state.phase === 1) {

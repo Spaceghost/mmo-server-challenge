@@ -104,6 +104,9 @@ async function board(url, name) {
 async function say(page, text) {
   await page.bringToFront();
   await page.keyboard.press("t");
+  await page.keyboard.type("werqvf");
+  assert.equal(await page.locator("#chatInput").inputValue(), "werqvf");
+  assert.equal(await page.locator("dialog[open]").count(), 0);
   await page.locator("#chatInput").fill(text);
   await page.keyboard.press("Enter");
   await page.waitForFunction((t) => document.querySelector("#chatLog").textContent.includes(t), text);
@@ -167,6 +170,14 @@ try {
         }
         await passage(a);
         await a.waitForFunction(() => window.speechChannel?.readyState === "open");
+        await a.evaluate(() => {
+          window.previousSpeech = window.speechChannel;
+          window.previousLobby = window.lobbyChannel;
+          window.previousSpeech.close();
+        });
+        await a.waitForFunction(() => window.speechChannel !== window.previousSpeech &&
+          window.speechChannel?.readyState === "open");
+        assert.equal(await a.evaluate(() => window.previousLobby === window.lobbyChannel), true);
         await say(a, "Only this annex.");
         await passage(b);
         assert.equal(await b.locator("#chatLog").textContent(), "");

@@ -12,7 +12,7 @@
 
 static Guest *guests;
 static unsigned count, warm, sample, step, base, cursor[16], joined_limit;
-static uint64_t start, *elapsed, *compute, io_time[16], reading;
+static uint64_t start, cpu_start, *elapsed, *compute, io_time[16], reading;
 typedef struct {
     uint64_t bytes, datagrams;
 } Traffic;
@@ -244,6 +244,12 @@ static int cmp(const void *a, const void *b) {
     uint64_t x = *(const uint64_t *)a, y = *(const uint64_t *)b;
     return (x > y) - (x < y);
 }
+static uint64_t process_ns(void) {
+    struct timespec ts;
+    if (clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &ts))
+        abort();
+    return (uint64_t)ts.tv_sec * UINT64_C(1000000000) + (uint64_t)ts.tv_nsec;
+}
 int clock_nanosleep(clockid_t clk, int flags, const struct timespec *abs, struct timespec *rem) {
     (void)clk;
     (void)flags;
@@ -261,6 +267,7 @@ int clock_nanosleep(clockid_t clk, int flags, const struct timespec *abs, struct
         compute[step - warm] = sink + reading;
     }
     if (++step == warm + sample) {
+        double cpu_ms_per_tick = (process_ns() - cpu_start) / (1e6 * sample);
         uint64_t bytes = 0, ends = 0, gaps = 0, partial = 0, errors = 0, records = 0, uses = 0,
                  late = 0, sum = 0;
         unsigned online = 0;
@@ -285,14 +292,15 @@ int clock_nanosleep(clockid_t clk, int flags, const struct timespec *abs, struct
                "\"tick_ends\":%llu,\"tick_gaps\":%llu,\"incomplete\":%llu,\"errors\":%llu,\"state_"
                "records\":%llu,\"use_results\":%llu,"
                "\"bytes_per_player_s\":%.1f,\"work_p50_ms\":%.3f,\"work_p95_ms\":%.3f,\"work_p99_"
-               "ms\":%.3f,"
+               "ms\":%.3f,\"process_cpu_ms_per_tick\":%.3f,"
                "\"over_50ms\":%llu,\"client_callback_ms_per_tick\":%.3f,\"peak_payload_gbps\":%.3f,"
                "\"peak_ipv4_gbps\":%.3f,\"peak_datagrams_s\":%llu}\n",
                count, online, warm, sample, (unsigned long long)ends, (unsigned long long)gaps,
                (unsigned long long)partial, (unsigned long long)errors, (unsigned long long)records,
                (unsigned long long)uses, bytes * 20.0 / count / sample, elapsed[sample / 2] / 1e6,
                elapsed[(sample - 1) * 95 / 100] / 1e6, elapsed[(sample - 1) * 99 / 100] / 1e6,
-               (unsigned long long)late, sum * 1e-6 / sample, peak.bytes * 8e-9, peak_ipv4 * 8e-9,
+               cpu_ms_per_tick, (unsigned long long)late, sum * 1e-6 / sample,
+               peak.bytes * 8e-9, peak_ipv4 * 8e-9,
                (unsigned long long)peak.datagrams);
         if (reject_gso)
             fprintf(stderr, "%u GSO fallbacks\n", fallback_count);
@@ -313,6 +321,8 @@ int clock_nanosleep(clockid_t clk, int flags, const struct timespec *abs, struct
     }
     memset(cursor, 0, sizeof cursor);
     reading = 0;
+    if (step == warm)
+        cpu_start = process_ns();
     start = ns_now();
     return 0;
 }

@@ -60,7 +60,7 @@ local Player = @record{
   staged: [REL_MAX]uint8, staged_size: cint,
   outgoing: [REL_QUEUE]*Chunk, ahead: [REORDER]*Chunk,
   visible: *[0]uint32, visible_size: cint, visible_capacity: cint,
-  born: uint32, survey_tick: uint32, survey_size: cint
+  born: uint32, survey_tick: uint32
 }
 local WireSegment: type <cimport, nodecl> = @record{size: cint, bytes: Bytes}
 local Segment = @WireSegment
@@ -84,8 +84,7 @@ local generation: [CAPACITY]uint32
 local Point = @record{id: uint32, x: float32, y: float32}
 local points: [CAPACITY]Point
 -- Five post-move samples distinguish new arrivals from passengers who already
--- occupied the previous survey circle. Only the 150..155 buffer needs history
--- specific to the viewer. Newly announced spawns share that short list.
+-- occupied the previous survey circle. Only new arrivals between surveys need viewer-specific history.
 local history_index:cint = 4
 local history: [5][CAPACITY]Point
 local retired: [5][CAPACITY]uint32
@@ -94,6 +93,8 @@ local retired_next: [5][CAPACITY]cint
 local retired_head: [5][40*40]cint
 local spatial_order: [CAPACITY]Point
 local cell_start: [GRID * GRID + 1]cint
+local Bounds = @record{x0: float32, x1: float32, y0: float32, y1: float32}
+local occupied: [GRID * GRID]Bounds
 local player_cell: [CAPACITY]cint
 local fresh_head: [GRID * GRID]cint
 local fresh_next: [CAPACITY]cint
@@ -110,7 +111,7 @@ local sorted_ports: [CAPACITY]uint8
 local Span = @record{first: cint, stop: cint}
 local Fanout = @record{
   known: [CAPACITY]uint64, visit: uint64,
-  next_ids: [CAPACITY]uint32, spans: [CAPACITY]Span, span_count: cint, row_count: cint,
+  spans: [CAPACITY]Span, span_count: cint, row_count: cint,
   departed: [256]uint32, departure_count: cint, packets: *[0]Segment, discard: Segment, discard_bytes: [1400]uint8,
   packet_count: cint, overflow: boolean
 }
@@ -611,7 +612,7 @@ local function cell(x: float32): cint
 end
 
 -- Consult the spatial index for an ordinary USE. The sparse list owned by
--- replication only contains recent arrivals and the 150..155-unit buffer.
+-- replication only contains new arrivals between surveys.
 local function nearest_guest(p: *Player): uint32
   local best: float32 = 150*150
   local target: uint32 = 0
@@ -938,6 +939,15 @@ local function move_and_index()
         points[slot] = (@Point){id=p.id, x=p.x, y=p.y}
         history[history_index][slot] = points[slot]
         player_cell[slot] = bin
+        local bounds = &occupied[bin]
+        if cell_start[bin] == 0 then
+          bounds.x0, bounds.x1, bounds.y0, bounds.y1 = p.x, p.x, p.y, p.y
+        else
+          if p.x < bounds.x0 then bounds.x0 = p.x end
+          if p.x > bounds.x1 then bounds.x1 = p.x end
+          if p.y < bounds.y0 then bounds.y0 = p.y end
+          if p.y > bounds.y1 then bounds.y1 = p.y end
+        end
         cell_start[bin] = cell_start[bin] + 1
         if tick - p.born < 4 then
           if fresh_head[bin] == 0 then
@@ -1096,13 +1106,16 @@ local function span_except_self(w: *Fanout, first: cint, stop: cint, own: cint)
   end
 end
 
-local function axis_bounds(x: float32, cell_index: cint): (float32, float32)
-  local center: float32 = cell_index * 32 + 16
-  local d = x - center
-  if d < 0 then d = -d end
-  local lo = d - 16
-  if lo < 0 then lo = 0 end
-  return lo*lo, (d+16)*(d+16)
+-- Bound only the occupied portion of a cell. This lets a tight group at
+-- the edge of a survey use the same bulk copy as a whole interior cell.
+local function axis_bounds(v: float32, low: float32, high: float32): (float32, float32)
+  local l, h = low-v, v-high
+  local near = l
+  if h > near then near = h end
+  if near < 0 then near = 0 end
+  local far = -l
+  if -h > far then far = -h end
+  return near*near, far*far
 end
 
 -- The high word identifies the current viewer visit. The low word keeps
@@ -1125,7 +1138,7 @@ local function queue_departure(w: *Fanout, p: *Player, id: uint32)
 end
 
 local function previous_members(w: *Fanout, p: *Player, previous: *[CAPACITY]Point, center: *Point, age: cint)
-  -- A viewer remembers the hysteresis band and recent spawns. All other
+  -- A viewer remembers freshly announced spawns. All other
   -- previous memberships follow from the shared exact position history.
   w.departure_count = 0
   for i: cint = 0, p.visible_size-1 do
@@ -1133,7 +1146,7 @@ local function previous_members(w: *Fanout, p: *Player, previous: *[CAPACITY]Poi
     local slot = cint(id % CAPACITY)
     if points[slot].id == id then
       w.known[slot] = w.visit | id
-      if distance2(p, &points[slot]) > 155*155 then queue_departure(w, p, id) end
+      if distance2(p, &points[slot]) > 150*150 then queue_departure(w, p, id) end
     else queue_departure(w, p, id) end
   end
   for dt: cint = 0, age-1 do
@@ -1169,27 +1182,27 @@ local function survey(w: *Fanout, p: *Player)
   local previous = &history[(history_index+5-age)%5]
   local center = &previous[own_slot]
   previous_members(w, p, previous, center, age)
-  local retained: cint = 0
   -- A subject can move at most five units per tick, or ten relative to its
   -- viewer. The extra unit covers cumulative f32 rounding at the map edges.
   local reach: float32 = 151+10*age
-  if reach < 155 then reach = 155 end
+
   local safe: float32 = 149-5*age
   local possible: float32 = 151+5*age
   local safe2, possible2 = safe*safe, possible*possible
   local own = order_index[own_slot]
   local x0, x1 = cell(clamp(p.x-reach)), cell(clamp(p.x+reach))
   for y: cint = cell(clamp(p.y-reach)), cell(clamp(p.y+reach)) do
-    local ylo, yhi = axis_bounds(p.y, y)
-    local pylo, pyhi = axis_bounds(center.y, y)
     for x: cint = x0, x1 do
       local bin = y*GRID + x
       local first, stop = cell_start[bin], cell_start[bin+1]
       if first == stop then continue end
-      local xlo, xhi = axis_bounds(p.x, x)
+      local box = &occupied[bin]
+      local xlo, xhi = axis_bounds(p.x,box.x0,box.x1)
+      local ylo, yhi = axis_bounds(p.y,box.y0,box.y1)
       if xlo+ylo > reach*reach then continue end
-      local pxlo, pxhi = axis_bounds(center.x, x)
-      if xlo+ylo > 155*155 and (first_view or pxlo+pylo > possible2) then continue end
+      local pxlo, pxhi = axis_bounds(center.x,box.x0,box.x1)
+      local pylo, pyhi = axis_bounds(center.y,box.y0,box.y1)
+      if xlo+ylo > 150*150 and (first_view or pxlo+pylo > possible2) then continue end
       -- Everyone in this cell fits inside both survey circles even after
       -- travel. Copy all rows and inspect only subjects born between surveys.
       if not first_view and xhi+yhi <= 150*150 and pxhi+pyhi <= safe2 then
@@ -1212,20 +1225,14 @@ local function survey(w: *Fanout, p: *Player)
       for i: cint = first, stop-1 do
         local q = &spatial_order[i]
         local slot = cint(q.id % CAPACITY)
-        local band = visibility.band(q.x-p.x, q.y-p.y)
+        local inside = visibility.band(q.x-p.x, q.y-p.y) >= 2
         local show = false
         if i ~= own then
           local marked = w.known[slot] == (w.visit | q.id)
           local old_core = previously_full or (previously_possible and inside_previous_radius(previous, center, q.id))
-          if band >= 2 then
+          if inside then
             show = true
             if not (marked or old_core) then info(p, &players[slot]) end
-          elseif band == 1 then
-            show = marked or old_core
-            if show then
-              w.next_ids[retained] = q.id
-              retained = retained + 1
-            end
           elseif old_core then queue_departure(w, p, q.id) end
         end
         if not show then
@@ -1237,27 +1244,26 @@ local function survey(w: *Fanout, p: *Player)
     end
   end
   leave(p, (@*[0]uint32)(&w.departed[0]), w.departure_count)
-  if not reserve_visible(p, retained) then return end
-  if retained > 0 then memcpy(p.visible, &w.next_ids[0], csize(retained)*4) end
-  p.visible_size, p.survey_size, p.survey_tick = retained, retained, tick
+  p.visible_size, p.survey_tick = 0, tick
 end
 
 local function nearby(w: *Fanout, p: *Player)
   -- A returning guest within 50 was within 81 at this viewer's last survey:
   -- both can move at most five units per tick. Only new spawns need fresh INFO.
-  for i: cint = p.survey_size, p.visible_size-1 do
+  for i: cint = 0, p.visible_size-1 do
     local id = p.visible[i]
     w.known[id % CAPACITY] = w.visit | id
   end
   local own = order_index[p.id % CAPACITY]
   local x0, x1 = cell(clamp(p.x-50)), cell(clamp(p.x+50))
   for y: cint = cell(clamp(p.y-50)), cell(clamp(p.y+50)) do
-    local ylo, yhi = axis_bounds(p.y, y)
     for x: cint = x0, x1 do
       local bin = y*GRID+x
       local first, stop = cell_start[bin], cell_start[bin+1]
       if first == stop then continue end
-      local xlo, xhi = axis_bounds(p.x, x)
+      local box = &occupied[bin]
+      local xlo, xhi = axis_bounds(p.x,box.x0,box.x1)
+      local ylo, yhi = axis_bounds(p.y,box.y0,box.y1)
       if xlo+ylo > 50*50 then continue end
       if xhi+yhi <= 50*50 then
         span_except_self(w, first, stop, own)

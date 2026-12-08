@@ -291,15 +291,29 @@ async function connectLocation(run) {
       maxRetransmits: 0,
     });
     channel = dc;
-    const speech = pc.createDataChannel("chat-v1");
-    speech.binaryType = "arraybuffer";
-    chatChannel = speech;
-    speech.onmessage = ({ data }) => {
-      if (generation !== run || speech !== chatChannel || !(data instanceof ArrayBuffer)) return;
-      const b = new DataView(data);
-      if (b.byteLength === 2 && b.getUint8(0) === 0x88) emit("floorchaterror", b.getUint8(1));
-      else emit("floorchat", b);
-    };
+    let speechDelay = 500;
+    function openSpeech() {
+      if (generation !== run || connection !== pc || pc.signalingState === "closed") return;
+      const speech = pc.createDataChannel("chat-v1");
+      speech.binaryType = "arraybuffer";
+      chatChannel = speech;
+      speech.onopen = () => { speechDelay = 500; };
+      speech.onmessage = ({ data }) => {
+        if (generation !== run || speech !== chatChannel || !(data instanceof ArrayBuffer)) return;
+        const b = new DataView(data);
+        if (b.byteLength === 2 && b.getUint8(0) === 0x88) emit("floorchaterror", b.getUint8(1));
+        else emit("floorchat", b);
+      };
+      speech.onclose = () => {
+        if (speech !== chatChannel) return;
+        chatChannel = null;
+        if (pc.connectionState === "connected") {
+          setTimeout(openSpeech, speechDelay);
+          speechDelay = Math.min(10000, speechDelay * 2);
+        }
+      };
+    }
+    openSpeech();
     lastTick = undefined;
     let ready = false;
     const timeout = setTimeout(() => {
