@@ -59,22 +59,46 @@ static inline void copy_wire_rows(uint8_t *dst, const uint8_t *src, int rows) {
     }
 }
 
-/* Compact a visibility mask into adjacent complete wire records. Both
- * backing arrays have an extra row, permitting a 16-byte overlapping copy
- * for each selected 13-byte record. Only the first count * 13 bytes are emitted. */
-static inline int gather_wire_rows(uint8_t *dst, const uint8_t *src, uint32_t mask) {
-    int count = 0;
-    while (mask) {
-        unsigned index = (unsigned)__builtin_ctz(mask);
-        memcpy(dst + (size_t)count * 13, src + (size_t)index * 13, 16);
-        ++count;
-        mask &= mask - 1;
-    }
-    return count;
-}
+/* Negative starts encode a sparse 32-row mask at the complemented offset.
+ * A cursor survives packet boundaries; complete runs go straight from the
+ * authoritative row buffer to the destination's final UDP payload. */
+typedef struct { int start; uint32_t selection; } RowSpan;
+typedef struct { int index, skip; uint32_t rest; } RowCursor;
 
+static inline void write_spans(uint8_t *dst, const uint8_t *rows,
+                               const RowSpan *spans, RowCursor *cursor, int needed) {
+    while (needed > 0) {
+        RowSpan span = spans[cursor->index];
+        int n;
+        if (span.start >= 0) {
+            int available = (int)span.selection - cursor->skip;
+            n = available < needed ? available : needed;
+            copy_wire_rows(dst, rows + (size_t)(span.start + cursor->skip) * 13, n);
+            cursor->skip += n;
+            if (cursor->skip == (int)span.selection) {
+                ++cursor->index;
+                cursor->skip = 0;
+            }
+        } else {
+            uint32_t mask = cursor->rest ? cursor->rest : span.selection;
+            const uint8_t *base = rows + (size_t)(~span.start) * 13;
+            n = 0;
+            do {
+                unsigned bit = __builtin_ctz(mask);
+                mask &= mask - 1;
+                memcpy(dst + (size_t)n * 13, base + (size_t)bit * 13, 13);
+                ++n;
+            } while (mask && n < needed);
+            cursor->rest = mask;
+            if (!mask) ++cursor->index;
+        }
+        dst += (size_t)n * 13;
+        needed -= n;
+    }
+}
 typedef void (*PortJob)(int worker, int port);
 void net_fanout(PortJob job, int online);
+void net_tick_start(uint64_t deadline);
 void net_flush_port(int port);
 uint64_t net_cookie(int port, uint64_t peer, uint64_t nonce, uint64_t epoch);
 uint64_t net_now(void);

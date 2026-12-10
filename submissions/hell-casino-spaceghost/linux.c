@@ -35,6 +35,7 @@ typedef struct TxBlock {
     WireSegment parts[ARENA_PARTS];
     Delivery clients[CLIENTS];
     int count, cursor, bytes, port;
+    uint64_t scheduled_ns, final_ready_ns;
     struct TxBlock *next;
 } TxBlock;
 typedef struct {
@@ -67,6 +68,14 @@ static unsigned generation;
 static int worker_count, outstanding, worker_ids[PORTS];
 static atomic_int next_port;
 static PortJob port_job;
+/* Fanout publishes this tick's deadline to its workers. Senders use the
+ * copy in their own block, including when it crosses a tick boundary. */
+static uint64_t tick_deadline;
+
+void net_tick_start(uint64_t deadline) {
+    tick_deadline = deadline;
+    capacity_peak(&tick_start_lag, deadline, net_now());
+}
 
 static void claim_ports(int worker) {
     int port;
@@ -282,11 +291,17 @@ static void pack_messages(int port, uint64_t peer, WireSegment *parts, int count
 
 static void send_block(TxBlock *block) {
     int port = block->port;
+    if (block->scheduled_ns)
+        capacity_peak(&final_queue_wait, block->final_ready_ns, net_now());
     for (int i = 0; i < block->count; ++i) {
         Delivery *d = &block->clients[i];
         pack_messages(port, d->peer, &block->parts[d->first], d->count);
     }
     flush_messages(port);
+    if (block->scheduled_ns) {
+        capacity_peak(&final_flush_lag, block->scheduled_ns, net_now());
+        block->scheduled_ns = 0;
+    }
     block->bytes = block->cursor = block->count = 0;
 }
 
@@ -324,7 +339,7 @@ static void start_senders(void) {
     async_started = 1;
 }
 
-void net_flush_port(int port) {
+static void flush_block(int port) {
     PortQueue *q = &tx[port];
     TxBlock *block = q->current;
     if (!block || !block->count) return;
@@ -340,12 +355,22 @@ void net_flush_port(int port) {
     pthread_mutex_unlock(&s->lock);
 }
 
+void net_flush_port(int port) {
+    TxBlock *block = tx[port].current;
+    if (block && block->count && tick_deadline) {
+        block->scheduled_ns = tick_deadline;
+        block->final_ready_ns = net_now();
+        capacity_peak(&final_ready_lag, tick_deadline, block->final_ready_ns);
+    }
+    flush_block(port);
+}
+
 static TxBlock *reserve_block(int port, int space) {
     PortQueue *q = &tx[port];
     if (q->current && (q->current->cursor + space > ARENA_PARTS ||
                        q->current->bytes + space * MTU > (int)sizeof q->current->payload ||
                        q->current->count == CLIENTS))
-        net_flush_port(port);
+        flush_block(port);
     if (!q->current) {
         Sender *s = q->sender;
         pthread_mutex_lock(&s->lock);

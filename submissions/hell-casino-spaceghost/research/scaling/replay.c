@@ -13,6 +13,8 @@
 #include "guest.h"
 
 static Guest *guests;
+static FILE *position_trace;
+static float (*positions)[2];
 static unsigned count, warm, sample, step, base, cursor[16], joined_limit;
 static uint64_t start, cpu_start, wall_start, *elapsed, *compute, io_time[16], reading;
 typedef struct {
@@ -143,6 +145,12 @@ __attribute__((constructor)) static void init(void) {
     if (!count || count > 65000 || !sample || warm < 1)
         abort();
     guests = calloc(count, sizeof *guests);
+    const char *trace_path = getenv("CROWD_POSITION_TRACE");
+    if (trace_path) {
+        position_trace = fopen(trace_path, "wb");
+        positions = calloc(count, sizeof *positions);
+        if (!position_trace || !positions) abort();
+    }
     if (setting("AUDIT", 0)) {
         if (count > 512)
             abort();
@@ -331,6 +339,20 @@ static uint64_t process_ns(void) {
         abort();
     return (uint64_t)ts.tv_sec * UINT64_C(1000000000) + (uint64_t)ts.tv_nsec;
 }
+
+/* Capture self positions after every client has completed the same tick.
+ * The density census takes no input from the emitted visibility lists. */
+static void record_positions(void) {
+    for (unsigned i = 0; i < count; ++i) {
+        if (guests[i].stage != 3 || guests[i].last_tick != guests[0].last_tick)
+            abort();
+        positions[i][0] = guests[i].x;
+        positions[i][1] = guests[i].y;
+    }
+    if (fwrite(positions, sizeof *positions, count, position_trace) != count)
+        abort();
+}
+
 int clock_nanosleep(clockid_t clk, int flags, const struct timespec *abs, struct timespec *rem) {
     (void)clk;
     (void)flags;
@@ -343,11 +365,13 @@ int clock_nanosleep(clockid_t clk, int flags, const struct timespec *abs, struct
         io_time[p] = 0;
     }
     if (step >= warm) {
+        if (position_trace) record_positions();
         record_rate();
         elapsed[step - warm] = work;
         compute[step - warm] = sink + reading;
     }
     if (++step == warm + sample) {
+        if (position_trace && fclose(position_trace)) abort();
         double cpu_ms_per_tick = (process_ns() - cpu_start) / (1e6 * sample);
         uint64_t bytes = 0, ends = 0, gaps = 0, partial = 0, errors = 0, records = 0, uses = 0,
                  late = 0, sum = 0;
