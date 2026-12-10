@@ -396,15 +396,9 @@ void net_wait(uint64_t deadline) {
 }
 
 float get_float(const uint8_t *bytes) {
-    uint32_t bits = (uint32_t)bytes[0] | (uint32_t)bytes[1] << 8 |
-        (uint32_t)bytes[2] << 16 | (uint32_t)bytes[3] << 24;
-    float value;
-    memcpy(&value, &bits, sizeof value);
-    return value;
+    return wire_read_float(bytes);
 }
 
 void put_float(uint8_t *bytes, float value) {
-    uint32_t bits;
-    memcpy(&bits, &value, sizeof bits);
-    for (int i = 0; i < 4; ++i) bytes[i] = bits >> (8 * i);
+    wire_write_float(bytes, value);
 }

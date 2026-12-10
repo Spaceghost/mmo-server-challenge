@@ -25,8 +25,8 @@ local function net_cookie(port: cint, peer: uint64, nonce: uint64, epoch: uint64
 local function world_seed(): uint64 <cimport, nodecl> end
 local function net_now(): uint64 <cimport, nodecl> end
 local function net_wait(deadline: uint64) <cimport, nodecl> end
-local function get_float(bytes: Bytes): float32 <cimport, nodecl> end
-local function put_float(bytes: Bytes, value: float32) <cimport, nodecl> end
+local function get_float(bytes: Bytes): float32 <cimport'wire_read_float', nodecl> end
+local function put_float(bytes: Bytes, value: float32) <cimport'wire_write_float', nodecl> end
 local function malloc(size: csize): pointer <cimport, nodecl> end
 local function realloc(mem: pointer, size: csize): pointer <cimport, nodecl> end
 local function free(mem: pointer) <cimport, nodecl> end
@@ -34,35 +34,45 @@ local function memcpy(dst: pointer, src: pointer, size: csize): pointer <cimport
 local function sqrtf(n: float32): float32 <cimport, nodecl> end
 local function isfinite(n: float32): boolean <cimport, nodecl> end
 local function first_set_bit(bits: uint32): cint <cimport, nodecl> end
+local function copy_wire_rows(dst: Bytes, src: Bytes, rows: cint) <cimport, nodecl> end
 local function cos(n: float64): float64 <cimport, nodecl> end
 local function sin(n: float64): float64 <cimport, nodecl> end
 local function exit(code: cint) <cimport, nodecl> end
 
 local chat = require 'chat'
 local CAPACITY <comptime> = 65536
-local GRID <comptime> = 313  -- 32-unit cells cover both endpoints of [0,10000].
+local GAME_CELL_SIZE <comptime> = 32
+local CELL_SIZE <comptime> = 2 * GAME_CELL_SIZE
+local SUBDIVISIONS <comptime> = 4
+local SUBCELL_SIZE <comptime> = CELL_SIZE // SUBDIVISIONS
+local SUBCELLS <comptime> = SUBDIVISIONS * SUBDIVISIONS
+local GAME_GRID <comptime> = 10000 // GAME_CELL_SIZE + 1
+local GRID <comptime> = 10000 // CELL_SIZE + 1
 local REL_QUEUE <comptime> = 64
 local REORDER <comptime> = 32
 local TICK_NS <comptime> = 50000000
 local REL_MAX <comptime> = 1300
 
 local Chunk = @record{size: cint, last: uint32, bytes: [REL_MAX]uint8}
+-- Large reliable buffers live in the session slot. Fan-out can read the
+-- frequently used player fields without walking those buffers every tick.
+local SessionStorage = @record{
+  staged: [REL_MAX]uint8, outgoing: [REL_QUEUE]*Chunk, ahead: [REORDER]*Chunk,
+  passage: voyage.Passage, supper: widow.Run, wallet: game.Wallet
+}
+local session_storage: [CAPACITY]SessionStorage
 local Player = @record{
-  id: uint32, peer: uint64, port: cint, nonce: uint64, heard: uint32,
-  joined: boolean, closing: boolean, move_seq: uint32, hello_due: uint32,
+  id: uint32, port: cint, peer: uint64,
   x: float32, y: float32, dx: float32, dy: float32,
-  used: boolean, last_use: uint32, balance: uint64, wallet: game.Wallet, command: uint32, table_slot: cint, queue_mode: uint8, queue_kind: uint8, circuit: cint,
-  passage: voyage.Passage,
-  supper: widow.Run,
-  popped: boolean, hit: boolean, last_pop: uint32, last_hit: uint32,
-  pop_from: uint32, pop_to: uint32,
-  aimed: boolean, aim_id: uint32, aim_tick: uint32,
-  name: [16]uint8, name_len: cint,
   incoming: uint32, acked: uint32, next_out: uint32, sent: uint32,
-  staged: [REL_MAX]uint8, staged_size: cint,
-  outgoing: [REL_QUEUE]*Chunk, ahead: [REORDER]*Chunk,
+  move_seq: uint32, born: uint32, survey_tick: uint32, staged_size: cint,
   visible: *[0]uint32, visible_size: cint, visible_capacity: cint,
-  born: uint32, survey_tick: uint32
+  pop_from: uint32, pop_to: uint32, heard: uint32, hello_due: uint32,
+  nonce: uint64, storage: *SessionStorage, joined: boolean, closing: boolean,
+  used: boolean, last_use: uint32, balance: uint64, command: uint32, table_slot: cint,
+  queue_mode: uint8, queue_kind: uint8, circuit: cint,
+  popped: boolean, hit: boolean, last_pop: uint32, last_hit: uint32,
+  aimed: boolean, aim_id: uint32, aim_tick: uint32, name: [16]uint8, name_len: cint
 }
 local WireSegment: type <cimport, nodecl> = @record{size: cint, bytes: Bytes}
 local Segment = @WireSegment
@@ -99,12 +109,15 @@ local ordered_previous: Coordinates
 local cell_start: [GRID * GRID + 1]cint
 local Bounds = @record{x0: float32, x1: float32, y0: float32, y1: float32}
 local occupied: [GRID * GRID]Bounds
+local previous_occupied: [GRID * GRID]Bounds
 -- The prefix index maps any horizontal interval to its nonempty cells.
 -- Each run carries the row range and the bounds needed by both visibility passes.
-local CellRun = @record{first: cint, stop: cint, bin: cint, bounds: Bounds}
+local CellRun = @record{first: cint, stop: cint, bin: cint, bounds: Bounds, previous_bounds: Bounds}
 local run_start: [GRID * GRID + 1]cint
 local cell_runs: [CAPACITY]CellRun
-local player_cell: [CAPACITY]cint
+local subcell_end: [GRID * GRID * SUBCELLS]cint
+local player_subcell: [CAPACITY]cint
+local active_order: [CAPACITY]cint
 local fresh_head: [GRID * GRID]cint
 local fresh_next: [CAPACITY]cint
 local fresh_bins: [CAPACITY]cint
@@ -149,19 +162,8 @@ local waiting: [2][2][4]uint32
 local wait_count: [2][2]uint8
 local hotspot_x, hotspot_y: float64
 
-local function read_le(b: Bytes, size: cint): uint64
-  local value: uint64 = 0
-  for i: cint = 0, size - 1 do
-    value = value | (uint64(b[i]) << (8 * i))
-  end
-  return value
-end
-
-local function write_le(b: Bytes, value: uint64, size: cint)
-  for i: cint = 0, size - 1 do
-    b[i] = uint8(value >> (8 * i))
-  end
-end
+local function read_le(b: Bytes, size: cint): uint64 <cimport'wire_read_le', nodecl> end
+local function write_le(b: Bytes, value: uint64, size: cint) <cimport'wire_write_le', nodecl> end
 
 local function frame(b: Bytes, op: uint8, payload: cint)
   write_le(b, uint64(payload + 1), 2)
@@ -224,8 +226,8 @@ local function commit_reliable(p: *Player)
   if chunk == nilptr then p.closing = true; return end
   chunk.size = p.staged_size
   chunk.last = 0xffffffff_u32
-  memcpy(Bytes(&chunk.bytes[0]), Bytes(&p.staged[0]), csize(chunk.size))
-  p.outgoing[p.next_out % REL_QUEUE] = chunk
+  memcpy(Bytes(&chunk.bytes[0]), Bytes(&p.storage.staged[0]), csize(chunk.size))
+  p.storage.outgoing[p.next_out % REL_QUEUE] = chunk
   p.next_out = p.next_out + 1
   p.staged_size = 0
 end
@@ -233,7 +235,7 @@ end
 local function queue(p: *Player, op: uint8, payload: cint): Bytes
   if p.staged_size + payload + 3 > REL_MAX then commit_reliable(p) end
   if p.closing then return nilptr end
-  local out = Bytes(&p.staged[p.staged_size])
+  local out = Bytes(&p.storage.staged[p.staged_size])
   frame(out, op, payload)
   p.staged_size = p.staged_size + payload + 3
   return Bytes(&out[3])
@@ -255,7 +257,7 @@ end
 
 local function wallet_update(p: *Player)
   local b = queue(p, 0xA1, 4)
-  if b ~= nilptr then write_le(b, p.wallet.chips, 4) end
+  if b ~= nilptr then write_le(b, p.storage.wallet.chips, 4) end
 end
 
 local function live_player(id: uint32): *Player
@@ -266,11 +268,11 @@ local function live_player(id: uint32): *Player
 end
 
 local function on_promenade(p: *Player): boolean
-  return p.table_slot == 0 and p.circuit == 0 and not widow.seated(&p.supper)
+  return p.table_slot == 0 and p.circuit == 0 and not widow.seated(&p.storage.supper)
 end
 
 local function supper_snapshot(p: *Player)
-  local r = &p.supper
+  local r = &p.storage.supper
   local out = queue(p, 0xA9, 64)
   if out == nilptr then return end
   write_le(out, r.rev, 4)
@@ -288,7 +290,7 @@ local function supper_snapshot(p: *Player)
     if i < out[12] then out[16+i] = r.guest.cards[i] end
     if i < out[13] then out[28+i] = r.house.cards[i] end
   end
-  write_le(Bytes(&out[40]), p.wallet.chips, 4)
+  write_le(Bytes(&out[40]), p.storage.wallet.chips, 4)
   local occupied = supper_chairs
   if occupied > 65535 then occupied = 65535 end
   write_le(Bytes(&out[44]), occupied, 2)
@@ -298,19 +300,19 @@ local function supper_snapshot(p: *Player)
 end
 
 local function supper_command(p: *Player, b: Bytes)
-  local r = &p.supper
+  local r = &p.storage.supper
   local revision = uint32(read_le(b, 4))
   local action = b[4]
   if action == 0 then
-    if r.rev == revision and on_promenade(p) and p.queue_mode == 0 and p.wallet.chips >= 5 then
+    if r.rev == revision and on_promenade(p) and p.queue_mode == 0 and p.storage.wallet.chips >= 5 then
       widow.start(r, uint32(random64(&casino_rng)))
-      p.wallet.chips = p.wallet.chips - 5
+      p.storage.wallet.chips = p.storage.wallet.chips - 5
       supper_chairs = supper_chairs + 1
     end
   elseif widow.play(r, revision, action, b[5]) and not widow.seated(r) then
     supper_chairs = supper_chairs - 1
     if r.phase == 4 then
-      game.credit(&p.wallet, r.purse)
+      game.credit(&p.storage.wallet, r.purse)
       if r.round == 3 and r.result == 1 then
         last_winner_n = uint8(p.name_len)
         memcpy(&last_winner[0], &p.name[0], p.name_len)
@@ -380,7 +382,7 @@ local function table_status(p: *Player, code: uint8, kind: uint8, count: uint8, 
   local b=queue(p,0xA3,8)
   if b==nilptr then return end
   b[0],b[1],b[2],b[3]=code,kind,count,cap
-  write_le(Bytes(&b[4]),p.wallet.chips,4)
+  write_le(Bytes(&b[4]),p.storage.wallet.chips,4)
 end
 
 -- One private 56-byte snapshot per seat per decision. 255 means hidden card.
@@ -421,7 +423,7 @@ local function table_state(slot: cint)
         b[44]=0; if t.circuit>0 then b[44]=1+t.leg//2 end
         b[45]=uint8(me.rank//759375); b[46]=uint8(foe.rank//759375)
         b[47]=bit_value(m.folded)
-        write_le(Bytes(&b[48]),m.players[1-who],4);write_le(Bytes(&b[52]),p.wallet.chips,4)
+        write_le(Bytes(&b[48]),m.players[1-who],4);write_le(Bytes(&b[52]),p.storage.wallet.chips,4)
       end
     end
   end
@@ -430,7 +432,7 @@ end
 local function passage_state(p:*Player)
   local b=queue(p,0xA7,10)
   if b==nilptr then return end
-  local v=&p.passage
+  local v=&p.storage.passage
   write_le(b,v.rev,4)
   b[4],b[5],b[6],b[7],b[8],b[9]=v.phase,v.open,v.seen,v.seals,v.oil,v.favor
 end
@@ -456,8 +458,8 @@ local function seat(kind:uint8, a:uint32, b:uint32, circuit:cint, leg:uint8)
   end
   if b==0 then
     local passenger=live_player(a)
-    if passenger~=nilptr and passenger.passage.phase==3 then
-      local favor=voyage.redeem(&passenger.passage)
+    if passenger~=nilptr and passenger.storage.passage.phase==3 then
+      local favor=voyage.redeem(&passenger.storage.passage)
       if favor==1 then t.m.sides[0].structures[1]=t.m.sides[0].structures[1]+2
       else t.m.sides[0].perk=1 end
       passage_state(passenger)
@@ -479,7 +481,7 @@ end
 local function prize(circuit:cint,id:uint32)
   local p=live_player(id)
   if p~=nilptr then
-    p.circuit,p.queue_mode=0,0; game.credit(&p.wallet,100)
+    p.circuit,p.queue_mode=0,0; game.credit(&p.storage.wallet,100)
     table_status(p,6,rings[circuit-1].kind,0,4)
   end
   available_rings[ring_free]=circuit-1;ring_free=ring_free+1
@@ -503,7 +505,7 @@ local function finish(slot:cint)
   for who:uint8=0,1 do
     local p=live_player(m.players[who])
     if p~=nilptr then
-      if circuit==0 then game.credit(&p.wallet,m.sides[who].chips);wallet_update(p)
+      if circuit==0 then game.credit(&p.storage.wallet,m.sides[who].chips);wallet_update(p)
       elseif who~=m.winner then p.circuit=0;p.queue_mode=0;table_status(p,5,m.kind,0,4) end
     end
   end
@@ -551,11 +553,11 @@ local function leave_tables(p:*Player)
   end
 end
 local function book(p:*Player,kind:uint8,mode:uint8)
-  if kind>1 or not on_promenade(p) or p.queue_mode~=0 or p.wallet.chips<25 then
+  if kind>1 or not on_promenade(p) or p.queue_mode~=0 or p.storage.wallet.chips<25 then
     table_status(p,7,kind,0,0);return
   end
   if mode==0 then
-    p.wallet.chips=p.wallet.chips-25;wallet_update(p);seat(kind,p.id,0,0,0);return
+    p.storage.wallet.chips=p.storage.wallet.chips-25;wallet_update(p);seat(kind,p.id,0,0,0);return
   end
   local q=&waiting[kind][mode-1];local n=wait_count[kind][mode-1]
   q[n]=p.id;n=n+1;wait_count[kind][mode-1]=n;p.queue_mode=mode;p.queue_kind=kind
@@ -568,7 +570,7 @@ local function book(p:*Player,kind:uint8,mode:uint8)
       wait_count[kind][mode-1]=0;return
     end
   end
-  for i:cint=0,cint(n)-1 do local member=live_player(q[i]);member.wallet.chips=member.wallet.chips-25;wallet_update(member) end
+  for i:cint=0,cint(n)-1 do local member=live_player(q[i]);member.storage.wallet.chips=member.storage.wallet.chips-25;wallet_update(member) end
   wait_count[kind][mode-1]=0
   if mode==1 then seat(kind,q[0],q[1],0,0);return end
   ring_free=ring_free-1; local idx=available_rings[ring_free]
@@ -617,7 +619,23 @@ local function clamp(x: float32): float32
 end
 
 local function cell(x: float32): cint
-  return cint(x * (1.0_f32 / 32))
+  return cint(x * (1.0_f32 / CELL_SIZE))
+end
+
+local function game_cell(x: float32): cint
+  return cint(x * (1.0_f32 / GAME_CELL_SIZE))
+end
+
+-- Chat admission and nearest-player tie ordering use 32-unit cells. Each
+-- occupies four consecutive subcells, including at the edge of the map.
+local function game_cell_range(x: cint, y: cint): (cint, cint)
+  local bin = (y // 2) * GRID + x // 2
+  local first, stop = cell_start[bin], cell_start[bin+1]
+  if first == stop then return first, stop end
+  local quadrant = (y % 2) * 2 + x % 2
+  local start = bin * SUBCELLS + quadrant * 4
+  if quadrant < 3 then stop = subcell_end[start+4] end
+  return subcell_end[start], stop
 end
 
 -- Consult the spatial index for an ordinary USE. The sparse list owned by
@@ -625,27 +643,33 @@ end
 local function nearest_guest(p: *Player): uint32
   local best: float32 = 150*150
   local target: uint32 = 0
-  local cx, cy = cell(p.x), cell(p.y)
+  local cx, cy = game_cell(p.x), game_cell(p.y)
   -- Search the current cell first. Most crowded-floor queries finish there.
-  for ring: cint = 0, 5 do
+  for ring: cint = 0, (150 + GAME_CELL_SIZE - 1) // GAME_CELL_SIZE do
     for y: cint = cy-ring, cy+ring do
-      if y < 0 or y >= GRID then continue end
+      if y < 0 or y >= GAME_GRID then continue end
       for x: cint = cx-ring, cx+ring do
-        if x < 0 or x >= GRID or (x > cx-ring and x < cx+ring and y > cy-ring and y < cy+ring) then continue end
-        local bin = y*GRID+x
-        for i: cint = cell_start[bin], cell_start[bin+1]-1 do
+        if x < 0 or x >= GAME_GRID or (x > cx-ring and x < cx+ring and y > cy-ring and y < cy+ring) then continue end
+        local first, stop = game_cell_range(x, y)
+        local winner_order: cint = -1
+        for i: cint = first, stop-1 do
           local id = ordered_ids[i]
           local dx, dy = ordered_now.x[i]-p.x, ordered_now.y[i]-p.y
           local d = dx*dx+dy*dy
           if id ~= p.id and d <= best then
             local peer = live_player(id)
-            if peer ~= nilptr and on_promenade(peer) then best, target = d, id end
+            if peer ~= nilptr and on_promenade(peer) then
+              local order = active_order[id % CAPACITY]
+              if d < best or order > winner_order then
+                best, target, winner_order = d, id, order
+              end
+            end
           end
         end
       end
     end
-    local x0, x1 = p.x-(cx-ring)*32, (cx+ring+1)*32-p.x
-    local y0, y1 = p.y-(cy-ring)*32, (cy+ring+1)*32-p.y
+    local x0, x1 = p.x-(cx-ring)*GAME_CELL_SIZE, (cx+ring+1)*GAME_CELL_SIZE-p.x
+    local y0, y1 = p.y-(cy-ring)*GAME_CELL_SIZE, (cy+ring+1)*GAME_CELL_SIZE-p.y
     if x0*x0 >= best and x1*x1 >= best and y0*y0 >= best and y1*y1 >= best then break end
   end
   return target
@@ -664,7 +688,7 @@ local function do_use(p: *Player, seq: uint32)
   write_le(Bytes(&b[4]), outcome, 2)
   write_le(Bytes(&b[6]), p.balance, 8)
   if aimed and aim == 0xffffffff_u32 then
-    game.credit(&p.wallet, uint32(reward))
+    game.credit(&p.storage.wallet, uint32(reward))
     wallet_update(p)
   elseif on_promenade(p) then
     -- A plain v1 USE tips the nearest eligible neighbor. An explicit aim
@@ -704,7 +728,7 @@ local function join(p: *Player, name: Bytes, size: cint)
   b[16] = uint8(length)
   memcpy(Bytes(&b[17]), Bytes(&p.name[0]), csize(length))
   hotspot(p)
-  p.wallet.chips = 100
+  p.storage.wallet.chips = 100
   wallet_update(p)
 end
 
@@ -769,8 +793,8 @@ local function deliver(p: *Player, data: Bytes, size: cint): boolean
     elseif op == 0xA6 and length == 7 then
       if on_promenade(p) and p.queue_mode==0 then
         local seed:uint32=0
-        if b[4]==0 and (p.passage.phase==0 or p.passage.phase==4) then seed=uint32(random64(&casino_rng)) end
-        voyage.choose(&p.passage,uint32(read_le(b,4)),b[4],b[5],seed)
+        if b[4]==0 and (p.storage.passage.phase==0 or p.storage.passage.phase==4) then seed=uint32(random64(&casino_rng)) end
+        voyage.choose(&p.storage.passage,uint32(read_le(b,4)),b[4],b[5],seed)
       end
       passage_state(p)
     elseif op == 0xA8 and length == 7 then
@@ -789,21 +813,21 @@ local function receive_reliable(p: *Player, seq: uint32, data: Bytes, size: cint
   if seq < p.incoming or seq - p.incoming >= REORDER then return end
   if seq ~= p.incoming then
     local slot = seq % REORDER
-    if p.ahead[slot] ~= nilptr then return end
+    if p.storage.ahead[slot] ~= nilptr then return end
     local chunk = take_chunk(p.port)
     if chunk == nilptr then return end
     chunk.size = size
     memcpy(Bytes(&chunk.bytes[0]), data, csize(size))
-    p.ahead[slot] = chunk
+    p.storage.ahead[slot] = chunk
     return
   end
   if not deliver(p, data, size) then p.closing = true; return end
   p.incoming = p.incoming + 1
   while not p.closing do
     local slot = p.incoming % REORDER
-    local chunk = p.ahead[slot]
+    local chunk = p.storage.ahead[slot]
     if chunk == nilptr then break end
-    p.ahead[slot] = nilptr
+    p.storage.ahead[slot] = nilptr
     p.closing = not deliver(p, Bytes(&chunk.bytes[0]), chunk.size) or p.closing
     return_chunk(p.port, chunk)
     p.incoming = p.incoming + 1
@@ -854,6 +878,7 @@ local function on_packet(port: cint, peer: uint64, data: Bytes, size: cint, epoc
       local p = &players[slot]
       chat_limits[slot] = (@ChatLimit){}
       p.id, p.peer, p.port, p.nonce = id, peer, port, nonce
+      p.storage = &session_storage[slot]
       p.incoming, p.acked, p.next_out, p.sent = 1, 1, 1, 1
       p.heard, p.hello_due = tick, tick + 100
       active[active_count] = slot
@@ -873,8 +898,8 @@ local function on_packet(port: cint, peer: uint64, data: Bytes, size: cint, epoc
     if ack > p.sent then p.closing = true; return end
     while p.acked < ack do
       local i = p.acked % REL_QUEUE
-      return_chunk(p.port, p.outgoing[i])
-      p.outgoing[i] = nilptr
+      return_chunk(p.port, p.storage.outgoing[i])
+      p.storage.outgoing[i] = nilptr
       p.acked = p.acked + 1
     end
     local offset: cint = 21
@@ -907,18 +932,26 @@ local function remove_player(slot: cint)
     retired_count[history_index] = i+1
   end
   points[slot].id = 0
-  if widow.seated(&p.supper) then supper_chairs=supper_chairs-1 end
+  if widow.seated(&p.storage.supper) then supper_chairs=supper_chairs-1 end
   leave_tables(p)
   local bye: [5]uint8
   bye[0] = 6
   write_le(Bytes(&bye[1]), p.id, 4)
   net_send(p.port, p.peer, Bytes(&bye[0]), 5)
-  for i: cint = 0, REL_QUEUE - 1 do return_chunk(p.port, p.outgoing[i]) end
-  for i: cint = 0, REORDER - 1 do return_chunk(p.port, p.ahead[i]) end
+  for i: cint = 0, REL_QUEUE - 1 do return_chunk(p.port, p.storage.outgoing[i]) end
+  for i: cint = 0, REORDER - 1 do return_chunk(p.port, p.storage.ahead[i]) end
   free(p.visible)
+  session_storage[slot] = (@SessionStorage){}
   $p = (@Player){}
   free_slots[free_count] = slot
   free_count = free_count + 1
+end
+
+local function expand_bounds(box: *Bounds, x: float32, y: float32)
+  if x < box.x0 then box.x0 = x end
+  if x > box.x1 then box.x1 = x end
+  if y < box.y0 then box.y0 = y end
+  if y > box.y1 then box.y1 = y end
 end
 
 local function move_and_index()
@@ -929,9 +962,11 @@ local function move_and_index()
   end
   for port: cint = 0, 15 do port_head[port] = -1 end
   if active_count == 0 then return end
+  local previous = &history[(history_index+1)%5] -- four ticks behind this sample
   for i: cint = 0, fresh_bins_count-1 do fresh_head[fresh_bins[i]] = 0 end
   fresh_bins_count = 0
   for bin: cint = 0, GRID * GRID - 1 do cell_start[bin] = 0 end
+  for k: cint = 0, GRID * GRID * SUBCELLS - 1 do subcell_end[k] = 0 end
   local i: cint = 0
   while i < active_count do
     local slot = active[i]
@@ -947,15 +982,26 @@ local function move_and_index()
         local bin = cell(p.y) * GRID + cell(p.x)
         points[slot] = (@Point){id=p.id, x=p.x, y=p.y}
         history[history_index][slot] = points[slot]
-        player_cell[slot] = bin
-        local bounds = &occupied[bin]
+        local sx = cint(p.x * (1.0_f32 / SUBCELL_SIZE)) % SUBDIVISIONS
+        local sy = cint(p.y * (1.0_f32 / SUBCELL_SIZE)) % SUBDIVISIONS
+        -- Keep each 32-unit gameplay cell contiguous within its enclosing cell.
+        local quadrant = (sy // 2) * 2 + sx // 2
+        local subcell = bin * SUBCELLS + quadrant * 4 + (sy % 2) * 2 + sx % 2
+        active_order[slot] = i
+        player_subcell[slot] = subcell
+        subcell_end[subcell] = subcell_end[subcell] + 1
+
+        -- Arrivals are announced through fresh_head. Their current coordinates
+        -- keep the old bounding box conservative alongside returning players.
+        local old = &previous[slot]
+        local ox, oy = p.x, p.y
+        if old.id == p.id then ox, oy = old.x, old.y end
         if cell_start[bin] == 0 then
-          bounds.x0, bounds.x1, bounds.y0, bounds.y1 = p.x, p.x, p.y, p.y
+          occupied[bin] = (@Bounds){x0=p.x, x1=p.x, y0=p.y, y1=p.y}
+          previous_occupied[bin] = (@Bounds){x0=ox, x1=ox, y0=oy, y1=oy}
         else
-          if p.x < bounds.x0 then bounds.x0 = p.x end
-          if p.x > bounds.x1 then bounds.x1 = p.x end
-          if p.y < bounds.y0 then bounds.y0 = p.y end
-          if p.y > bounds.y1 then bounds.y1 = p.y end
+          expand_bounds(&occupied[bin], p.x, p.y)
+          expand_bounds(&previous_occupied[bin], ox, oy)
         end
         cell_start[bin] = cell_start[bin] + 1
         if tick - p.born < 4 then
@@ -969,28 +1015,30 @@ local function move_and_index()
       i = i + 1
     end
   end
-  -- Inclusive ends become the next tick's immutable starts as we fill
-  -- backwards. Reversing the dense input preserves the order within a cell.
+  -- Within each cell, adjacent 16-unit subcells give edge selections longer
+  -- contiguous wire runs. Keep the coarse ranges for queries and chat.
   local total, runs: cint = 0, 0
-  for bin: cint = 0, GRID*GRID-1 do
+  for bin: cint = 0, GRID * GRID - 1 do
     local count = cell_start[bin]
-    run_start[bin] = runs
+    run_start[bin], cell_start[bin] = runs, total
     if count > 0 then
-      cell_runs[runs] = (@CellRun){first=total, stop=total+count, bin=bin, bounds=occupied[bin]}
-      runs = runs+1
+      cell_runs[runs] = (@CellRun){first=total, stop=total+count, bin=bin,
+                                   bounds=occupied[bin], previous_bounds=previous_occupied[bin]}
+      runs = runs + 1
+      for k: cint = bin * SUBCELLS, (bin + 1) * SUBCELLS - 1 do
+        total = total + subcell_end[k]
+        subcell_end[k] = total
+      end
     end
-    total = total+count
-    cell_start[bin] = total
   end
   cell_start[GRID*GRID] = total
   run_start[GRID*GRID] = runs
-  local previous = &history[(history_index+1)%5] -- four ticks behind this sample
   for j: cint = active_count-1, 0, -1 do
     local slot = active[j]
     if points[slot].id ~= 0 then
-      local bin = player_cell[slot]
-      local index = cell_start[bin]-1
-      cell_start[bin] = index
+      local subcell = player_subcell[slot]
+      local index = subcell_end[subcell]-1
+      subcell_end[subcell] = index
       order_index[slot] = index
       ordered_ids[index] = points[slot].id
       ordered_now.x[index], ordered_now.y[index] = points[slot].x, points[slot].y
@@ -1053,20 +1101,28 @@ local function dispatch_chat()
         if q ~= nilptr and q.table_slot == msg.seat then chat_to(q,p,msg) end
       end
     elseif on_promenade(p) then
-      local x0, x1 = cell(clamp(p.x-150)), cell(clamp(p.x+150))
-      local y0, y1 = cell(clamp(p.y-150)), cell(clamp(p.y+150))
+      local x0, x1 = game_cell(clamp(p.x-150)), game_cell(clamp(p.x+150))
+      local y0, y1 = game_cell(clamp(p.y-150)), game_cell(clamp(p.y+150))
       local visits: cint = 0
-      for y: cint = y0, y1 do visits = visits+cell_start[y*GRID+x1+1]-cell_start[y*GRID+x0] end
+      for y: cint = y0, y1 do
+        for x: cint = x0, x1 do
+          local first, stop = game_cell_range(x, y)
+          visits = visits + stop - first
+        end
+      end
       if visits > remaining then chat_error(p,4); continue end
       remaining = remaining-visits
       local sx, sy = salon_axis(p.x), salon_axis(p.y)
       for y: cint = y0, y1 do
-        for i: cint = cell_start[y*GRID+x0], cell_start[y*GRID+x1+1]-1 do
-          local x, y = ordered_now.x[i], ordered_now.y[i]
-          local dx, dy = x-p.x, y-p.y
-          if dx*dx+dy*dy <= 150*150 and salon_axis(x)==sx and salon_axis(y)==sy then
-            local q = &players[ordered_ids[i]%CAPACITY]
-            if on_promenade(q) then chat_to(q,p,msg) end
+        for x: cint = x0, x1 do
+          local first, stop = game_cell_range(x, y)
+          for i: cint = first, stop-1 do
+            local px, py = ordered_now.x[i], ordered_now.y[i]
+            local dx, dy = px-p.x, py-p.y
+            if dx*dx+dy*dy <= 150*150 and salon_axis(px)==sx and salon_axis(py)==sy then
+              local q = &players[ordered_ids[i]%CAPACITY]
+              if on_promenade(q) then chat_to(q,p,msg) end
+            end
           end
         end
       end
@@ -1258,6 +1314,9 @@ local function survey(w: *Fanout, p: *Player)
   local safe: float32 = 149-5*age
   local possible: float32 = 151+5*age
   local safe2, possible2 = safe*safe, possible*possible
+  -- For a full four-tick survey the bounds use the actual old coordinates
+  -- of the subjects in each current cell. Other ages use the movement bound.
+  if age == 4 then safe2, possible2 = 150*150, 150*150 end
   local own = order_index[own_slot]
   local x0, x1 = cell(clamp(p.x-reach)), cell(clamp(p.x+reach))
   for y: cint = cell(clamp(p.y-reach)), cell(clamp(p.y+reach)) do
@@ -1269,8 +1328,10 @@ local function survey(w: *Fanout, p: *Player)
       local xlo, xhi = axis_bounds(p.x,box.x0,box.x1)
       local ylo, yhi = axis_bounds(p.y,box.y0,box.y1)
       if xlo+ylo > reach*reach then continue end
-      local pxlo, pxhi = axis_bounds(center.x,box.x0,box.x1)
-      local pylo, pyhi = axis_bounds(center.y,box.y0,box.y1)
+      local old_box = box
+      if age == 4 then old_box = &group.previous_bounds end
+      local pxlo, pxhi = axis_bounds(center.x,old_box.x0,old_box.x1)
+      local pylo, pyhi = axis_bounds(center.y,old_box.y0,old_box.y1)
       if xlo+ylo > 150*150 and (first_view or pxlo+pylo > possible2) then continue end
       -- Everyone in this cell fits inside both survey circles even after
       -- travel. Copy all rows and inspect only subjects born between surveys.
@@ -1398,7 +1459,7 @@ local function emit_reliable(w: *Fanout, p: *Player): *Segment
   -- that refers to it. Every full 64-chunk queue fits in four retry budgets.
   local retry_budget: cint = 24*1024
   for seq: uint32 = p.acked, p.next_out - 1 do
-    local chunk = p.outgoing[seq % REL_QUEUE]
+    local chunk = p.storage.outgoing[seq % REL_QUEUE]
     local fresh = seq >= p.sent
     if fresh or (tick-chunk.last >= 5 and chunk.size+6 <= retry_budget) then
       if not fresh then retry_budget = retry_budget-chunk.size-6 end
@@ -1437,7 +1498,7 @@ local function emit_state(w: *Fanout, s: *Segment): *Segment
       local first = run.first + offset
       local take = run.stop - first
       if take > count-filled then take = count-filled end
-      memcpy(&header[9+13*filled], &ordered_rows[first][0], csize(take)*13)
+      copy_wire_rows(&header[9+13*filled], &ordered_rows[first][0], take)
       filled = filled + take
       if first + take == run.stop then r, offset = r+1, 0 else offset = offset+take end
     end

@@ -19,6 +19,9 @@ typedef struct {
     unsigned chasing, last_use, move_epoch, speaks, next_chat, pending_chat;
     uint64_t chat_attempts, chat_lines, chat_echoes, chat_rejects;
     uint64_t ends, gaps, partial, bytes, records, results, errors;
+#ifdef CROWD_STATE_DIGEST
+    uint64_t state_sum, state_xor;
+#endif
     uint64_t seen[4];
     uint32_t assembling;
     unsigned segments, parts;
@@ -46,6 +49,27 @@ static uint32_t u32(const uint8_t *p) {
     memcpy(&v, p, 4);
     return le32toh(v);
 }
+#ifdef CROWD_STATE_DIGEST
+/* Compare delivered records across spatial orderings. The viewer and tick
+ * are part of each record's key, so moving a record changes the digest. */
+static uint64_t mix_state(uint64_t value) {
+    value ^= value >> 30;
+    value *= UINT64_C(0xbf58476d1ce4e5b9);
+    value ^= value >> 27;
+    value *= UINT64_C(0x94d049bb133111eb);
+    return value ^ (value >> 31);
+}
+static void digest_state(Guest *g, uint32_t tick, const uint8_t *rows, unsigned count) {
+    uint64_t key = mix_state((uint64_t)g->index << 32 | tick);
+    for (unsigned i = 0; i < count; ++i, rows += 13) {
+        uint64_t id_x = (uint64_t)u32(rows + 4) << 32 | u32(rows);
+        uint64_t flags_y = (uint64_t)rows[12] << 32 | u32(rows + 8);
+        uint64_t hash = mix_state(mix_state(key ^ id_x) ^ flags_y);
+        g->state_sum += hash;
+        g->state_xor ^= hash;
+    }
+}
+#endif
 static float f32(const uint8_t *p) {
     float v;
     uint32_t bits = u32(p);
@@ -182,8 +206,13 @@ static void guest_frames(Guest *g, const uint8_t *p, unsigned n, int measured, u
         case 0x82:
             if (len < 7 || len != 7u + 13u * u16(b + 4) || u32(b) != tick)
                 ++g->errors;
-            else if (measured)
-                g->records += u16(b + 4);
+            else if (measured) {
+                unsigned count = u16(b + 4);
+                g->records += count;
+#ifdef CROWD_STATE_DIGEST
+                digest_state(g, tick, b + 6, count);
+#endif
+            }
             break;
         case 0xab:
             if (len < 9 || b[0] != 0 || !b[5] || b[5] > 16 ||

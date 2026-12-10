@@ -1,4 +1,358 @@
 {
+  "fixed_20000_efficiency": {
+    "official_benchmark": {
+      "sha": "13822c0cee5edd46abb11368df0fb1aff84880f6",
+      "seed": 594494449,
+      "score": 20500,
+      "ramp": 21500,
+      "status": "done",
+      "comment": "https://github.com/arjaythedev/mmo-server-challenge/pull/3#issuecomment-7577537204",
+      "holds": {
+        "20500": {
+          "verdict": "pass",
+          "valid": true,
+          "score": 20500,
+          "jitter_p95_ms": 45,
+          "jitter_p99_ms": 99,
+          "failures": [],
+          "missed_ticks": 3294,
+          "drops": 0,
+          "visibility": 0.9999838762549595,
+          "loadgen_stalls": 0,
+          "referee_received_bytes": 555773226095,
+          "referee_received_datagrams": 491847571,
+          "bytes_per_player_s_tiebreak": 64830
+        },
+        "21500": {
+          "verdict": "fail",
+          "valid": true,
+          "score": 0,
+          "jitter_p95_ms": 891,
+          "jitter_p99_ms": 1440,
+          "failures": [
+            "tick p95 891ms",
+            "tick p99 1440ms"
+          ],
+          "missed_ticks": 15552,
+          "drops": 0,
+          "visibility": 0.9999127386947505,
+          "loadgen_stalls": 0,
+          "referee_received_bytes": 610140267816,
+          "referee_received_datagrams": 533699339,
+          "bytes_per_player_s_tiebreak": 66454
+        }
+      },
+      "server_ena_exceeded_deltas": {
+        "bw_in_allowance_exceeded": 0,
+        "bw_out_allowance_exceeded": 31908120,
+        "pps_allowance_exceeded": 152814,
+        "conntrack_allowance_exceeded": 0,
+        "linklocal_allowance_exceeded": 0
+      }
+    },
+    "peer": {
+      "pull": 6,
+      "examined_head": "62f95de200afe512f8bc118b8d4375183c0cf263",
+      "official_commit": "1adb7e4",
+      "official_hold_players": 18000,
+      "p99_ms": 27,
+      "result": "https://github.com/arjaythedev/mmo-server-challenge/pull/6#issuecomment-7564494583"
+    },
+    "source_commits": {
+      "baseline": "3ae75c5bbbbb00db3792f680980697670980735b",
+      "official_20500": "13822c0cee5edd46abb11368df0fb1aff84880f6"
+    },
+    "this_revision_server_sha256": "b9849f36bd65c74795a0db682247ff5bc1f787baf610b0578c1fa1487551e1d4",
+    "host": {
+      "cpu": "Intel Core i7-9700K",
+      "kernel": "7.1.10-200.fc44.x86_64",
+      "compiler": "GCC 16.2.1",
+      "in_process_server_cpus": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "kernel_delivery_server_cpus": [
+        0,
+        1
+      ],
+      "kernel_delivery_receiver_cpus": [
+        2,
+        3
+      ],
+      "receiver_sockets": 1250
+    },
+    "workload": {
+      "players": 20000,
+      "warm_ticks": 2400,
+      "hotspot_seed": 287573953,
+      "replay_clock": true,
+      "chase_percent": 40,
+      "senders": "synchronous for deterministic client feedback"
+    },
+    "repetitions": "Baseline and this revision ran twice, with their relative order reversed for the second pair. The official 20500 build ran once. Ratios divide the arithmetic means of total process CPU per tick within each transport. Receiver processes are outside this measurement.",
+    "in_process": {
+      "common_output": {
+        "online": 20000,
+        "sample_ticks": 6000,
+        "tick_ends": 120000000,
+        "state_records": 26435617835,
+        "use_results": 998088,
+        "tick_gaps": 0,
+        "incomplete": 0,
+        "errors": 0
+      },
+      "runs": {
+        "3ae75c5": [
+          {
+            "process_cpu_ms_per_tick": 64.248,
+            "work_p50_ms": 21.779,
+            "work_p95_ms": 29.991,
+            "work_p99_ms": 37.572
+          },
+          {
+            "process_cpu_ms_per_tick": 64.184,
+            "work_p50_ms": 21.806,
+            "work_p95_ms": 30.256,
+            "work_p99_ms": 36.642
+          }
+        ],
+        "13822c0": [
+          {
+            "process_cpu_ms_per_tick": 40.786,
+            "work_p50_ms": 14.894,
+            "work_p95_ms": 20.467,
+            "work_p99_ms": 24.885
+          }
+        ],
+        "this_revision": [
+          {
+            "process_cpu_ms_per_tick": 32.079,
+            "work_p50_ms": 12.154,
+            "work_p95_ms": 18.203,
+            "work_p99_ms": 25.003
+          },
+          {
+            "process_cpu_ms_per_tick": 31.984,
+            "work_p50_ms": 11.888,
+            "work_p95_ms": 16.766,
+            "work_p99_ms": 21.483
+          }
+        ]
+      }
+    },
+    "in_process_on_same_two_cores_as_kernel_delivery": {
+      "common_output": {
+        "online": 20000,
+        "sample_ticks": 1200,
+        "tick_ends": 24000000,
+        "state_records": 5239118834,
+        "use_results": 199467,
+        "tick_gaps": 0,
+        "incomplete": 0,
+        "errors": 0
+      },
+      "runs": {
+        "3ae75c5": [
+          {
+            "process_cpu_ms_per_tick": 63.313,
+            "work_p50_ms": 35.157,
+            "work_p95_ms": 38.289,
+            "work_p99_ms": 46.976
+          }
+        ],
+        "13822c0": [
+          {
+            "process_cpu_ms_per_tick": 40.408,
+            "work_p50_ms": 23.277,
+            "work_p95_ms": 25.763,
+            "work_p99_ms": 36.279
+          }
+        ],
+        "this_revision": [
+          {
+            "process_cpu_ms_per_tick": 31.521,
+            "work_p50_ms": 18.25,
+            "work_p95_ms": 23.459,
+            "work_p99_ms": 32.552
+          }
+        ]
+      }
+    },
+    "kernel_delivery": {
+      "common_output": {
+        "online": 20000,
+        "sample_ticks": 1200,
+        "tick_ends": 24000000,
+        "state_records": 5239118834,
+        "use_results": 199467,
+        "tick_gaps": 0,
+        "incomplete": 0,
+        "errors": 0
+      },
+      "runs": {
+        "3ae75c5": [
+          {
+            "process_cpu_ms_per_tick": 159.251,
+            "work_p50_ms": 142.902,
+            "work_p95_ms": 155.754,
+            "work_p99_ms": 171.628,
+            "sent_bytes": 71145960729,
+            "received_bytes": 71145960729,
+            "kernel_messages": 24004545,
+            "sendmmsg_calls": 873336,
+            "sampled_sendmmsg_calls": 109569,
+            "sampled_thread_cpu_ns": 14027689829,
+            "estimated_sendmmsg_cpu_ms_per_tick": 93.175
+          },
+          {
+            "process_cpu_ms_per_tick": 160.041,
+            "work_p50_ms": 143.639,
+            "work_p95_ms": 157.064,
+            "work_p99_ms": 169.709,
+            "sent_bytes": 71145960729,
+            "received_bytes": 71145960729,
+            "kernel_messages": 24004545,
+            "sendmmsg_calls": 873336,
+            "sampled_sendmmsg_calls": 109569,
+            "sampled_thread_cpu_ns": 14145586962,
+            "estimated_sendmmsg_cpu_ms_per_tick": 93.958
+          }
+        ],
+        "13822c0": [
+          {
+            "process_cpu_ms_per_tick": 137.155,
+            "work_p50_ms": 130.669,
+            "work_p95_ms": 145.234,
+            "work_p99_ms": 156.91,
+            "sent_bytes": 71145960690,
+            "received_bytes": 71145960690,
+            "kernel_messages": 24004545,
+            "sendmmsg_calls": 873336,
+            "sampled_sendmmsg_calls": 109569,
+            "sampled_thread_cpu_ns": 14070931078,
+            "estimated_sendmmsg_cpu_ms_per_tick": 93.462
+          }
+        ],
+        "this_revision": [
+          {
+            "process_cpu_ms_per_tick": 127.627,
+            "work_p50_ms": 124.85,
+            "work_p95_ms": 139.055,
+            "work_p99_ms": 189.199,
+            "sent_bytes": 71145960688,
+            "received_bytes": 71145960688,
+            "kernel_messages": 24004541,
+            "sendmmsg_calls": 870715,
+            "sampled_sendmmsg_calls": 109231,
+            "sampled_thread_cpu_ns": 14041527267,
+            "estimated_sendmmsg_cpu_ms_per_tick": 93.275
+          },
+          {
+            "process_cpu_ms_per_tick": 127.758,
+            "work_p50_ms": 124.917,
+            "work_p95_ms": 137.283,
+            "work_p99_ms": 151.849,
+            "sent_bytes": 71145960688,
+            "received_bytes": 71145960688,
+            "kernel_messages": 24004541,
+            "sendmmsg_calls": 870715,
+            "sampled_sendmmsg_calls": 109231,
+            "sampled_thread_cpu_ns": 14074753384,
+            "estimated_sendmmsg_cpu_ms_per_tick": 93.495
+          }
+        ]
+      }
+    },
+    "cpu_per_delivered_player_tick_us": {
+      "3ae75c5": {
+        "in_process": 3.2108,
+        "kernel_delivery": 7.9823
+      },
+      "13822c0": {
+        "in_process": 2.0393,
+        "kernel_delivery": 6.8578
+      },
+      "this_revision": {
+        "in_process": 1.6016,
+        "kernel_delivery": 6.3846
+      }
+    },
+    "efficiency_ratios": {
+      "old_over_this_in_process": 2.0048,
+      "old_over_this_kernel": 1.2502,
+      "official_over_this_in_process": 1.2733,
+      "official_over_this_kernel": 1.0741
+    },
+    "prior_phase_profile": {
+      "sample_ticks": 2400,
+      "sample_one_in": 32,
+      "thread_cpu_ms_per_tick": {
+        "3ae75c5": {
+          "survey_samples": 375400,
+          "near_samples": 1124934,
+          "visibility_ms": 44.37868684349695,
+          "snapshot_ms": 12.731797617923402
+        },
+        "13822c0": {
+          "survey_samples": 375400,
+          "near_samples": 1124934,
+          "visibility_ms": 19.292483225968223,
+          "snapshot_ms": 12.992633510255901
+        }
+      }
+    },
+    "transport_trials_on_13822c0": {
+      "sample_ticks": 400,
+      "process_cpu_ms_per_tick": {
+        "existing_32": 136.799,
+        "64_and_256_KiB": 136.39,
+        "64_and_256_KiB_dynamic": 137.007,
+        "io_uring_sendmsg": 144.016
+      }
+    },
+    "correctness": {
+      "order_independent_position_digest": {
+        "online": 20000,
+        "sample_ticks": 160,
+        "tick_ends": 3200000,
+        "state_records": 675108285,
+        "use_results": 26865,
+        "tick_gaps": 0,
+        "incomplete": 0,
+        "errors": 0,
+        "digest": "f3a0392927629236 c56b5660c5613620"
+      },
+      "reconnect_pair_checks": 98990420,
+      "oracle_errors": 0,
+      "forced_gso_fallbacks": 14,
+      "stock_conformance": {
+        "players": 200,
+        "seconds": 120,
+        "verdict": "pass"
+      },
+      "floor_chat_1000_players": {
+        "players": 1000,
+        "online": 1000,
+        "seconds": 30.0,
+        "mean_hz": 20.004,
+        "tick_gaps": 0,
+        "incomplete": 0,
+        "errors": 0,
+        "chat_requests": 343,
+        "chat_deliveries": 1289,
+        "chat_echoes": 343,
+        "chat_rejects": 0
+      },
+      "gameplay": [
+        "Hold’em and stud brackets",
+        "private chat",
+        "blackjack banking and loss",
+        "passage and favor redemption"
+      ]
+    }
+  },
   "official_previous": {
     "commit": "579b7b1",
     "url": "https://github.com/arjaythedev/mmo-server-challenge/pull/3#issuecomment-7489344994",
@@ -646,7 +1000,7 @@
     "peak_ipv4_gbps": 10.233,
     "peak_datagrams_s": 1203842
   },
-  "latest_measurement": "dense_visibility",
+  "latest_measurement": "fixed_20000_efficiency",
   "dense_visibility": {
     "date_utc": "2026-12-10",
     "baseline_commit": "3ae75c5bbbbb00db3792f680980697670980735b",

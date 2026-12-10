@@ -1,8 +1,26 @@
 # Hell Casino under load
 
-The December 8 official run of `3ae75c5` held **17,000 players** for five minutes with 24 ms p99 tick jitter. At 18,000, visibility stayed at 100% and the referee recorded zero drops or missed ticks, but p99 jitter reached 310 ms. Ghost Town subsequently held 18,000 with 27 ms p99 jitter. [Hell Casino result](https://github.com/arjaythedev/mmo-server-challenge/pull/3#issuecomment-7533391545) · [Ghost Town result](https://github.com/arjaythedev/mmo-server-challenge/pull/6#issuecomment-7564494583)
+The official five-minute benchmark held **20,500 players** on `13822c0` with 45 ms p95 tick jitter, 99 ms p99, 99.9984% visibility and zero dropped connections. This was the first published challenge hold over 20,000. Ghost Town’s best published hold was 18,000 on `1adb7e4`. Hell Casino also passed 21,500 during the ramp. Its five-minute hold there failed the jitter thresholds, reaching 891 ms p95 and 1,440 ms p99. The EC2 server registered outbound bandwidth and packet-rate allowance exceedances over the full run. [Official Hell Casino result](https://github.com/arjaythedev/mmo-server-challenge/pull/3#issuecomment-7577537204) · [AWS run](https://github.com/arjaythedev/mmo-server-challenge/actions/runs/48477631454) · [Official Ghost Town result](https://github.com/arjaythedev/mmo-server-challenge/pull/6#issuecomment-7564494583)
+
+## CPU cost at a fixed 20,000 players
+
+The earlier ranked build (`3ae75c5`), the 20,500-player build (`13822c0`) and this revision ran the same moving crowd on an i7-9700K with hotspot seed `287573953`. In the 6,000 measured ticks every build delivered all 120,000,000 player ticks, 26,435,617,835 positions and 998,088 USE results. A separate comparison hashed 675,108,285 position records by recipient, tick, subject, exact coordinates and flags. The original and newest builds produced the same digest.
+
+| Aggregate process CPU per server tick | `3ae75c5` | `13822c0` | This revision | Speedup vs. `3ae75c5` |
+| --- | ---: | ---: | ---: | ---: |
+| In-process delivery, 6,000 ticks | 64.22 ms | 40.79 ms | 32.03 ms | 2.00× |
+| Real loopback UDP plus in-process validation, 1,200 ticks | 159.65 ms | 137.16 ms | 127.69 ms | 1.25× |
+| Portion spent in the kernel send call, sampled | 93.57 ms | 93.46 ms | 93.39 ms | |
+
+With real UDP, CPU per delivered player tick went from **7.98 µs to 6.38 µs**. In each trial the two-core server issued about 24 million kernel messages. Receivers on the other two cores accounted for all 71.15 GB and all builds produced 5,239,118,834 position records with zero gaps or partial ticks. The four-core in-process runs include the protocol driver. With kernel delivery switched off on the same two server cores and the same 1,200 ticks, CPU per tick was 63.31, 40.41 and 31.52 ms, respectively. The baseline and this revision each ran twice. The table gives their means. The 20,500-player build ran once. [Measurements for each run](results.json) · [Reproduction](#reproduction)
+
+Ghost Town keeps frequently used player fields separate and writes fixed-width fields directly into outgoing packets. Hell Casino’s frequently traversed record shrank from 2,376 to 192 bytes while reliable buffers and casino state stay in session storage. Within each 64-unit visibility cell, 16-unit subcells keep nearby position records contiguous. The server uses the current and four-tick-old coordinate bounds to skip distance checks on whole cells. Ambiguous rows use AVX2 when available, with SSE2 and scalar fallbacks. [Ghost Town’s fan-out](https://github.com/0xlorenz/mmo-server-challenge/blob/62f95de200afe512f8bc118b8d4375183c0cf263/submissions/ghost-town-0xlorenz/src/fanout.valk)
+
+Between `3ae75c5` and `13822c0`, visibility alone went from 44.38 to 19.29 CPU-ms per tick. Linux still consumed roughly 93 CPU-ms per tick sending the required updates. Doubling efficiency in this UDP test would give the entire tick a budget of 79.8 CPU-ms on this machine. Trying Ghost Town’s 64-message, 256 KiB batches on the previous Hell Casino build moved total CPU by less than 1% in either configuration. The release uses 32-message batches. The default Linux build and an explicit `CC=gcc` build produced the same executable on this host.
 
 ## Crowded-cell visibility
+
+The December 8 official run of `3ae75c5` held **17,000 players** for five minutes with 24 ms p99 tick jitter. At 18,000, visibility stayed at 100% and the referee recorded zero drops or missed ticks, but p99 jitter reached 310 ms. Ghost Town subsequently held 18,000 with 27 ms p99 jitter. [Hell Casino result](https://github.com/arjaythedev/mmo-server-challenge/pull/3#issuecomment-7533391545) · [Ghost Town result](https://github.com/arjaythedev/mmo-server-challenge/pull/6#issuecomment-7564494583)
 
 The server indexes the occupied cells in each grid row. When players crowd the edge of a visibility circle, it compares up to 32 positions at once. Current positions and positions from the last four-tick survey share the same row order, so the changed bits identify who needs an INFO or LEAVE.
 
@@ -184,6 +202,27 @@ CROWD=256 CHASE_PERCENT=100 TIGHT_CROWD=1 RECONNECT_TICK=80 REJECT_GSO=1 \
 REPLAY_CLOCK=1 CROWD=20000 WARM_TICKS=2400 SAMPLE_TICKS=6000 \
   LD_PRELOAD="$PWD/build/scaling/replay.so" ./build/hellcasino
 ```
+
+To compare the exact positions delivered by two builds, add `-DCROWD_STATE_DIGEST` to the replay library build. Run both executables with hotspot seed `287573953`, the same fixed clock, 2,400 warmup ticks and 160 sample ticks. The library hashes the viewer, tick, subject, coordinate bits and flags. Summing and XORing those hashes makes the result independent of the order of subjects within a tick.
+
+For a fixed-input replay with kernel delivery, build the following two programs. Start the two receivers in separate terminals on a Linux host with UDP segmentation and receive offload (GSO/GRO). Both print `ready` when they own their half of the 1,250 loopback sockets. A run needs at least 625 available file descriptors per receiver and ports 17300 through 18549 on 127.66.22.4.
+
+```sh
+cc -std=gnu11 -O3 -ffp-contract=off -Wall -Wextra -Werror -DCROWD_FORWARD_UDP \
+  -shared -fPIC research/scaling/replay.c -ldl -lm -o build/scaling/forward.so
+cc -std=gnu11 -O3 -Wall -Wextra -Werror research/scaling/udp_drain.c -o build/scaling/udp-drain
+
+# One receiver per terminal.
+taskset -c 2 ./build/scaling/udp-drain 0
+taskset -c 3 ./build/scaling/udp-drain 1
+
+# After both receivers report ready, run the server in a third terminal.
+BIND_ADDRESS=127.0.0.1 PORT=26128 HOTSPOT_SEED=287573953 REPLAY_CLOCK=1 \
+  CROWD=20000 WARM_TICKS=2400 SAMPLE_TICKS=1200 \
+  LD_PRELOAD="$PWD/build/scaling/forward.so" taskset -c 0,1 ./build/hellcasino
+```
+
+After the server exits, press Ctrl-C in both receiver terminals. Their two byte counts must add up to the server’s `wire bytes`. Restart the receivers before testing another build. During the measured ticks the fixture forwards each batch through the kernel and validates the protocol frames in process. Server process CPU includes both operations. The receivers run on the other two cores.
 
 The transport-only control uses the production UDP queues and 20,000 recipients on real local sockets. It sends one minimum-sized 42-byte tick per guest. The first three available CPUs serve the packets and the fourth drains the sockets. The control takes about twenty seconds.
 

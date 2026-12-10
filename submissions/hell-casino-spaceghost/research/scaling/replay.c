@@ -1,4 +1,5 @@
-/* Run the shipping binary with in-process clients in place of kernel UDP and the tick sleep. */
+/* Run the shipping binary against deterministic in-process clients.
+ * CROWD_FORWARD_UDP also sends each measured batch over real loopback sockets. */
 #define _GNU_SOURCE
 #include <arpa/inet.h>
 #include <errno.h>
@@ -44,6 +45,64 @@ static void record_rate(void) {
 }
 static int ports[1024], reject_gso, replay_clock;
 static int (*system_clock)(clockid_t, struct timespec *);
+#ifdef CROWD_FORWARD_UDP
+enum { PEER_ADDRESS = 0x7f421604, PEER_PORT = 17300 }; /* 127.66.22.4 */
+static int (*kernel_sendmmsg)(int, struct mmsghdr *, unsigned, int);
+static struct __attribute__((aligned(64))) {
+    uint64_t bytes, calls, messages, samples, cpu_ns;
+    uint32_t random;
+} sends[16];
+
+static uint64_t thread_cpu_ns(void) {
+    struct timespec ts;
+    if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts))
+        abort();
+    return (uint64_t)ts.tv_sec * UINT64_C(1000000000) + ts.tv_nsec;
+}
+
+/* Port workers have exclusive access to their own counters. Time one call
+ * in eight so the clock reads do not dominate the shorter send batches. */
+static void forward_batch(unsigned port, int fd, struct mmsghdr *ms, unsigned n, int flags) {
+    uint32_t x = sends[port].random;
+    if (!x)
+        x = (port + 1) * UINT32_C(0x9e3779b9);
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    sends[port].random = x;
+    int timed = (x & 7) == 0;
+    uint64_t before = timed ? thread_cpu_ns() : 0;
+    int sent = kernel_sendmmsg(fd, ms, n, flags);
+    if (timed) {
+        sends[port].cpu_ns += thread_cpu_ns() - before;
+        ++sends[port].samples;
+    }
+    if (sent != (int)n) {
+        fprintf(stderr, "Incomplete kernel send %d/%u (errno %d)\n", sent, n, errno);
+        abort();
+    }
+    ++sends[port].calls;
+    sends[port].messages += n;
+    for (unsigned i = 0; i < n; ++i)
+        sends[port].bytes += ms[i].msg_len;
+}
+
+static void report_sends(void) {
+    uint64_t bytes = 0, calls = 0, messages = 0, samples = 0, cpu_ns = 0;
+    for (unsigned p = 0; p < 16; ++p) {
+        bytes += sends[p].bytes;
+        calls += sends[p].calls;
+        messages += sends[p].messages;
+        samples += sends[p].samples;
+        cpu_ns += sends[p].cpu_ns;
+    }
+    fprintf(stderr, "wire bytes=%llu calls=%llu msgs=%llu sampled=%llu sampled_cpu_ns=%llu\n",
+            (unsigned long long)bytes, (unsigned long long)calls, (unsigned long long)messages,
+            (unsigned long long)samples, (unsigned long long)cpu_ns);
+}
+#else
+enum { PEER_ADDRESS = INADDR_LOOPBACK, PEER_PORT = 10000 };
+#endif
 static unsigned reconnect_step, reconnect_stride, chase_percent;
 static _Atomic unsigned fallback_count;
 #include "audit.h"
@@ -66,6 +125,11 @@ int clock_gettime(clockid_t clock, struct timespec *time) {
 }
 __attribute__((constructor)) static void init(void) {
     system_clock = dlsym(RTLD_NEXT, "clock_gettime");
+#ifdef CROWD_FORWARD_UDP
+    kernel_sendmmsg = dlsym(RTLD_NEXT, "sendmmsg");
+    if (!kernel_sendmmsg)
+        abort();
+#endif
     replay_clock = setting("REPLAY_CLOCK", 0);
     /* The deterministic oracle advances one tick only after every client callback.
      * Inline delivery joins the port workers at the production tick barrier. */
@@ -87,6 +151,12 @@ __attribute__((constructor)) static void init(void) {
             abort();
     }
     reject_gso = setting("REJECT_GSO", 0);
+#ifdef CROWD_FORWARD_UDP
+    if (reject_gso) {
+        fputs("Use the in-process replay to force a UDP segmentation failure.\n", stderr);
+        abort();
+    }
+#endif
     elapsed = calloc(sample, sizeof *elapsed);
     compute = calloc(sample, sizeof *compute);
     if (!guests || !elapsed || !compute)
@@ -161,8 +231,8 @@ int recvmmsg(int fd, struct mmsghdr *ms, unsigned max, int flags, struct timespe
             continue;
         struct sockaddr_in *peer = m->msg_name;
         *peer = (struct sockaddr_in){.sin_family = AF_INET,
-                                     .sin_addr.s_addr = htonl(INADDR_LOOPBACK),
-                                     .sin_port = htons(10000 + i / 16)};
+                                     .sin_addr.s_addr = htonl(PEER_ADDRESS),
+                                     .sin_port = htons(PEER_PORT + i / 16)};
         m->msg_flags = 0;
         ms[n++].msg_len = size;
     }
@@ -175,7 +245,7 @@ int recvmmsg(int fd, struct mmsghdr *ms, unsigned max, int flags, struct timespe
 }
 static void receive(unsigned port, struct msghdr *m) {
     struct sockaddr_in *address = m->msg_name;
-    unsigned index = ((unsigned)ntohs(address->sin_port) - 10000) * 16 + port;
+    unsigned index = ((unsigned)ntohs(address->sin_port) - PEER_PORT) * 16 + port;
     if (index >= count || !m->msg_iovlen)
         abort();
     if (m->msg_iovlen > 1) {
@@ -217,6 +287,10 @@ int sendmmsg(int fd, struct mmsghdr *ms, unsigned n, int flags) {
     (void)flags;
     uint64_t t = ns_now();
     unsigned port = port_number(fd);
+#ifdef CROWD_FORWARD_UDP
+    if (step >= warm)
+        forward_batch(port, fd, ms, n, flags);
+#endif
     for (unsigned i = 0; i < n; i++) {
         if (reject_gso && ms[i].msg_hdr.msg_controllen) {
             if (i)
@@ -236,6 +310,12 @@ int sendmmsg(int fd, struct mmsghdr *ms, unsigned n, int flags) {
 }
 ssize_t sendmsg(int fd, const struct msghdr *m, int flags) {
     (void)flags;
+#ifdef CROWD_FORWARD_UDP
+    if (step >= warm) {
+        fputs("Kernel delivery measurement requires UDP segmentation to stay active.\n", stderr);
+        abort();
+    }
+#endif
     struct msghdr header = *m;
     receive(port_number(fd), &header);
     return (ssize_t)m->msg_iov[0].iov_len;
@@ -287,7 +367,12 @@ int clock_nanosleep(clockid_t clk, int flags, const struct timespec *abs, struct
             sum += compute[i];
         }
         qsort(elapsed, sample, sizeof *elapsed, cmp);
-        printf("{\"transport\":\"memory\",\"players\":%u,\"online\":%u,\"warm_ticks\":%u,\"sample_"
+#ifdef CROWD_FORWARD_UDP
+        const char *transport = "memory+loopback";
+#else
+        const char *transport = "memory";
+#endif
+        printf("{\"transport\":\"%s\",\"players\":%u,\"online\":%u,\"warm_ticks\":%u,\"sample_"
                "ticks\":%u,"
                "\"tick_ends\":%llu,\"tick_gaps\":%llu,\"incomplete\":%llu,\"errors\":%llu,\"state_"
                "records\":%llu,\"use_results\":%llu,"
@@ -295,7 +380,7 @@ int clock_nanosleep(clockid_t clk, int flags, const struct timespec *abs, struct
                "ms\":%.3f,\"process_cpu_ms_per_tick\":%.3f,"
                "\"over_50ms\":%llu,\"client_callback_ms_per_tick\":%.3f,\"peak_payload_gbps\":%.3f,"
                "\"peak_ipv4_gbps\":%.3f,\"peak_datagrams_s\":%llu}\n",
-               count, online, warm, sample, (unsigned long long)ends, (unsigned long long)gaps,
+               transport, count, online, warm, sample, (unsigned long long)ends, (unsigned long long)gaps,
                (unsigned long long)partial, (unsigned long long)errors, (unsigned long long)records,
                (unsigned long long)uses, bytes * 20.0 / count / sample, elapsed[sample / 2] / 1e6,
                elapsed[(sample - 1) * 95 / 100] / 1e6, elapsed[(sample - 1) * 99 / 100] / 1e6,
@@ -307,6 +392,18 @@ int clock_nanosleep(clockid_t clk, int flags, const struct timespec *abs, struct
         if (pairs)
             fprintf(stderr, "%llu pair checks, %llu oracle errors\n",
                     (unsigned long long)comparisons, (unsigned long long)audit_errors);
+#ifdef CROWD_STATE_DIGEST
+        uint64_t state_sum = 0, state_xor = 0;
+        for (unsigned i = 0; i < count; ++i) {
+            state_sum += guests[i].state_sum;
+            state_xor ^= guests[i].state_xor;
+        }
+        fprintf(stderr, "state_digest %016llx %016llx\n",
+                (unsigned long long)state_sum, (unsigned long long)state_xor);
+#endif
+#ifdef CROWD_FORWARD_UDP
+        report_sends();
+#endif
         fflush(stdout);
         _Exit(online != count || ends != (uint64_t)count * sample || gaps || partial || errors ||
               audit_errors || (reject_gso && !fallback_count));
