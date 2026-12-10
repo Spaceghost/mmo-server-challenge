@@ -1,8 +1,24 @@
 # Hell Casino under load
 
-The last official five-minute hold passed at **5,000 players** with 19 ms p99 tick jitter. At 6,000, p99 reached 682 ms while visibility remained 100% and the referee recorded zero drops or missed ticks. That run used a dedicated eight-vCPU game server and a separate load generator. [Official benchmark and logs](https://github.com/arjaythedev/mmo-server-challenge/pull/3#issuecomment-7489344994)
+The December 8 official run of `3ae75c5` held **17,000 players** for five minutes with 24 ms p99 tick jitter. At 18,000, visibility stayed at 100% and the referee recorded zero drops or missed ticks, but p99 jitter reached 310 ms. Ghost Town subsequently held 18,000 with 27 ms p99 jitter. [Hell Casino result](https://github.com/arjaythedev/mmo-server-challenge/pull/3#issuecomment-7533391545) · [Ghost Town result](https://github.com/arjaythedev/mmo-server-challenge/pull/6#issuecomment-7564494583)
 
-## Current release on Fedora
+## Crowded-cell visibility
+
+The server indexes the occupied cells in each grid row. When players crowd the edge of a visibility circle, it compares up to 32 positions at once. Current positions and positions from the last four-tick survey share the same row order, so the changed bits identify who needs an INFO or LEAVE.
+
+On an i7-9700K with four available cores, the in-process replay ran 20,000 players for 2,400 warmup ticks and 6,000 measured ticks. It used the fixed game clock, hotspot seed `287573953` and 40% hotspot pursuit. Both builds delivered all 120,000,000 tick markers and 26,435,617,835 position records with zero gaps, incomplete ticks or protocol errors. The driver decodes each datagram synchronously as the server produces it.
+
+| 20,000-player replay | `3ae75c5` | Updated visibility |
+| --- | ---: | ---: |
+| CPU time per tick | 64.09 ms | 40.79 ms |
+| Elapsed work p95 | 29.00 ms | 20.47 ms |
+| Elapsed work p99 | 33.99 ms | 24.89 ms |
+
+The stock referee ran on two local cores with two other cores serving UDP. Both builds passed the 3,000-player five-minute hold with 7 ms p95 tick jitter, 100% visibility, zero missed ticks and zero drops. P99 jitter was 14 ms on `3ae75c5` and 15 ms on the update. Both used hotspot seed `287573953` and bot seed `718`. The update also passed the 200-player, 120-second conformance check and all 98,867,108 pair checks in the reconnect and UDP segmentation fallback test.
+
+At 19,000 players, a single-core loopback driver dropped more than six million datagrams on each build. For the repeat, two cores ran the server and two ran independent UDP drivers with 9,504 and 9,496 players. Each driver used 64 sockets, 40% hotspot pursuit and 1% chat for five minutes. Both builds kept all 19,000 connections with zero socket drops, tick gaps, incomplete ticks or protocol errors. Mean delivery rose from 7.99 Hz to 8.33 Hz. Both fell short of the required 20 Hz on this host. [Machine-readable results](results.json) · [Reproduction](#reproduction)
+
+## Fedora measurements for `2c77041`
 
 The release uses the standard upstream Nelua release settings with GCC. The two compiler profiles consumed within 1% of each other’s CPU time on the same replay. The standard profile had the lower p95 elapsed time in both comparisons. The build preserves upstream integer wrapping and aliasing settings when the C compiler is invoked as `cc`. [Game source](https://github.com/Spaceghost/mmo-server-challenge/tree/2c77041f169266a8f70b59c1802d3c1a5ac7f3a3/submissions/hell-casino-spaceghost) · [Machine-readable results](results.json)
 
@@ -28,7 +44,7 @@ One percent of sessions attempted a nearby line every ten seconds while every cl
 | 20,000 | 40% chasing hotspot | 11.588 / 11.583 Hz | 6,149 | 2,199,322 | 0 | 54,260 / 1 |
 | 20,000 | Wandering | 14.384 / 14.382 Hz | 6,166 | 94,507 | 0 | 0 / 0 |
 
-The stock referee’s separate five-minute hold at 3,000 players returned **fail**, with 178 ms p95 and 237 ms p99 tick jitter, 100.000% visibility and 0% dropped connections. The 200-player, two-minute conformance check passed. The official hardware score for Hell Casino is still 5,000 on commit `579b7b1`. [Machine-readable runs and hashes](results.json)
+The stock referee’s separate five-minute hold at 3,000 players returned **fail**, with 178 ms p95 and 237 ms p99 tick jitter, 100.000% visibility and 0% dropped connections. The 200-player, two-minute conformance check passed. The first official run held 5,000 on commit `579b7b1`. [Official result](https://github.com/arjaythedev/mmo-server-challenge/pull/3#issuecomment-7489344994) · [Machine-readable runs and hashes](results.json)
 
 ### Repeated 20,000-player hotspot holds
 

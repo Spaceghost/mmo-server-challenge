@@ -1,4 +1,5 @@
 ## cinclude '"linux.h"'
+## cinclude '"aoi.h"'
 ## cinclude '<stdlib.h>'
 ## cinclude '<string.h>'
 ## cinclude '<math.h>'
@@ -32,6 +33,7 @@ local function free(mem: pointer) <cimport, nodecl> end
 local function memcpy(dst: pointer, src: pointer, size: csize): pointer <cimport, nodecl> end
 local function sqrtf(n: float32): float32 <cimport, nodecl> end
 local function isfinite(n: float32): boolean <cimport, nodecl> end
+local function first_set_bit(bits: uint32): cint <cimport, nodecl> end
 local function cos(n: float64): float64 <cimport, nodecl> end
 local function sin(n: float64): float64 <cimport, nodecl> end
 local function exit(code: cint) <cimport, nodecl> end
@@ -79,8 +81,7 @@ local active_count: cint
 local free_slots: [CAPACITY]cint
 local free_count: cint = CAPACITY
 local generation: [CAPACITY]uint32
--- Distances are read millions of times. Keep only identity and coordinates on
--- those cache lines. Each cell occupies one contiguous range in spatial_order.
+-- Keep short, slot-indexed samples for membership and disconnect history.
 local Point = @record{id: uint32, x: float32, y: float32}
 local points: [CAPACITY]Point
 -- Five post-move samples distinguish new arrivals from passengers who already
@@ -91,10 +92,18 @@ local retired: [5][CAPACITY]uint32
 local retired_count: [5]cint
 local retired_next: [5][CAPACITY]cint
 local retired_head: [5][40*40]cint
-local spatial_order: [CAPACITY]Point
+local ordered_ids: [CAPACITY]uint32
+local Coordinates = @record{x: [CAPACITY]float32, y: [CAPACITY]float32}
+local ordered_now: Coordinates
+local ordered_previous: Coordinates
 local cell_start: [GRID * GRID + 1]cint
 local Bounds = @record{x0: float32, x1: float32, y0: float32, y1: float32}
 local occupied: [GRID * GRID]Bounds
+-- The prefix index maps any horizontal interval to its nonempty cells.
+-- Each run carries the row range and the bounds needed by both visibility passes.
+local CellRun = @record{first: cint, stop: cint, bin: cint, bounds: Bounds}
+local run_start: [GRID * GRID + 1]cint
+local cell_runs: [CAPACITY]CellRun
 local player_cell: [CAPACITY]cint
 local fresh_head: [GRID * GRID]cint
 local fresh_next: [CAPACITY]cint
@@ -625,12 +634,12 @@ local function nearest_guest(p: *Player): uint32
         if x < 0 or x >= GRID or (x > cx-ring and x < cx+ring and y > cy-ring and y < cy+ring) then continue end
         local bin = y*GRID+x
         for i: cint = cell_start[bin], cell_start[bin+1]-1 do
-          local q = &spatial_order[i]
-          local dx, dy = q.x-p.x, q.y-p.y
+          local id = ordered_ids[i]
+          local dx, dy = ordered_now.x[i]-p.x, ordered_now.y[i]-p.y
           local d = dx*dx+dy*dy
-          if q.id ~= p.id and d <= best then
-            local peer = live_player(q.id)
-            if peer ~= nilptr and on_promenade(peer) then best, target = d, q.id end
+          if id ~= p.id and d <= best then
+            local peer = live_player(id)
+            if peer ~= nilptr and on_promenade(peer) then best, target = d, id end
           end
         end
       end
@@ -962,12 +971,20 @@ local function move_and_index()
   end
   -- Inclusive ends become the next tick's immutable starts as we fill
   -- backwards. Reversing the dense input preserves the order within a cell.
-  local total: cint = 0
+  local total, runs: cint = 0, 0
   for bin: cint = 0, GRID*GRID-1 do
-    total = total+cell_start[bin]
+    local count = cell_start[bin]
+    run_start[bin] = runs
+    if count > 0 then
+      cell_runs[runs] = (@CellRun){first=total, stop=total+count, bin=bin, bounds=occupied[bin]}
+      runs = runs+1
+    end
+    total = total+count
     cell_start[bin] = total
   end
   cell_start[GRID*GRID] = total
+  run_start[GRID*GRID] = runs
+  local previous = &history[(history_index+1)%5] -- four ticks behind this sample
   for j: cint = active_count-1, 0, -1 do
     local slot = active[j]
     if points[slot].id ~= 0 then
@@ -975,7 +992,15 @@ local function move_and_index()
       local index = cell_start[bin]-1
       cell_start[bin] = index
       order_index[slot] = index
-      spatial_order[index] = points[slot]
+      ordered_ids[index] = points[slot].id
+      ordered_now.x[index], ordered_now.y[index] = points[slot].x, points[slot].y
+      local old = &previous[slot]
+      if old.id == points[slot].id then
+        ordered_previous.x[index], ordered_previous.y[index] = old.x, old.y
+      else
+        -- A new generation has no previous membership anywhere on the map.
+        ordered_previous.x[index], ordered_previous.y[index] = -10000, -10000
+      end
       sorted_ports[index] = uint8(players[slot].port)
       local row = Bytes(&ordered_rows[index][0])
       write_le(row, points[slot].id, 4)
@@ -986,7 +1011,7 @@ local function move_and_index()
   end
   -- Walk recipients in spatial order so nearby viewers reuse the same cell rows.
   for index:cint=0,total-1 do
-    local slot = cint(spatial_order[index].id % CAPACITY)
+    local slot = cint(ordered_ids[index] % CAPACITY)
     local port = sorted_ports[index]
     port_next[slot], port_head[port] = port_head[port], slot
   end
@@ -1037,10 +1062,10 @@ local function dispatch_chat()
       local sx, sy = salon_axis(p.x), salon_axis(p.y)
       for y: cint = y0, y1 do
         for i: cint = cell_start[y*GRID+x0], cell_start[y*GRID+x1+1]-1 do
-          local point = &spatial_order[i]
-          local dx, dy = point.x-p.x, point.y-p.y
-          if dx*dx+dy*dy <= 150*150 and salon_axis(point.x)==sx and salon_axis(point.y)==sy then
-            local q = &players[point.id%CAPACITY]
+          local x, y = ordered_now.x[i], ordered_now.y[i]
+          local dx, dy = x-p.x, y-p.y
+          if dx*dx+dy*dy <= 150*150 and salon_axis(x)==sx and salon_axis(y)==sy then
+            local q = &players[ordered_ids[i]%CAPACITY]
             if on_promenade(q) then chat_to(q,p,msg) end
           end
         end
@@ -1106,6 +1131,16 @@ local function span_except_self(w: *Fanout, first: cint, stop: cint, own: cint)
   end
 end
 
+local function span_mask(w: *Fanout, base: cint, bits: uint32)
+  while bits ~= 0 do
+    local begin = first_set_bit(bits)
+    -- Carry through the first contiguous run of selected wire rows.
+    local next_run = bits + (1_u32 << begin)
+    span(w, base+begin, base+first_set_bit(next_run))
+    bits = bits & next_run
+  end
+end
+
 -- Bound only the occupied portion of a cell. This lets a tight group at
 -- the edge of a survey use the same bulk copy as a whole interior cell.
 local function axis_bounds(v: float32, low: float32, high: float32): (float32, float32)
@@ -1134,6 +1169,40 @@ local function queue_departure(w: *Fanout, p: *Player, id: uint32)
   if w.departure_count == 256 then
     leave(p, (@*[0]uint32)(&w.departed[0]), 256)
     w.departure_count = 0
+  end
+end
+
+-- Both coordinate samples are in today's wire order. A passenger entering
+-- or leaving the survey changes exactly one bit, even across a cell boundary.
+local function survey_dense(w: *Fanout, p: *Player, center: *Point, first: cint, stop: cint, own: cint,
+                            full: boolean, possible: boolean, old_full: boolean, old_possible: boolean)
+  for base: cint = first, stop-1, 32 do
+    local count = stop-base
+    if count > 32 then count = 32 end
+    local all = 0xffffffff_u32 >> (32-count)
+    local now: uint32 = 0
+    local old: uint32 = 0
+    if full then now = all
+    elseif possible then now = visibility.mask(&ordered_now.x[base], &ordered_now.y[base], count, p.x, p.y, 150) end
+    if old_full then old = all
+    elseif old_possible then old = visibility.mask(&ordered_previous.x[base], &ordered_previous.y[base], count, center.x, center.y, 150) end
+    if own >= base and own < base+count then
+      local others = ~(1_u32 << (own-base))
+      now, old = now & others, old & others
+    end
+    span_mask(w, base, now)
+    local entered = now & ~old
+    while entered ~= 0 do
+      local id = ordered_ids[base+first_set_bit(entered)]
+      local slot = id % CAPACITY
+      if w.known[slot] ~= (w.visit | id) then info(p, &players[slot]) end
+      entered = entered & (entered-1)
+    end
+    local left = old & ~now
+    while left ~= 0 do
+      queue_departure(w, p, ordered_ids[base+first_set_bit(left)])
+      left = left & (left-1)
+    end
   end
 end
 
@@ -1192,11 +1261,11 @@ local function survey(w: *Fanout, p: *Player)
   local own = order_index[own_slot]
   local x0, x1 = cell(clamp(p.x-reach)), cell(clamp(p.x+reach))
   for y: cint = cell(clamp(p.y-reach)), cell(clamp(p.y+reach)) do
-    for x: cint = x0, x1 do
-      local bin = y*GRID + x
-      local first, stop = cell_start[bin], cell_start[bin+1]
-      if first == stop then continue end
-      local box = &occupied[bin]
+    local row = y*GRID
+    for k: cint = run_start[row+x0], run_start[row+x1+1]-1 do
+      local group = &cell_runs[k]
+      local bin, first, stop = group.bin, group.first, group.stop
+      local box = &group.bounds
       local xlo, xhi = axis_bounds(p.x,box.x0,box.x1)
       local ylo, yhi = axis_bounds(p.y,box.y0,box.y1)
       if xlo+ylo > reach*reach then continue end
@@ -1221,19 +1290,24 @@ local function survey(w: *Fanout, p: *Player)
       -- the perimeter and cells with arrivals need subject history lookups.
       local previously_full = not first_view and pxhi+pyhi <= safe2 and fresh_head[bin] == 0
       local previously_possible = not first_view and pxlo+pylo <= possible2
+      if age == 4 and stop-first >= 8 then
+        survey_dense(w, p, center, first, stop, own, xhi+yhi <= 150*150, xlo+ylo <= 150*150,
+                     previously_full, previously_possible)
+        continue
+      end
       local run = first
       for i: cint = first, stop-1 do
-        local q = &spatial_order[i]
-        local slot = cint(q.id % CAPACITY)
-        local inside = visibility.band(q.x-p.x, q.y-p.y) >= 2
+        local id = ordered_ids[i]
+        local slot = cint(id % CAPACITY)
+        local inside = visibility.band(ordered_now.x[i]-p.x, ordered_now.y[i]-p.y) >= 2
         local show = false
         if i ~= own then
-          local marked = w.known[slot] == (w.visit | q.id)
-          local old_core = previously_full or (previously_possible and inside_previous_radius(previous, center, q.id))
+          local marked = w.known[slot] == (w.visit | id)
+          local old_core = previously_full or (previously_possible and inside_previous_radius(previous, center, id))
           if inside then
             show = true
             if not (marked or old_core) then info(p, &players[slot]) end
-          elseif old_core then queue_departure(w, p, q.id) end
+          elseif old_core then queue_departure(w, p, id) end
         end
         if not show then
           span(w, run, i)
@@ -1257,20 +1331,29 @@ local function nearby(w: *Fanout, p: *Player)
   local own = order_index[p.id % CAPACITY]
   local x0, x1 = cell(clamp(p.x-50)), cell(clamp(p.x+50))
   for y: cint = cell(clamp(p.y-50)), cell(clamp(p.y+50)) do
-    for x: cint = x0, x1 do
-      local bin = y*GRID+x
-      local first, stop = cell_start[bin], cell_start[bin+1]
-      if first == stop then continue end
-      local box = &occupied[bin]
+    local row = y*GRID
+    for k: cint = run_start[row+x0], run_start[row+x1+1]-1 do
+      local group = &cell_runs[k]
+      local bin, first, stop = group.bin, group.first, group.stop
+      local box = &group.bounds
       local xlo, xhi = axis_bounds(p.x,box.x0,box.x1)
       local ylo, yhi = axis_bounds(p.y,box.y0,box.y1)
       if xlo+ylo > 50*50 then continue end
       if xhi+yhi <= 50*50 then
         span_except_self(w, first, stop, own)
+      elseif stop-first >= 8 then
+        for base: cint = first, stop-1, 32 do
+          local count = stop-base
+          if count > 32 then count = 32 end
+          local bits = visibility.mask(&ordered_now.x[base], &ordered_now.y[base], count, p.x, p.y, 50)
+          if own >= base and own < base+count then bits = bits & ~(1_u32 << (own-base)) end
+          span_mask(w, base, bits)
+        end
       else
         local run = first
         for i: cint = first, stop-1 do
-          if i == own or distance2(p, &spatial_order[i]) > 50*50 then
+          local dx, dy = ordered_now.x[i]-p.x, ordered_now.y[i]-p.y
+          if i == own or dx*dx+dy*dy > 50*50 then
             span(w, run, i); run = i+1
           end
         end

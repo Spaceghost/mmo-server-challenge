@@ -646,7 +646,206 @@
     "peak_ipv4_gbps": 10.233,
     "peak_datagrams_s": 1203842
   },
-  "latest_measurement": "peer_comparison_and_chat",
+  "latest_measurement": "dense_visibility",
+  "dense_visibility": {
+    "date_utc": "2026-12-10",
+    "baseline_commit": "3ae75c5bbbbb00db3792f680980697670980735b",
+    "official_baseline": "https://github.com/arjaythedev/mmo-server-challenge/pull/3#issuecomment-7533391545",
+    "cpu": "Intel Core i7-9700K",
+    "compiler": "GCC 16.2.1, Nelua a58450563e2d2ec49bff499865c8b5cfdf6ff81a, release build",
+    "hotspot_seed": 287573953,
+    "stock_referee": {
+      "players": 3000,
+      "hold_seconds": 300,
+      "bot_seed": 718,
+      "server_cpus": [
+        0,
+        1
+      ],
+      "bot_cpus": [
+        2,
+        3
+      ],
+      "binary_sha256": "c0cbb9b46c4905bc8140039fd7394aa8cff7cf7ee872f3e5e5fd676b49ff8977",
+      "baseline": {
+        "server_sha256": "f0cbdb071a41b7f66e0df89dccc5177818737a79e3a96b5f73eb63367b919ae5",
+        "verdict": "pass",
+        "tick_p95": 7,
+        "tick_p99": 14,
+        "input_p99": 66,
+        "missed": 0,
+        "drops": 0,
+        "visibility": 1
+      },
+      "candidate": {
+        "server_sha256": "9c4410277cbebb6667f2fc8a31acaa9e968df8706fc6b327a7fa2a7159688cea",
+        "verdict": "pass",
+        "tick_p95": 7,
+        "tick_p99": 15,
+        "input_p99": 66,
+        "missed": 0,
+        "drops": 0,
+        "visibility": 1
+      }
+    },
+    "replay": {
+      "players": 20000,
+      "cpus": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "fixed_clock": true,
+      "warm_ticks": 2400,
+      "sample_ticks": 6000,
+      "chase_percent": 40,
+      "baseline": {
+        "online": 20000,
+        "tick_ends": 120000000,
+        "tick_gaps": 0,
+        "incomplete": 0,
+        "errors": 0,
+        "state_records": 26435617835,
+        "use_results": 998088,
+        "work_p50_ms": 21.519,
+        "work_p95_ms": 28.999,
+        "work_p99_ms": 33.986,
+        "process_cpu_ms_per_tick": 64.091,
+        "over_50ms": 0
+      },
+      "candidate": {
+        "online": 20000,
+        "tick_ends": 120000000,
+        "tick_gaps": 0,
+        "incomplete": 0,
+        "errors": 0,
+        "state_records": 26435617835,
+        "use_results": 998088,
+        "work_p50_ms": 14.894,
+        "work_p95_ms": 20.467,
+        "work_p99_ms": 24.885,
+        "process_cpu_ms_per_tick": 40.786,
+        "over_50ms": 0
+      }
+    },
+    "loopback": {
+      "players": 19000,
+      "hold_seconds": 300,
+      "server_cpus": [
+        0,
+        1,
+        2
+      ],
+      "client_cpus": [
+        3
+      ],
+      "channels": 64,
+      "sweep": true,
+      "chase_percent": 40,
+      "chat_percent": 1,
+      "baseline": {
+        "online": 12533,
+        "seconds": 300.06,
+        "mean_hz": 8.295,
+        "slowest_hz": 2.086,
+        "tick_ends": 47290502,
+        "tick_gaps": 5318509,
+        "incomplete": 6656,
+        "errors": 6467,
+        "state_records": 1054635444,
+        "chat_requests": 4247,
+        "chat_deliveries": 170542,
+        "chat_echoes": 4009,
+        "chat_rejects": 0,
+        "observed_kernel_receive_drops": {
+          "server": 0,
+          "driver": 7589097
+        }
+      },
+      "candidate": {
+        "online": 12862,
+        "seconds": 300.03,
+        "mean_hz": 8.322,
+        "slowest_hz": 2.22,
+        "tick_ends": 47441847,
+        "tick_gaps": 4476370,
+        "incomplete": 7983,
+        "errors": 6138,
+        "state_records": 1358227697,
+        "chat_requests": 4572,
+        "chat_deliveries": 233209,
+        "chat_echoes": 4348,
+        "chat_rejects": 0,
+        "observed_kernel_receive_drops": {
+          "server": 0,
+          "driver": 6603533
+        }
+      }
+    },
+    "two_driver_loopback": {
+      "players": 19000,
+      "seconds_per_driver": 300,
+      "server_cpus": [
+        0,
+        1
+      ],
+      "driver_cpus": [
+        2,
+        3
+      ],
+      "players_per_driver": [
+        9504,
+        9496
+      ],
+      "channels_per_driver": 64,
+      "sweep": true,
+      "chase_percent": 40,
+      "chat_percent": 1,
+      "baseline": {
+        "online_at_end": 19000,
+        "mean_hz": 7.988,
+        "slowest_hz": 7.985,
+        "tick_ends": 45539198,
+        "tick_gaps": 0,
+        "incomplete": 0,
+        "errors": 0,
+        "chat_requests": 5894,
+        "chat_echoes": 5894,
+        "observed_kernel_receive_drops": {
+          "server": 0,
+          "left": 0,
+          "right": 0
+        }
+      },
+      "candidate": {
+        "online_at_end": 19000,
+        "mean_hz": 8.327,
+        "slowest_hz": 8.325,
+        "tick_ends": 47468811,
+        "tick_gaps": 0,
+        "incomplete": 0,
+        "errors": 0,
+        "chat_requests": 5917,
+        "chat_echoes": 5917,
+        "observed_kernel_receive_drops": {
+          "server": 0,
+          "left": 0,
+          "right": 0
+        }
+      }
+    },
+    "candidate_checks": {
+      "stock_referee": {
+        "players": 200,
+        "seconds": 120,
+        "hotspot_seed": 42,
+        "checks_passed": 24,
+        "conformant": true
+      },
+      "reconnect_oracle": "256 players, 98,867,108 directed pair checks, 0 errors, 8 GSO fallbacks"
+    }
+  },
   "peer_comparison_and_chat": {
     "peer_sources": {
       "7": "https://github.com/arjaythedev/mmo-server-challenge/blob/1eda0f6e8b21372d67501030d7695394a8ae21b1/submissions/snow-mans-land-unorig-username/crates/server/src/grid.rs",
