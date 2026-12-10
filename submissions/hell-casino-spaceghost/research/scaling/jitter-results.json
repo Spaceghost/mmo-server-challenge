@@ -570,6 +570,182 @@
         4
       ],
       "conformant": true
+    },
+    "real_udp_fixed_load": {
+      "base-a": {
+        "players": 21500,
+        "sample_ticks": 160,
+        "warm_ticks": 2400,
+        "state_records": 818031055,
+        "tick_ends": 3440000,
+        "tick_gaps": 0,
+        "incomplete": 0,
+        "errors": 0,
+        "wall_seconds": 22.087,
+        "process_cpu_ms_per_tick": 139.057,
+        "received_datagrams": 10655428,
+        "received_udp_bytes": 11086888288
+      },
+      "trial-a": {
+        "players": 21500,
+        "sample_ticks": 160,
+        "warm_ticks": 2400,
+        "state_records": 818031055,
+        "tick_ends": 3440000,
+        "tick_gaps": 0,
+        "incomplete": 0,
+        "errors": 0,
+        "wall_seconds": 21.942,
+        "process_cpu_ms_per_tick": 138.703,
+        "received_datagrams": 10655428,
+        "received_udp_bytes": 11086888288
+      },
+      "trial-b": {
+        "players": 21500,
+        "sample_ticks": 160,
+        "warm_ticks": 2400,
+        "state_records": 818031055,
+        "tick_ends": 3440000,
+        "tick_gaps": 0,
+        "incomplete": 0,
+        "errors": 0,
+        "wall_seconds": 22.024,
+        "process_cpu_ms_per_tick": 138.757,
+        "received_datagrams": 10655428,
+        "received_udp_bytes": 11086888288
+      },
+      "base-b": {
+        "players": 21500,
+        "sample_ticks": 160,
+        "warm_ticks": 2400,
+        "state_records": 818031055,
+        "tick_ends": 3440000,
+        "tick_gaps": 0,
+        "incomplete": 0,
+        "errors": 0,
+        "wall_seconds": 21.749,
+        "process_cpu_ms_per_tick": 138.749,
+        "received_datagrams": 10655428,
+        "received_udp_bytes": 11086888288
+      }
+    },
+    "real_udp_method": "21,500 clients, 40% chasing, 2 synchronous server CPUs and 2 receiver CPUs. Base uses the previous wire writer with the same instrumentation; trial uses the new row spans and announcement bitmap. All bytes also validated locally."
+  },
+  "comparison_9000": {
+    "base-a": {
+      "players": 9000,
+      "sample_ticks": 200,
+      "warm_ticks": 2400,
+      "state_records": 182712712,
+      "tick_ends": 1800000,
+      "tick_gaps": 0,
+      "incomplete": 0,
+      "errors": 0,
+      "wall_seconds": 10.435,
+      "process_cpu_ms_per_tick": 50.03,
+      "received_datagrams": 3092044,
+      "received_udp_bytes": 2516479289,
+      "referee_style_receiver_p95_p99_ms": [
+        389,
+        430
+      ],
+      "tick_work_p99_ms": 60.371
+    },
+    "phase-a": {
+      "players": 9000,
+      "sample_ticks": 200,
+      "warm_ticks": 2400,
+      "state_records": 182712712,
+      "tick_ends": 1800000,
+      "tick_gaps": 0,
+      "incomplete": 0,
+      "errors": 0,
+      "wall_seconds": 10.503,
+      "process_cpu_ms_per_tick": 50.235,
+      "received_datagrams": 3092044,
+      "received_udp_bytes": 2516479289,
+      "referee_style_receiver_p95_p99_ms": [
+        519,
+        535
+      ],
+      "tick_work_p99_ms": 65.273
+    },
+    "batch16-a": {
+      "players": 9000,
+      "sample_ticks": 200,
+      "warm_ticks": 2400,
+      "state_records": 182712712,
+      "tick_ends": 1800000,
+      "tick_gaps": 0,
+      "incomplete": 0,
+      "errors": 0,
+      "wall_seconds": 10.502,
+      "process_cpu_ms_per_tick": 50.28,
+      "received_datagrams": 3092044,
+      "received_udp_bytes": 2516479289,
+      "referee_style_receiver_p95_p99_ms": [
+        492,
+        497
+      ],
+      "tick_work_p99_ms": 60.303
+    },
+    "batch16-b": {
+      "players": 9000,
+      "sample_ticks": 200,
+      "warm_ticks": 2400,
+      "state_records": 182712712,
+      "tick_ends": 1800000,
+      "tick_gaps": 0,
+      "incomplete": 0,
+      "errors": 0,
+      "wall_seconds": 10.402,
+      "process_cpu_ms_per_tick": 50.241,
+      "received_datagrams": 3092044,
+      "received_udp_bytes": 2516479289,
+      "referee_style_receiver_p95_p99_ms": [
+        368,
+        388
+      ],
+      "tick_work_p99_ms": 62.045
+    },
+    "phase-b": {
+      "players": 9000,
+      "sample_ticks": 200,
+      "warm_ticks": 2400,
+      "state_records": 182712712,
+      "tick_ends": 1800000,
+      "tick_gaps": 0,
+      "incomplete": 0,
+      "errors": 0,
+      "wall_seconds": 10.431,
+      "process_cpu_ms_per_tick": 50.147,
+      "received_datagrams": 3092044,
+      "received_udp_bytes": 2516479289,
+      "referee_style_receiver_p95_p99_ms": [
+        433,
+        451
+      ],
+      "tick_work_p99_ms": 63.75
+    },
+    "base-b": {
+      "players": 9000,
+      "sample_ticks": 200,
+      "warm_ticks": 2400,
+      "state_records": 182712712,
+      "tick_ends": 1800000,
+      "tick_gaps": 0,
+      "incomplete": 0,
+      "errors": 0,
+      "wall_seconds": 10.464,
+      "process_cpu_ms_per_tick": 50.181,
+      "received_datagrams": 3092044,
+      "received_udp_bytes": 2516479289,
+      "referee_style_receiver_p95_p99_ms": [
+        437,
+        452
+      ],
+      "tick_work_p99_ms": 61.513
     }
-  }
+  },
+  "comparison_9000_method": "d6aeb20 layout with 2 synchronous server CPUs and 2 receiver CPUs. Base is existing port order and sendmmsg(32); phase is heaviest port first by emitted bytes four ticks earlier; batch16 changes only the send batch to 16. Each 200-tick timed sample follows 2,400 warmup ticks."
 }
