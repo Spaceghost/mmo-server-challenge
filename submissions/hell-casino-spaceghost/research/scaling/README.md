@@ -2,11 +2,64 @@
 
 The official five-minute benchmark held **20,500 players** on `13822c0` with 45 ms p95 tick jitter, 99 ms p99, 99.9984% visibility and zero dropped connections. This was the first published challenge hold over 20,000. Ghost Town’s best published hold was 18,000 on `1adb7e4`. Hell Casino also passed 21,500 during the ramp. Its five-minute hold there failed the jitter thresholds, reaching 891 ms p95 and 1,440 ms p99. The EC2 server registered outbound bandwidth and packet-rate allowance exceedances over the full run. [Official Hell Casino result](https://github.com/arjaythedev/mmo-server-challenge/pull/3#issuecomment-7577537204) · [AWS run](https://github.com/arjaythedev/mmo-server-challenge/actions/runs/48477631454) · [Official Ghost Town result](https://github.com/arjaythedev/mmo-server-challenge/pull/6#issuecomment-7564494583)
 
+## Working above the 20,500-player score
+
+The official 20,500-player hold received 14.82 Gbit/s of UDP payload and 1.64 million datagrams per second. At 21,500 those figures rose to 16.27 Gbit/s and 1.78 million datagrams per second, or approximately 16.67 Gbit/s including 28 bytes of IPv4 and UDP headers per datagram. Both holds recorded zero load-generator stalls. The 21,500 hold exceeded the jitter thresholds. The ENA counters cover the entire run, including the ramp. AWS lists 12.5 Gbit/s baseline and up to 40 Gbit/s burst for this instance. Bursting uses network I/O credits and shared capacity. [Official result](https://github.com/arjaythedev/mmo-server-challenge/pull/3#issuecomment-7577537204) · [Run and artifacts](https://github.com/arjaythedev/mmo-server-challenge/actions/runs/48477631454) · [Instance specifications](https://docs.aws.amazon.com/ec2/latest/instancetypes/co.html) · [AWS bandwidth and credits](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/ec2-instance-network-bandwidth.html#available-instance-bandwidth)
+
+### What travels on the wire
+
+At a fixed 21,500 players, the previous head sent 3,071,202,924 position records in 600 measured ticks. Those records alone accounted for 39.93 GB of the 41.71 GB UDP payload, or 95.7%. Each visible subject costs 13 bytes for its identity, exact x/y coordinates and flags. IDs and coordinates must reach each viewer at the required near and far update rates. The stock client has no opcode for a shared block reference or coordinate delta. The server can share row storage and use masks and offsets internally. [Challenge visibility rules](https://github.com/arjaythedev/mmo-server-challenge/blob/6df619e9f5155a57cbf3c3f9f25cf39c335bbe8f/README.md) · [STATE frame](https://github.com/arjaythedev/mmo-server-challenge/blob/6df619e9f5155a57cbf3c3f9f25cf39c335bbe8f/docs/PROTOCOL.md#server--client)
+
+The server encodes an authoritative row once per subject per tick. A worker copies contiguous visible runs and compacts the selected rows at the edges of a circle. Each finished STATE frame then needs one contiguous copy. A position-only datagram fills 1,395 bytes with 105 records. When the reliable prefix fits, Linux uses that stride for UDP segmentation. Longer prefixes and game events retain the 1,400-byte budget. Each destination keeps its own tick, sequence numbers and delivery order.
+
+### Fixed-workload results and game headroom
+
+| Workload on the local i7-9700K | Previous head `c3077ac` | Release `08261d3` |
+| --- | ---: | ---: |
+| 22,500 players, 6,000 ticks, in-process CPU per tick | 38.58 ms | 35.91 ms |
+| Same replay, elapsed tick work p99 | 27.25 ms | 21.97 ms |
+| Same replay, peak resident memory including the clients | 118.6 MiB | 91.4 MiB |
+| 21,500 players, 600 ticks, real UDP and validation, CPU per tick | 140.71 ms | 138.46 ms |
+| Same UDP workload, payload received | 41.711 GB | 41.611 GB |
+| 22,500 players, 75% hotspot pursuit, real UDP CPU per tick | 209.26 ms | 202.27 ms |
+| Same dense UDP workload, peak resident memory including the client fixture | 117.8 MiB | 84.9 MiB |
+| Same dense UDP workload, received payload per wall-clock second | 11.45 Gbit/s | 11.60 Gbit/s |
+
+At 22,500, the full simulation delivered all **135,000,000 player ticks** and **33,647,323,163 position records** on both builds. In a separate comparison, both produced identical hashes of 818,031,055 records including recipient, tick, subject, exact coordinate bits and flags.
+
+The matched real-UDP comparison used two cores for the server and two for the receivers. Each receiver pair accounted for every byte. The table averages two current-head UDP runs at 21,500. Their p99 elapsed tick work was 272.46 and 188.03 ms against 165.20 ms previously. Every measured tick in these socket runs exceeded 50 ms. The 17,000-player build used 178.07 CPU-ms/tick over that same UDP workload, giving 1.29× the delivered player ticks per CPU-second on this revision.
+
+At 75% hotspot pursuit, the earlier 17,000-player build used 197.65 CPU-ms/tick in process and this revision used 71.13, a 2.78× gain on the same 11,582,631,219 records. Against the previous PR head, CPU fell from 77.33 to 71.13 ms. Dense in-process p99 elapsed work rose from 38.23 to 46.22 ms and 4 ticks exceeded 50 ms. The dense workload would require 42.34 Gbit/s including IPv4/UDP at its busiest nominal 20 Hz second. The last table row measures actual loopback delivery. [Per-run measurements and receiver receipts](results.json)
+
+In a separate five-minute wall-clock run, 22,500 UDP clients stayed connected and received 4,442,903,070 positions at 6.55 Hz. The drivers observed 0 tick gaps, 0 partial ticks and 0 protocol errors. The server and receiver sockets recorded 0 drops. The server alone reached 75.9 MiB peak RSS. In its last minute, the server used 157.74 CPU-ms per tick, including an estimated 110.34 inside `sendmmsg`. The challenge requires 20 Hz. The official score remains the independently refereed 20,500-player hold.
+
+At 21,500, doubling delivered work per CPU-second from the previous build would require 70.36 CPU-ms for the entire tick. The measured sending system calls alone consumed an estimated 101.18 CPU-ms per tick on this Linux loopback workload. At the same crowd and update cadence, removing every byte outside the exact position records could save at most 4.3% of the previous UDP payload. Both measurements include the same player movement and visibility requirements.
+
+The reliable lanes now start with eight outgoing slots. They can grow through 16, 32 and 64 while preserving every unacknowledged sequence. Staging hands the filled chunk directly to the resend queue. A session allocates its receive-reordering table on the first out-of-order message. This reduces fixed session storage from **2,192 to 216 bytes per slot**, and the executable's zero-initialized data from 236.3 to 117.8 MiB. The measured replay recovered 27.3 MiB of peak resident memory.
+
+The Linux executable occupies 80.8 KiB on disk. The bridge serves the 8.89 MiB of browser assets separately. World updates and casino actions run in memory. In 30 seconds of the dense real-UDP test, Linux charged the server 0 bytes of block reads and 4,096 bytes of block writes, including writes to its diagnostic log.
+
+A scatter/gather experiment described shared position runs as offsets into immutable world rows. At 32- and 64-row minimums, 14.4% and 32.9% of the UDP bytes came from borrowed slices. The experiment copied groups with more than 16 slices into contiguous memory. It sent exactly the same 24.257 GB as an owned copy. The copy used 140.76 CPU-ms/tick and the 32/64-row scatter variants used 142.90/143.35. Sampled time inside the kernel send call was 101.10, 102.40 and 103.64 CPU-ms/tick respectively. The release uses the contiguous gather. It took 141.23 CPU-ms/tick with the same reassembly in the driver. [Scatter experiment](results.json)
+
+A smaller transmit buffer used the known row and reliable-message counts to reserve space for each viewer. It reduced the number of batch sends at 21,500 by 2.3%, and changed full-replay resident memory by only 24 KiB. Under the dense real-UDP workload it used 204.05 CPU-ms/tick and 89.3 MiB, against 202.27 CPU-ms/tick and 84.9 MiB for the release. The release keeps the larger buffer.
+
+The server logs a ten-second mean and the largest one-second interface TX sample, along with interface packet rate, live sessions, tick rate, process user/system CPU cores and peak resident memory. On AWS these lines appear in the server log for each hold. Interface counters include other traffic on that device. The referee supplies the independent delivery and jitter measurements.
+
+### Sources and experiments
+
+Massdrift’s four publisher-provided English transcripts describe sharing visibility decisions, releasing finished batches while other workers continue, and carrying visibility masks through encoding. In the fan-out talk, positions are compressed relative to a viewer. Hell Casino uses the mask idea with the challenge’s exact coordinates. The architecture and NATS talks distinguish replaceable position updates from durable events. In this server the reliable UDP lane carries names, departures and game actions. [Two-phase tick, 14:51](https://www.youtube.com/watch?v=CNIDpY90jIU&t=891s) · [Sending completed batches, 15:45](https://www.youtube.com/watch?v=CNIDpY90jIU&t=945s) · [Fan-out, 10:30](https://www.youtube.com/watch?v=nhud3vYKK3g&t=630s) · [World ownership](https://www.youtube.com/watch?v=_q6SmNYa06U&t=240s) · [NATS delivery choices](https://www.youtube.com/watch?v=FQTWNjfk6Ps&t=540s)
+
+The last two reviewed commits on Million-Pound Fish introduced shared interior STATE blocks and dense tile plans, then added guarded temporal visibility and persistent payload reuse. In a 500-tick test at 21,500, grouping nearby viewers into tiles took 36.14 to 37.87 CPU-ms/tick against 36.29 to 36.41 for the previous Hell Casino head. A direct gather of selected rows took 34.25 and 34.32 in two runs with identical output. Exact reuse for whole stationary neighborhoods took 34.44. An experimental packer that removed all padding increased kernel messages by roughly 10% because differently sized segments split batches. [Dense tiles and shared STATE](https://github.com/arjaythedev/mmo-server-challenge/pull/11/commits/ad99fa5ffe6c5aa409e7497009fdf3b3fe46a8ba) · [Guarded visibility and persistent reuse](https://github.com/arjaythedev/mmo-server-challenge/pull/11/commits/56b745ed5ca20d47857a4558b41fc385d09a573d)
+
+Trash Panda points `sendmmsg` at worker-owned scratch until its flush returns. Hell Casino likewise retains ownership of finished buffers until Linux finishes the send. On the same EC2 instance type, Trash Panda measured 2,001 ms p99 jitter with four pinned workers at 13,000 players and 232 ms with eight unpinned workers. That comparison changed both worker count and affinity. Hell Casino already sizes its worker pool from the CPUs available to the process and lets Linux schedule the threads. [Scratch lifetime](https://github.com/Benedikt-Frenzel/mmo-server-challenge/commit/ee16eea506febe989d3c63a4bd4559eb17004b86) · [AWS worker comparison](https://github.com/Benedikt-Frenzel/mmo-server-challenge/blob/933eb15589132cf492a4b558eb98733caa9c8512/submissions/trash-panda-Benedikt-Frenzel/BENCHMARKS.md)
+
+Starfall’s fork tests 16 positions at a time with AVX-512 and compacts the matches. Across 135,168 selection tests, including exact radius boundaries and short final batches, its native AVX2 filter, a portable execution of its AVX-512 filter, Hell Casino’s native AVX2 mask and the scalar reference agreed. The local CPU supports AVX2. Native AVX-512 throughput on the challenge machine is unmeasured. [Starfall filter](https://github.com/AmmarkoV/mmo-server-challenge/blob/b7c15083f12d45bfa7a232c5073ed51670686228/submissions/starfall-AmmarkoV/src/simd.h) · [Portable intrinsics used for the correctness check](https://github.com/simd-everywhere/simde/tree/71fd833d9666141edcd1d3c109a80e228303d8d7)
+
 ## CPU cost at a fixed 20,000 players
 
-The earlier ranked build (`3ae75c5`), the 20,500-player build (`13822c0`) and this revision ran the same moving crowd on an i7-9700K with hotspot seed `287573953`. In the 6,000 measured ticks every build delivered all 120,000,000 player ticks, 26,435,617,835 positions and 998,088 USE results. A separate comparison hashed 675,108,285 position records by recipient, tick, subject, exact coordinates and flags. The original and newest builds produced the same digest.
+The earlier ranked build (`3ae75c5`), the 20,500-player build (`13822c0`) and `c3077ac` ran the same moving crowd on an i7-9700K with hotspot seed `287573953`. In the 6,000 measured ticks every build delivered all 120,000,000 player ticks, 26,435,617,835 positions and 998,088 USE results. A separate comparison hashed 675,108,285 position records by recipient, tick, subject, exact coordinates and flags. The original and newest builds produced the same digest.
 
-| Aggregate process CPU per server tick | `3ae75c5` | `13822c0` | This revision | Speedup vs. `3ae75c5` |
+| Aggregate process CPU per server tick | `3ae75c5` | `13822c0` | `c3077ac` | Speedup vs. `3ae75c5` |
 | --- | ---: | ---: | ---: | ---: |
 | In-process delivery, 6,000 ticks | 64.22 ms | 40.79 ms | 32.03 ms | 2.00× |
 | Real loopback UDP plus in-process validation, 1,200 ticks | 159.65 ms | 137.16 ms | 127.69 ms | 1.25× |
@@ -203,9 +256,19 @@ REPLAY_CLOCK=1 CROWD=20000 WARM_TICKS=2400 SAMPLE_TICKS=6000 \
   LD_PRELOAD="$PWD/build/scaling/replay.so" ./build/hellcasino
 ```
 
+The 22,500-player comparisons use the same fixed world seed as the official 20,500 hold. The local drivers and the official referee generate their own movement. The fixed-clock replay gives each tested build identical inputs. The first command runs the standard 40% hotspot crowd for 6,000 measured ticks. The second concentrates 75% of the same clients for a burst-demand stress case. Each JSON result reports the peak resident set of the server process including the in-process clients.
+
+```sh
+export BIND_ADDRESS=127.0.0.1 PORT=19600 HOTSPOT_SEED=594494449 REPLAY_CLOCK=1
+CROWD=22500 CHASE_PERCENT=40 WARM_TICKS=2400 SAMPLE_TICKS=6000 \
+  LD_PRELOAD="$PWD/build/scaling/replay.so" taskset -c 0-3 ./build/hellcasino
+CROWD=22500 CHASE_PERCENT=75 WARM_TICKS=2400 SAMPLE_TICKS=600 \
+  LD_PRELOAD="$PWD/build/scaling/replay.so" taskset -c 0-3 ./build/hellcasino
+```
+
 To compare the exact positions delivered by two builds, add `-DCROWD_STATE_DIGEST` to the replay library build. Run both executables with hotspot seed `287573953`, the same fixed clock, 2,400 warmup ticks and 160 sample ticks. The library hashes the viewer, tick, subject, coordinate bits and flags. Summing and XORing those hashes makes the result independent of the order of subjects within a tick.
 
-For a fixed-input replay with kernel delivery, build the following two programs. Start the two receivers in separate terminals on a Linux host with UDP segmentation and receive offload (GSO/GRO). Both print `ready` when they own their half of the 1,250 loopback sockets. A run needs at least 625 available file descriptors per receiver and ports 17300 through 18549 on 127.66.22.4.
+For a fixed-input replay with kernel delivery, build the following two programs. Start the two receivers in separate terminals on a Linux host with UDP segmentation and receive offload (GSO/GRO). Each prints `ready` after binding its share of the loopback sockets. The default 20,000-player run uses 1,250 sockets on ports 17300 through 18549 on 127.66.22.4. For 21,500 or 22,500 players, pass that count as the second argument to **both** receivers and set `CROWD` to the same value. Those runs use 1,344 or 1,407 sockets, respectively, shared evenly between the receivers.
 
 ```sh
 cc -std=gnu11 -O3 -ffp-contract=off -Wall -Wextra -Werror -DCROWD_FORWARD_UDP \
@@ -222,7 +285,9 @@ BIND_ADDRESS=127.0.0.1 PORT=26128 HOTSPOT_SEED=287573953 REPLAY_CLOCK=1 \
   LD_PRELOAD="$PWD/build/scaling/forward.so" taskset -c 0,1 ./build/hellcasino
 ```
 
-After the server exits, press Ctrl-C in both receiver terminals. Their two byte counts must add up to the server’s `wire bytes`. Restart the receivers before testing another build. During the measured ticks the fixture forwards each batch through the kernel and validates the protocol frames in process. Server process CPU includes both operations. The receivers run on the other two cores.
+The `loopback_payload_gbps` field uses elapsed wall time for the measured sends. The `peak_payload_gbps` and `peak_ipv4_gbps` fields describe demand per 20 game ticks. After the server exits, press Ctrl-C in both receiver terminals. Their two byte counts must add up to the server’s `wire bytes`. Restart the receivers before testing another build. During the measured ticks the fixture forwards each batch through the kernel and validates the protocol frames in process. Server process CPU includes both operations. The receivers run on the other two cores.
+
+To exercise the reliable queue, start `./run.sh` on the default loopback port and run `python3 checks/reliable-window.py` from the submission directory. The test delivers MOVE before HELLO, holds acknowledgements through 40 numbered replies, and reconnects on the same socket.
 
 The transport-only control uses the production UDP queues and 20,000 recipients on real local sockets. It sends one minimum-sized 42-byte tick per guest. The first three available CPUs serve the packets and the fourth drains the sockets. The control takes about twenty seconds.
 
