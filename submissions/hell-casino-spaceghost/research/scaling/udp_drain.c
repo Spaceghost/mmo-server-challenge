@@ -1,4 +1,4 @@
-/* Receive one half of the fixed 20,000-player replay over real loopback UDP.
+/* Receive one half of a fixed-input replay over real loopback UDP.
  * On SIGTERM, finish draining queued data and report the received byte count. */
 #define _GNU_SOURCE
 #include <arpa/inet.h>
@@ -11,7 +11,7 @@
 #include <sys/epoll.h>
 #include <sys/socket.h>
 
-enum { BATCH = 8, GROUPS = 1250, BASE_PORT = 17300 };
+enum { BATCH = 8, SERVER_PORTS = 16, BASE_PORT = 17300 };
 static volatile sig_atomic_t stopping;
 static unsigned char payload[BATCH][65536];
 
@@ -26,10 +26,20 @@ static void fail(const char *operation) {
 }
 
 int main(int argc, char **argv) {
-    if (argc != 2 || (strcmp(argv[1], "0") && strcmp(argv[1], "1"))) {
-        fputs("Usage: udp-drain 0|1\n", stderr);
+    if ((argc != 2 && argc != 3) || (strcmp(argv[1], "0") && strcmp(argv[1], "1"))) {
+        fputs("Usage: udp-drain 0|1 [players]\n", stderr);
         return 2;
     }
+    long players = 20000;
+    if (argc == 3) {
+        char *end;
+        players = strtol(argv[2], &end, 10);
+        if (*end || players < 1 || players > 65000) {
+            fputs("Player count must be between 1 and 65000.\n", stderr);
+            return 2;
+        }
+    }
+    int groups = (int)(players + SERVER_PORTS - 1) / SERVER_PORTS;
     int poller = epoll_create1(EPOLL_CLOEXEC);
     if (poller < 0)
         fail("epoll_create1");
@@ -37,7 +47,7 @@ int main(int argc, char **argv) {
     signal(SIGINT, stop);
     struct sockaddr_in addr = {.sin_family = AF_INET};
     inet_pton(AF_INET, "127.66.22.4", &addr.sin_addr);
-    for (int i = atoi(argv[1]); i < GROUPS; i += 2) {
+    for (int i = atoi(argv[1]); i < groups; i += 2) {
         int fd = socket(AF_INET, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
         int enable = 1, buffer = 4 * 1024 * 1024;
         if (fd < 0)

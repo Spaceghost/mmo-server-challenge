@@ -13,6 +13,7 @@
 #include <sys/random.h>
 #include <sys/socket.h>
 #include <time.h>
+#include "capacity.h"
 
 enum { PORTS = 16, BATCH = 32, MTU = 1400 };
 static int fds[PORTS];
@@ -89,6 +90,8 @@ static void *worker_loop(void *arg) {
 }
 
 void net_fanout(PortJob job, int online) {
+    atomic_store_explicit(&capacity_online, (unsigned)online, memory_order_relaxed);
+    atomic_fetch_add_explicit(&capacity_ticks, 1, memory_order_relaxed);
     if (online >= 512 && sender_count && !async_started) start_senders();
     if (worker_count == 1 || online < BATCH * 2) {
         for (int port = 0; port < PORTS; ++port) job(0, port);
@@ -147,8 +150,7 @@ int net_open(void) {
         PortQueue *q = &tx[port];
         Transmit *io = &q->io;
         io->gso = 1;
-        /* Prepare immutable sendmmsg addresses, vectors and GSO control
-         * headers once. Per destination only the address and lengths change. */
+        /* Reuse the address, iovec and ancillary storage for each batch slot. */
         for (int j = 0; j < BATCH; ++j) {
             io->addresses[j].sin_family = AF_INET;
             struct msghdr *h = &io->msg[j].msg_hdr;
@@ -162,8 +164,6 @@ int net_open(void) {
             c->cmsg_level = IPPROTO_UDP;
             c->cmsg_type = UDP_SEGMENT;
             c->cmsg_len = CMSG_LEN(sizeof(uint16_t));
-            const uint16_t width = MTU;
-            memcpy(CMSG_DATA(c), &width, sizeof width);
         }
         q->current = &q->blocks[0];
         for (int i = 0; i < DEPTH; ++i) {
@@ -184,6 +184,10 @@ int net_open(void) {
         if (err) { fprintf(stderr, "Fanout worker: %s\n", strerror(err)); return -1; }
         pthread_detach(thread);
     }
+    pthread_t monitor;
+    if (pthread_create(&monitor, NULL, sample_capacity,
+                       (ntohl(bind_addr.s_addr) >> 24) == 127 ? (void *)"lo" : NULL) == 0)
+        pthread_detach(monitor);
     return 0;
 }
 
@@ -245,27 +249,31 @@ static void flush_messages(int port) {
     b->count = 0;
 }
 
-static int message(int port, uint64_t peer, int segmented) {
+static int message(int port, uint64_t peer, uint16_t width) {
     Transmit *b = &tx[port].io;
-    if (b->count == BATCH) flush_messages(port);
     int i = b->count++;
     b->addresses[i].sin_port = (uint16_t)peer;
     b->addresses[i].sin_addr.s_addr = (uint32_t)(peer >> 16);
-    b->msg[i].msg_hdr.msg_controllen = segmented ? sizeof b->controls[i].data : 0;
+    b->msg[i].msg_hdr.msg_controllen = width ? sizeof b->controls[i].data : 0;
+    if (width)
+        memcpy(CMSG_DATA(CMSG_FIRSTHDR(&b->msg[i].msg_hdr)), &width, sizeof width);
     return i;
 }
 
 static void pack_messages(int port, uint64_t peer, WireSegment *parts, int count) {
     Transmit *b = &tx[port].io;
+    const int width = count > 1 ? (int)(parts[1].bytes - parts[0].bytes) : MTU;
     while (count) {
+        if (b->count == BATCH) flush_messages(port);
         int n = 1;
-        /* Stop after a short tail, rather than padding it to another MTU. */
-        while (b->gso && n < count && n < GSO_PARTS && parts[n-1].size >= MTU - 80) {
-            memset(parts[n-1].bytes + parts[n-1].size, 0, MTU - parts[n-1].size);
+        /* Every non-final GSO segment must have exactly this width. */
+        while (b->gso && n < count && n < GSO_PARTS && parts[n-1].size >= width - 80) {
+            int size = parts[n-1].size;
+            if (size < width) memset(parts[n-1].bytes + size, 0, (size_t)(width-size));
             ++n;
         }
-        int idx = message(port, peer, n > 1);
-        size_t length = (size_t)(n - 1) * MTU + parts[n - 1].size;
+        int idx = message(port, peer, n > 1 ? (uint16_t)width : 0);
+        size_t length = (size_t)(n - 1) * width + parts[n - 1].size;
         b->iov[idx] = (struct iovec){parts[0].bytes, length};
         parts += n;
         count -= n;
@@ -360,9 +368,9 @@ void net_send_snapshot(int port, uint64_t peer, WireSegment *parts, int count) {
     TxBlock *block = tx[port].current;
     block->clients[block->count++] = (Delivery){peer, (int)(parts - block->parts), count};
     block->cursor += count;
-    /* Inside one snapshot every part starts MTU bytes after its predecessor.
-     * The next recipient starts just after the actual tail, even for a tiny tick. */
-    block->bytes += (count-1)*MTU + parts[count-1].size;
+    /* The final short datagram ends exactly where the next recipient begins. */
+    WireSegment *last = &parts[count-1];
+    block->bytes = (int)(last->bytes - block->payload) + last->size;
 }
 
 void net_send(int port, uint64_t peer, const uint8_t *bytes, int size) {

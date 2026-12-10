@@ -59,6 +59,20 @@ static inline void copy_wire_rows(uint8_t *dst, const uint8_t *src, int rows) {
     }
 }
 
+/* Compact a visibility mask into adjacent complete wire records. Both
+ * backing arrays have an extra row, permitting a 16-byte overlapping copy
+ * for each selected 13-byte record. Only the first count * 13 bytes are emitted. */
+static inline int gather_wire_rows(uint8_t *dst, const uint8_t *src, uint32_t mask) {
+    int count = 0;
+    while (mask) {
+        unsigned index = (unsigned)__builtin_ctz(mask);
+        memcpy(dst + (size_t)count * 13, src + (size_t)index * 13, 16);
+        ++count;
+        mask &= mask - 1;
+    }
+    return count;
+}
+
 typedef void (*PortJob)(int worker, int port);
 void net_fanout(PortJob job, int online);
 void net_flush_port(int port);

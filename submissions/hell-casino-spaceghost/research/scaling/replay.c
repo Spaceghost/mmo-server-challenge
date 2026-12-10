@@ -5,6 +5,7 @@
 #include <errno.h>
 #include <dlfcn.h>
 #include <sys/syscall.h>
+#include <sys/resource.h>
 #include <linux/udp.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -13,7 +14,7 @@
 
 static Guest *guests;
 static unsigned count, warm, sample, step, base, cursor[16], joined_limit;
-static uint64_t start, cpu_start, *elapsed, *compute, io_time[16], reading;
+static uint64_t start, cpu_start, wall_start, *elapsed, *compute, io_time[16], reading;
 typedef struct {
     uint64_t bytes, datagrams;
 } Traffic;
@@ -379,7 +380,7 @@ int clock_nanosleep(clockid_t clk, int flags, const struct timespec *abs, struct
                "\"bytes_per_player_s\":%.1f,\"work_p50_ms\":%.3f,\"work_p95_ms\":%.3f,\"work_p99_"
                "ms\":%.3f,\"process_cpu_ms_per_tick\":%.3f,"
                "\"over_50ms\":%llu,\"client_callback_ms_per_tick\":%.3f,\"peak_payload_gbps\":%.3f,"
-               "\"peak_ipv4_gbps\":%.3f,\"peak_datagrams_s\":%llu}\n",
+               "\"peak_ipv4_gbps\":%.3f,\"peak_datagrams_s\":%llu",
                transport, count, online, warm, sample, (unsigned long long)ends, (unsigned long long)gaps,
                (unsigned long long)partial, (unsigned long long)errors, (unsigned long long)records,
                (unsigned long long)uses, bytes * 20.0 / count / sample, elapsed[sample / 2] / 1e6,
@@ -387,6 +388,17 @@ int clock_nanosleep(clockid_t clk, int flags, const struct timespec *abs, struct
                cpu_ms_per_tick, (unsigned long long)late, sum * 1e-6 / sample,
                peak.bytes * 8e-9, peak_ipv4 * 8e-9,
                (unsigned long long)peak.datagrams);
+        double wall_seconds = (now - wall_start) * 1e-9;
+        printf(",\"wall_seconds\":%.3f", wall_seconds);
+#ifdef CROWD_FORWARD_UDP
+        /* Real elapsed time for the same datagrams checked by the clients.
+         * The rolling peaks above describe the game's nominal 20 Hz clock. */
+        printf(",\"loopback_payload_gbps\":%.3f", bytes * 8e-9 / wall_seconds);
+#endif
+        struct rusage usage;
+        if (!getrusage(RUSAGE_SELF, &usage))
+            printf(",\"peak_rss_kib\":%ld", usage.ru_maxrss);
+        puts("}");
         if (reject_gso)
             fprintf(stderr, "%u GSO fallbacks\n", fallback_count);
         if (pairs)
@@ -418,8 +430,10 @@ int clock_nanosleep(clockid_t clk, int flags, const struct timespec *abs, struct
     }
     memset(cursor, 0, sizeof cursor);
     reading = 0;
-    if (step == warm)
-        cpu_start = process_ns();
     start = ns_now();
+    if (step == warm) {
+        cpu_start = process_ns();
+        wall_start = start;
+    }
     return 0;
 }

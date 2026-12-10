@@ -28,6 +28,7 @@ local function net_wait(deadline: uint64) <cimport, nodecl> end
 local function get_float(bytes: Bytes): float32 <cimport'wire_read_float', nodecl> end
 local function put_float(bytes: Bytes, value: float32) <cimport'wire_write_float', nodecl> end
 local function malloc(size: csize): pointer <cimport, nodecl> end
+local function calloc(n: csize, size: csize): pointer <cimport, nodecl> end
 local function realloc(mem: pointer, size: csize): pointer <cimport, nodecl> end
 local function free(mem: pointer) <cimport, nodecl> end
 local function memcpy(dst: pointer, src: pointer, size: csize): pointer <cimport, nodecl> end
@@ -35,6 +36,7 @@ local function sqrtf(n: float32): float32 <cimport, nodecl> end
 local function isfinite(n: float32): boolean <cimport, nodecl> end
 local function first_set_bit(bits: uint32): cint <cimport, nodecl> end
 local function copy_wire_rows(dst: Bytes, src: Bytes, rows: cint) <cimport, nodecl> end
+local function gather_wire_rows(dst: Bytes, src: Bytes, mask: uint32): cint <cimport, nodecl> end
 local function cos(n: float64): float64 <cimport, nodecl> end
 local function sin(n: float64): float64 <cimport, nodecl> end
 local function exit(code: cint) <cimport, nodecl> end
@@ -51,13 +53,16 @@ local GRID <comptime> = 10000 // CELL_SIZE + 1
 local REL_QUEUE <comptime> = 64
 local REORDER <comptime> = 32
 local TICK_NS <comptime> = 50000000
+local STATE_STRIDE <comptime> = 21 + 9 + 105*13
 local REL_MAX <comptime> = 1300
 
 local Chunk = @record{size: cint, last: uint32, bytes: [REL_MAX]uint8}
--- Large reliable buffers live in the session slot. Fan-out can read the
--- frequently used player fields without walking those buffers every tick.
+-- Keep frequently accessed player fields separate from the reliable lanes.
+-- A staged chunk becomes its numbered outgoing message at commit.
+local INLINE_RELIABLE <comptime> = 8
+local ReorderQueue = @[REORDER]*Chunk
 local SessionStorage = @record{
-  staged: [REL_MAX]uint8, outgoing: [REL_QUEUE]*Chunk, ahead: [REORDER]*Chunk,
+  staged: *Chunk, inline_out: [INLINE_RELIABLE]*Chunk, outgoing: *[0]*Chunk, out_mask: uint32, ahead: *ReorderQueue,
   passage: voyage.Passage, supper: widow.Run, wallet: game.Wallet
 }
 local session_storage: [CAPACITY]SessionStorage
@@ -124,18 +129,17 @@ local fresh_bins: [CAPACITY]cint
 local fresh_bins_count: cint
 local peer_head: [CAPACITY]cint
 local peer_next: [CAPACITY]cint
-local ordered_rows: [CAPACITY][13]uint8
+local ordered_rows: [(CAPACITY+1)*13]uint8
 local order_index: [CAPACITY]cint
 local port_head: [16]cint
 local port_next: [CAPACITY]cint
 local sorted_ports: [CAPACITY]uint8
 -- Each dispatch worker owns its own stamps and UDP segmentation scratch.
-local Span = @record{first: cint, stop: cint}
 local Fanout = @record{
   known: [CAPACITY]uint64, visit: uint64,
-  spans: [CAPACITY]Span, span_count: cint, row_count: cint,
+  state_rows: [(CAPACITY+1)*13]uint8, row_count: cint,
   departed: [256]uint32, departure_count: cint, packets: *[0]Segment, discard: Segment, discard_bytes: [1400]uint8,
-  packet_count: cint, overflow: boolean
+  packet_count: cint, stride: cint, overflow: boolean
 }
 local fanout: [16]Fanout
 local tick: uint32
@@ -216,18 +220,38 @@ local function return_chunk(port: cint, chunk: *Chunk)
   spare_chunks[port][n], spare_count[port] = chunk, n+1
 end
 
+-- Most sessions need only the inline window. Preserve sequence numbers
+-- and retries when the number of outstanding chunks grows beyond it.
+local function grow_outgoing(p: *Player): boolean
+  local old_mask = p.storage.out_mask
+  local capacity = 2*(old_mask+1)
+  local slots = (@*[0]*Chunk)(calloc(csize(capacity), #pointer))
+  if slots == nilptr then return false end
+  local mask = capacity-1
+  for offset: uint32 = 0,old_mask do
+    local seq = p.acked+offset
+    slots[seq & mask] = p.storage.outgoing[seq & old_mask]
+  end
+  if old_mask >= INLINE_RELIABLE then free(p.storage.outgoing) end
+  p.storage.outgoing, p.storage.out_mask = slots, mask
+  return true
+end
+
 local function commit_reliable(p: *Player)
   if p.staged_size == 0 or p.closing then return end
   if p.next_out - p.acked == REL_QUEUE then
     p.closing = true
     return
   end
-  local chunk = take_chunk(p.port)
-  if chunk == nilptr then p.closing = true; return end
+  if p.next_out-p.acked > p.storage.out_mask and not grow_outgoing(p) then
+    p.closing = true
+    return
+  end
+  local chunk = p.storage.staged
   chunk.size = p.staged_size
   chunk.last = 0xffffffff_u32
-  memcpy(Bytes(&chunk.bytes[0]), Bytes(&p.storage.staged[0]), csize(chunk.size))
-  p.storage.outgoing[p.next_out % REL_QUEUE] = chunk
+  p.storage.staged = nilptr
+  p.storage.outgoing[p.next_out & p.storage.out_mask] = chunk
   p.next_out = p.next_out + 1
   p.staged_size = 0
 end
@@ -235,7 +259,11 @@ end
 local function queue(p: *Player, op: uint8, payload: cint): Bytes
   if p.staged_size + payload + 3 > REL_MAX then commit_reliable(p) end
   if p.closing then return nilptr end
-  local out = Bytes(&p.storage.staged[p.staged_size])
+  if p.storage.staged == nilptr then
+    p.storage.staged = take_chunk(p.port)
+    if p.storage.staged == nilptr then p.closing = true; return nilptr end
+  end
+  local out = Bytes(&p.storage.staged.bytes[p.staged_size])
   frame(out, op, payload)
   p.staged_size = p.staged_size + payload + 3
   return Bytes(&out[3])
@@ -813,6 +841,10 @@ local function receive_reliable(p: *Player, seq: uint32, data: Bytes, size: cint
   if seq < p.incoming or seq - p.incoming >= REORDER then return end
   if seq ~= p.incoming then
     local slot = seq % REORDER
+    if p.storage.ahead == nilptr then
+      p.storage.ahead = (@*ReorderQueue)(calloc(1, #ReorderQueue))
+      if p.storage.ahead == nilptr then return end
+    end
     if p.storage.ahead[slot] ~= nilptr then return end
     local chunk = take_chunk(p.port)
     if chunk == nilptr then return end
@@ -823,7 +855,7 @@ local function receive_reliable(p: *Player, seq: uint32, data: Bytes, size: cint
   end
   if not deliver(p, data, size) then p.closing = true; return end
   p.incoming = p.incoming + 1
-  while not p.closing do
+  while p.storage.ahead ~= nilptr and not p.closing do
     local slot = p.incoming % REORDER
     local chunk = p.storage.ahead[slot]
     if chunk == nilptr then break end
@@ -879,6 +911,8 @@ local function on_packet(port: cint, peer: uint64, data: Bytes, size: cint, epoc
       chat_limits[slot] = (@ChatLimit){}
       p.id, p.peer, p.port, p.nonce = id, peer, port, nonce
       p.storage = &session_storage[slot]
+      p.storage.outgoing = (@*[0]*Chunk)(&p.storage.inline_out[0])
+      p.storage.out_mask = INLINE_RELIABLE-1
       p.incoming, p.acked, p.next_out, p.sent = 1, 1, 1, 1
       p.heard, p.hello_due = tick, tick + 100
       active[active_count] = slot
@@ -897,7 +931,7 @@ local function on_packet(port: cint, peer: uint64, data: Bytes, size: cint, epoc
     local ack = uint32(read_le(Bytes(&data[5]), 4))
     if ack > p.sent then p.closing = true; return end
     while p.acked < ack do
-      local i = p.acked % REL_QUEUE
+      local i = p.acked & p.storage.out_mask
       return_chunk(p.port, p.storage.outgoing[i])
       p.storage.outgoing[i] = nilptr
       p.acked = p.acked + 1
@@ -938,8 +972,15 @@ local function remove_player(slot: cint)
   bye[0] = 6
   write_le(Bytes(&bye[1]), p.id, 4)
   net_send(p.port, p.peer, Bytes(&bye[0]), 5)
-  for i: cint = 0, REL_QUEUE - 1 do return_chunk(p.port, p.storage.outgoing[i]) end
-  for i: cint = 0, REORDER - 1 do return_chunk(p.port, p.storage.ahead[i]) end
+  for i: cint = 0,cint(p.next_out-p.acked)-1 do
+    return_chunk(p.port, p.storage.outgoing[(p.acked+uint32(i)) & p.storage.out_mask])
+  end
+  if p.storage.out_mask >= INLINE_RELIABLE then free(p.storage.outgoing) end
+  return_chunk(p.port, p.storage.staged)
+  if p.storage.ahead ~= nilptr then
+    for i: cint = 0, REORDER - 1 do return_chunk(p.port, p.storage.ahead[i]) end
+    free(p.storage.ahead)
+  end
   free(p.visible)
   session_storage[slot] = (@SessionStorage){}
   $p = (@Player){}
@@ -1050,7 +1091,7 @@ local function move_and_index()
         ordered_previous.x[index], ordered_previous.y[index] = -10000, -10000
       end
       sorted_ports[index] = uint8(players[slot].port)
-      local row = Bytes(&ordered_rows[index][0])
+      local row = Bytes(&ordered_rows[13*index])
       write_le(row, points[slot].id, 4)
       put_float(Bytes(&row[4]), points[slot].x)
       put_float(Bytes(&row[8]), points[slot].y)
@@ -1164,36 +1205,31 @@ local function distance2(p: *Player, q: *Point): float32
   return dx * dx + dy * dy
 end
 
--- The wire rows are in cell order. Describe adjacent rows once, then copy
--- whole runs into legal STATE frames after their reliable INFO is committed.
-local function span(w: *Fanout, first: cint, stop: cint)
+-- Gather complete wire records while the visibility mask and coordinates
+-- are hot. Reliable INFO is committed before the final STATE frames.
+local function append_rows(w: *Fanout, first: cint, stop: cint)
   if first >= stop then return end
-  local n = w.span_count
-  if n > 0 and w.spans[n-1].stop == first then
-    w.spans[n-1].stop = stop
-  else
-    w.spans[n] = (@Span){first=first, stop=stop}
-    w.span_count = n + 1
-  end
-  w.row_count = w.row_count + stop - first
+  copy_wire_rows(&w.state_rows[13*w.row_count], &ordered_rows[13*first], stop-first)
+  w.row_count = w.row_count + (stop-first)
 end
 
-local function span_except_self(w: *Fanout, first: cint, stop: cint, own: cint)
+local function append_except_self(w: *Fanout, first: cint, stop: cint, own: cint)
   if own >= first and own < stop then
-    span(w, first, own)
-    span(w, own+1, stop)
+    append_rows(w, first, own)
+    append_rows(w, own+1, stop)
   else
-    span(w, first, stop)
+    append_rows(w, first, stop)
   end
 end
 
-local function span_mask(w: *Fanout, base: cint, bits: uint32)
-  while bits ~= 0 do
-    local begin = first_set_bit(bits)
-    -- Carry through the first contiguous run of selected wire rows.
-    local next_run = bits + (1_u32 << begin)
-    span(w, base+begin, base+first_set_bit(next_run))
-    bits = bits & next_run
+local function append_mask(w: *Fanout, base: cint, bits: uint32)
+  if bits == 0 then return end
+  local first = first_set_bit(bits)
+  local carry = bits + (1_u32 << first)
+  if (bits & carry) == 0 then
+    append_rows(w, base+first, base+first_set_bit(carry))
+  else
+    w.row_count = w.row_count + gather_wire_rows(&w.state_rows[13*w.row_count], &ordered_rows[13*base], bits)
   end
 end
 
@@ -1246,7 +1282,7 @@ local function survey_dense(w: *Fanout, p: *Player, center: *Point, first: cint,
       local others = ~(1_u32 << (own-base))
       now, old = now & others, old & others
     end
-    span_mask(w, base, now)
+    append_mask(w, base, now)
     local entered = now & ~old
     while entered ~= 0 do
       local id = ordered_ids[base+first_set_bit(entered)]
@@ -1336,7 +1372,7 @@ local function survey(w: *Fanout, p: *Player)
       -- Everyone in this cell fits inside both survey circles even after
       -- travel. Copy all rows and inspect only subjects born between surveys.
       if not first_view and xhi+yhi <= 150*150 and pxhi+pyhi <= safe2 then
-        span_except_self(w, first, stop, own)
+        append_except_self(w, first, stop, own)
         local link = fresh_head[bin]
         while link ~= 0 do
           local slot = link-1
@@ -1371,11 +1407,11 @@ local function survey(w: *Fanout, p: *Player)
           elseif old_core then queue_departure(w, p, id) end
         end
         if not show then
-          span(w, run, i)
+          append_rows(w, run, i)
           run = i+1
         end
       end
-      span(w, run, stop)
+      append_rows(w, run, stop)
     end
   end
   leave(p, (@*[0]uint32)(&w.departed[0]), w.departure_count)
@@ -1401,24 +1437,24 @@ local function nearby(w: *Fanout, p: *Player)
       local ylo, yhi = axis_bounds(p.y,box.y0,box.y1)
       if xlo+ylo > 50*50 then continue end
       if xhi+yhi <= 50*50 then
-        span_except_self(w, first, stop, own)
+        append_except_self(w, first, stop, own)
       elseif stop-first >= 8 then
         for base: cint = first, stop-1, 32 do
           local count = stop-base
           if count > 32 then count = 32 end
           local bits = visibility.mask(&ordered_now.x[base], &ordered_now.y[base], count, p.x, p.y, 50)
           if own >= base and own < base+count then bits = bits & ~(1_u32 << (own-base)) end
-          span_mask(w, base, bits)
+          append_mask(w, base, bits)
         end
       else
         local run = first
         for i: cint = first, stop-1 do
           local dx, dy = ordered_now.x[i]-p.x, ordered_now.y[i]-p.y
           if i == own or dx*dx+dy*dy > 50*50 then
-            span(w, run, i); run = i+1
+            append_rows(w, run, i); run = i+1
           end
         end
-        span(w, run, stop)
+        append_rows(w, run, stop)
       end
       local link = fresh_head[bin]
       while link ~= 0 do
@@ -1440,7 +1476,12 @@ local function open_segment(w: *Fanout): *Segment
   local s = &w.discard
   if w.packet_count < 255 then
     s = &w.packets[w.packet_count]
-    if w.packet_count > 0 then s.bytes = Bytes(&w.packets[0].bytes[1400*w.packet_count]) end
+    if w.packet_count > 0 then
+      if w.stride == 0 then
+        if w.packets[0].size <= STATE_STRIDE then w.stride = STATE_STRIDE else w.stride = 1400 end
+      end
+      s.bytes = &w.packets[0].bytes[w.stride*w.packet_count]
+    end
     w.packet_count = w.packet_count + 1
   else
     -- nseg is one byte. Never write outside the slab or publish a partial tick.
@@ -1459,7 +1500,7 @@ local function emit_reliable(w: *Fanout, p: *Player): *Segment
   -- that refers to it. Every full 64-chunk queue fits in four retry budgets.
   local retry_budget: cint = 24*1024
   for seq: uint32 = p.acked, p.next_out - 1 do
-    local chunk = p.storage.outgoing[seq % REL_QUEUE]
+    local chunk = p.storage.outgoing[seq & p.storage.out_mask]
     local fresh = seq >= p.sent
     if fresh or (tick-chunk.last >= 5 and chunk.size+6 <= retry_budget) then
       if not fresh then retry_budget = retry_budget-chunk.size-6 end
@@ -1483,7 +1524,7 @@ local function emit_reliable(w: *Fanout, p: *Player): *Segment
 end
 
 local function emit_state(w: *Fanout, s: *Segment): *Segment
-  local remaining, r, offset: cint = w.row_count, 0, 0
+  local remaining = w.row_count
   while remaining > 0 do
     if s.size + 22 > 1400 then s = open_segment(w) end
     local count = (1400 - s.size - 9) // 13
@@ -1492,16 +1533,7 @@ local function emit_state(w: *Fanout, s: *Segment): *Segment
     frame(header, 0x82, 6 + 13 * count)
     write_le(Bytes(&header[3]), tick, 4)
     write_le(Bytes(&header[7]), uint64(count), 2)
-    local filled: cint = 0
-    while filled < count do
-      local run = &w.spans[r]
-      local first = run.first + offset
-      local take = run.stop - first
-      if take > count-filled then take = count-filled end
-      copy_wire_rows(&header[9+13*filled], &ordered_rows[first][0], take)
-      filled = filled + take
-      if first + take == run.stop then r, offset = r+1, 0 else offset = offset+take end
-    end
+    copy_wire_rows(&header[9], &w.state_rows[13*(w.row_count-remaining)], count)
     s.size = s.size + 9 + 13 * count
     remaining = remaining - count
   end
@@ -1511,9 +1543,15 @@ end
 local function emit_snapshot(w: *Fanout, p: *Player)
   commit_reliable(p)
   if p.closing then return end
+  w.stride = 1400
   w.packets = net_segments(p.port)
   w.packet_count, w.overflow = 0, false
-  local s = emit_state(w, emit_reliable(w, p))
+  local s = emit_reliable(w, p)
+  -- Once the reliable lane fits in the first segment, its final size decides
+  -- the stride. Every subsequent STATE-only segment fits 105 rows, or 103
+  -- with TICK_END. Game events and longer reliable prefixes use the full MTU.
+  if w.packet_count == 1 and p.pop_from == 0 then w.stride = 0 end
+  s = emit_state(w, s)
   if p.pop_from ~= 0 then
     -- Seating can change after the request and before this tick is sent.
     local a, z = &players[p.pop_from % CAPACITY], &players[p.pop_to % CAPACITY]
@@ -1565,7 +1603,7 @@ local function replicate_port(worker: cint, port: cint)
       for i: cint=0,CAPACITY-1 do w.known[i]=0 end
       w.visit = VISIT_INCREMENT
     end
-    w.row_count, w.span_count = 0, 0
+    w.row_count = 0
     if p.born == tick or (tick + p.id) % 4 == 0 then
       survey(w, p)
     else
