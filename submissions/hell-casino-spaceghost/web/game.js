@@ -587,6 +587,10 @@ function processFrame(op, b) {
           o.setFloat32(i + 8, y, true);
         }),
       use,
+      (layer) => send(4, 5, (o, i) => {
+        o.setUint32(i, ++coreSeq, true);
+        o.setUint8(i + 4, layer);
+      }),
       new TextDecoder().decode(new Uint8Array(b.buffer, b.byteOffset + 17, v(16))),
     );
     render();

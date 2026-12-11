@@ -63,5 +63,7 @@ reader.read(0x82, state, self, show);
 finish(0xf0);
 reader.read(0x82, state, self, show);
 finish(0);
+reader.read(0x82, state, self, show);
+finish(0x80);
 finish(1);
 assert.deepEqual(tips, []);

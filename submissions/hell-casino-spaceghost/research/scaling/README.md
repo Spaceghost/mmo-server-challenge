@@ -8,6 +8,8 @@ DOORBUSTER subsequently held 20,000 at 27 ms p95 and 34 ms p99. Its 21,000 hold 
 
 The winning hold delivered 123,027,983 player ticks in 300 seconds, about **20.005 ticks per target player per second**. The referee qualifies entries using expected 20 Hz coverage, missed deliveries and tick arrival jitter. The server clock has no separate Hz field in that verdict. Player density determines the required wire rate. The measured 20,500 score does not establish a fixed NIC limit. [Jitter isolation, wire census and official scoring](jitter.md)
 
+Hell Casino’s cashier exchanges change where the crowd travels between hotspot jumps. The local stock holds, the 22,500-player replay with the referee’s walking planner, and commands for both workloads are recorded separately. [Cashier exchanges and measured traffic](cashiers.md)
+
 ## Port load at 22,500 players
 
 The server gives successive arrivals on each UDP port different turns for their 150-unit surveys. Each guest gets a full survey on arrival, exact positions within 50 units every tick, and a wider survey every fourth tick. On glibc x86-64 with GCC 11 or later, GCC selects a port worker for the available CPU at startup. The x86-64-v3 version can inline bit counts and vector operations through the visibility and packing loops. [Core visibility rules](https://github.com/arjaythedev/mmo-server-challenge/blob/6df619e9f5155a57cbf3c3f9f25cf39c335bbe8f/docs/CORE.md#what-every-player-sees)
@@ -52,7 +54,7 @@ Hell Casino’s public STATE rows carry the full ID, both exact coordinates and 
 | 112–126 | Outgoing tip to the indexed member of the shared staff roster |
 | 127 | XOR the recipient’s session ID with a one- to four-byte little-endian patch in the immediately preceding 0xA5 frame |
 
-The high bit marks an incoming passenger tip. A row reference, small ID patch or staff reference adds zero bytes. The longer patch uses four to seven bytes including framing. The former effect used 15 bytes per recipient. Only the two passengers receive the effect. A staff tip goes to the giver. The stock bridge can release a partial tick, so a reference and all the data it needs travel in the same datagram. An old cached game client needs refreshed assets to display these effects. The new client also decodes the old server’s 12-byte payload. [Bridge release behavior](https://github.com/arjaythedev/mmo-server-challenge/blob/6df619e9f5155a57cbf3c3f9f25cf39c335bbe8f/crates/common/src/udp.rs#L340) · [Flag decoder checks](../../checks/tip-flags.mjs)
+For compact tips with a nonzero low code, the high bit marks an incoming passenger tip. The separate value 0x80 advertises an accessible cashier platform on a tick with no compact tip. A row reference, small ID patch or staff reference adds zero bytes. The longer patch uses four to seven bytes including framing. The former effect used 15 bytes per recipient. Only the two passengers receive the effect. A staff tip goes to the giver. The stock bridge can release a partial tick, so a reference and all the data it needs travel in the same datagram. An old cached game client needs refreshed assets to display these effects. The new client also decodes the old server’s 12-byte payload. [Bridge release behavior](https://github.com/arjaythedev/mmo-server-challenge/blob/6df619e9f5155a57cbf3c3f9f25cf39c335bbe8f/crates/common/src/udp.rs#L340) · [Flag decoder checks](../../checks/tip-flags.mjs)
 
 ### Memory, send calls and wire bytes at fixed load
 

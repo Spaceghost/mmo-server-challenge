@@ -1,10 +1,29 @@
--- Game decisions run on join and on accepted actions. Replication consumes
--- the resulting state, without calling game code for each viewer.
+-- The main thread handles boarding and game actions. Replication consumes
+-- the resulting state without calling game code for each viewer.
 local game = @record{}
 
-function game.salon(draw: float64): float32
-  return float32(200 + 400 * cint(draw * 25.0))
+-- All reception desks are on the common floor. The ship boards guests
+-- within one 3,000-unit hotspot jump of the current chip exchange.
+local boarding_desks: [625]uint16
+local desk_count: cint
+function game.open_desks(x: float64, y: float64)
+  desk_count = 0
+  for row: cint = 0, 24 do
+    for col: cint = 0, 24 do
+      local dx, dy = 200.0 + 400.0 * col - x, 200.0 + 400.0 * row - y
+      if dx*dx + dy*dy <= 3000.0 * 3000.0 then
+        boarding_desks[desk_count] = uint16(row*25 + col)
+        desk_count = desk_count + 1
+      end
+    end
+  end
 end
+
+function game.boarding_desk(draw: float64): (float32, float32)
+  local desk = cint(boarding_desks[cint(draw * desk_count)])
+  return float32(200 + 400*(desk % 25)), float32(200 + 400*(desk // 25))
+end
+
 function game.spawn_axis(salon: float32, draw: float64): float32
   return salon + float32(24.0 * draw - 12.0)
 end

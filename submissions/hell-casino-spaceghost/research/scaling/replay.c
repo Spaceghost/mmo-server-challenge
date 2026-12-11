@@ -373,6 +373,19 @@ int clock_nanosleep(clockid_t clk, int flags, const struct timespec *abs, struct
     (void)rem;
     uint64_t now = ns_now(), work = now - start, sink = 0;
     audit_tick(step);
+#ifdef CROWD_STOCK_NAV
+    if (step >= warm && guests[0].last_tick % 1200 == 1179) {
+        unsigned arrived = 0, chasing = 0;
+        for (unsigned i = 0; i < count; ++i) {
+            const Guest *g = &guests[i];
+            if (!g->chasing || g->stage != 3) continue;
+            ++chasing;
+            float dx = g->x - g->hot_x, dy = g->y - g->hot_y;
+            arrived += dx*dx + dy*dy <= 300.f * 300.f;
+        }
+        fprintf(stderr, "chaser_arrivals %u %u %u\n", guests[0].last_tick, arrived, chasing);
+    }
+#endif
     for (int p = 0; p < 16; p++) {
         sink += io_time[p];
         io_time[p] = 0;

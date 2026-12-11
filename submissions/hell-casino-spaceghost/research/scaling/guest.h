@@ -8,6 +8,9 @@
 #include <string.h>
 #include <time.h>
 
+#ifdef CROWD_STOCK_NAV
+extern int score_chase_goal(float x, float y, float hot_x, float hot_y, float *to_x, float *to_y);
+#endif
 static unsigned chat_percent;
 static const uint8_t chat_text[] = "Bonsoir!";
 typedef struct {
@@ -16,6 +19,10 @@ typedef struct {
     unsigned index, stage, pending_len, last_tx;
     uint8_t pending[48];
     float x, y, target_x, target_y, offset_x, offset_y;
+#ifdef CROWD_STOCK_NAV
+    float hot_x, hot_y, waypoint_x, waypoint_y, dir_x, dir_y;
+    unsigned has_waypoint, in_circle, steer_tick;
+#endif
     unsigned chasing, last_use, move_epoch, speaks, next_chat, pending_chat;
     uint64_t chat_attempts, chat_lines, chat_echoes, chat_rejects;
     uint64_t ends, gaps, partial, bytes, records, results, errors;
@@ -82,7 +89,7 @@ static void digest_tip(Guest *g, uint32_t tick, const uint8_t *frame, const uint
     if (frame[2] == 0xa5 && len == 13 && u32(b + 8) == tick) {
         actor = u32(b);
         hit = u32(b + 4);
-    } else if (frame[2] == 0x87 && len == 19 && b[16]) {
+    } else if (frame[2] == 0x87 && len == 19 && (b[16] & 127)) {
         unsigned code = b[16] & 127;
         encoding = 1;
         if (code == 127 && previous && previous[2] == 0xa5 && u16(previous) >= 2 && u16(previous) <= 5) {
@@ -163,6 +170,60 @@ static void guest_init(Guest *g, unsigned i, unsigned chase_percent) {
     g->target_x = 100 + 9800 * unit(i + 4204);
     g->target_y = 100 + 9800 * unit(i + 654321);
 }
+static int guest_direction(Guest *g, unsigned step, float *out_x, float *out_y) {
+    unsigned epoch = (step + (g->index & 3)) / 4;
+    float dx = g->target_x - g->x;
+    float dy = g->target_y - g->y;
+#ifdef CROWD_STOCK_NAV
+    if (g->chasing) {
+        if (g->steer_tick == step) return 0;
+        g->steer_tick = step;
+        if (!g->in_circle) {
+            float ex = g->waypoint_x - g->x, ey = g->waypoint_y - g->y;
+            if (!g->has_waypoint || ex*ex + ey*ey < 36) {
+                g->has_waypoint = score_chase_goal(g->x, g->y, g->hot_x, g->hot_y,
+                                                    &g->waypoint_x, &g->waypoint_y);
+                g->in_circle = !g->has_waypoint;
+            }
+            if (g->has_waypoint) {
+                dx = g->waypoint_x - g->x;
+                dy = g->waypoint_y - g->y;
+            }
+        }
+        float length = sqrtf(dx * dx + dy * dy);
+        if (g->in_circle && length < 6) {
+            dx = dy = 0;
+        } else if (length > 0) {
+            dx /= length;
+            dy /= length;
+        }
+        int changed = fabsf(dx - g->dir_x) > 0.03f || fabsf(dy - g->dir_y) > 0.03f ||
+                      ((dx != 0 || dy != 0) && g->dir_x == 0 && g->dir_y == 0);
+        if (!changed && epoch == g->move_epoch) return 0;
+        if (changed) {
+            g->dir_x = dx;
+            g->dir_y = dy;
+        }
+        *out_x = g->dir_x;
+        *out_y = g->dir_y;
+        g->move_epoch = epoch;
+        return 1;
+    }
+#endif
+    if (epoch == g->move_epoch) return 0;
+    g->move_epoch = epoch;
+    if (dx * dx + dy * dy < 18 * 18) {
+        if (!g->chasing) {
+            g->target_x = 100 + 9800 * unit(g->index + step);
+            g->target_y = 100 + 9800 * unit(g->index + step + 32197);
+        }
+        dx = dy = 0;
+    }
+    *out_x = dx;
+    *out_y = dy;
+    return 1;
+}
+
 static int guest_output(Guest *g, unsigned step, uint8_t *out) {
     if (g->stage < 2) {
         if (step - g->last_tx < 5)
@@ -182,18 +243,8 @@ static int guest_output(Guest *g, unsigned step, uint8_t *out) {
             memcpy(g->pending, hello, sizeof hello);
             g->pending_len = sizeof hello;
         } else {
-            unsigned epoch = (step + (g->index & 3)) / 4;
-            if (epoch == g->move_epoch)
-                return 0;
-            g->move_epoch = epoch;
-            float dx = g->target_x - g->x, dy = g->target_y - g->y;
-            if (dx * dx + dy * dy < 18 * 18) {
-                if (!g->chasing) {
-                    g->target_x = 100 + 9800 * unit(g->index + step);
-                    g->target_y = 100 + 9800 * unit(g->index + step + 32197);
-                }
-                dx = dy = 0;
-            }
+            float dx, dy;
+            if (!guest_direction(g, step, &dx, &dy)) return 0;
             uint8_t *p = g->pending;
             w16(p, 13);
             p[2] = 2;
@@ -299,6 +350,11 @@ static void guest_frames(Guest *g, const uint8_t *p, unsigned n, int measured, u
                 break;
             }
             if (g->chasing) {
+#ifdef CROWD_STOCK_NAV
+                g->has_waypoint = g->in_circle = 0;
+                g->hot_x = f32(b + 4);
+                g->hot_y = f32(b + 8);
+#endif
                 g->target_x = f32(b + 4) + g->offset_x;
                 g->target_y = f32(b + 8) + g->offset_y;
             }

@@ -12,6 +12,9 @@ import {
 const status = document.querySelector("#floorStatus");
 const popButton = document.querySelector("#pop");
 const popStatus = document.querySelector("#popStatus");
+const cartRoute = document.querySelector("#cartRoute");
+const platformButton = document.querySelector("#cashierPlatform");
+let coreLayer = 0, platformAvailable = false, changeLayer;
 const config = await fetch(new URL("deployment.json", import.meta.url), {
   cache: "no-cache",
 })
@@ -419,12 +422,13 @@ async function connectLocation(run) {
     }
   }
 }
-export function openFloor(id, px, py, move, pop, name) {
+export function openFloor(id, px, py, move, pop, layer, name) {
   closeFloor();
   alias = name;
   active = true;
   moveCore = move;
   popCore = pop;
+  changeLayer = layer;
   setSeated(false);
   own = id;
   x = px;
@@ -445,6 +449,8 @@ export function closeFloor() {
   keys.clear();
   people.clear();
   cart = undefined;
+  coreLayer = 0;
+  platformAvailable = false;
   target = null;
   reached = -1;
   const pc = connection;
@@ -464,6 +470,9 @@ export function coreFloor(op, b) {
   if (op === 0x87) {
     x = b.getFloat32(8, true);
     y = b.getFloat32(12, true);
+    coreLayer = b.getUint8(17);
+    const flags = b.getUint8(16);
+    if ((flags & 0x7f) === 0) platformAvailable = flags === 0x80;
   }
   tips.read(op, b, own, showPop);
   if (op === 0x86)
@@ -585,6 +594,22 @@ function emitReach(id) {
     document.dispatchEvent(new CustomEvent("floorreach", { detail: id }));
   }
 }
+function stepDown() {
+  if (coreLayer === 1) changeLayer(0);
+}
+platformButton.onclick = () => {
+  if (!active || seated || separate) return;
+  changeLayer(coreLayer === 1 ? 0 : 1);
+};
+cartRoute.onclick = () => {
+  if (!active || seated || !cart || separate) return;
+  stepDown();
+  target = { cart: true };
+  keys.clear();
+  autoDir = [0, 0];
+  document.querySelector("#register").close();
+  navigate();
+};
 export function walkTo(kind) {
   const p = position();
   if (!active || seated || !p) return;
@@ -595,6 +620,7 @@ function follow(to, kind, face) {
   if (!active || seated || !p) return;
   const points = deck.nav.path(mapHere(p), to);
   if (!points.length) return;
+  stepDown();
   keys.clear();
   target = { points, step: 0, kind, face };
   autoDir = [0, 0];
@@ -628,6 +654,7 @@ export function travel(number, freeAnnex = false) {
   if (!active || seated || number < 1n || number > roomLimit()) return;
   if (!separate) {
     const n = Number(number) - 1;
+    stepDown();
     target = {
       x: (n % 25) * 400 + 200,
       y: Math.floor(n / 25) * 400 + 200,
@@ -689,7 +716,7 @@ function navigate() {
     routeSeconds = null;
     return;
   }
-  let goal = target;
+  let goal = target.cart ? cart : target;
   if (target.points) {
     let point = target.points[target.step];
     const last = target.step === target.points.length - 1;
@@ -717,8 +744,8 @@ function navigate() {
   const dx = goal.x - self.x,
     dy = goal.y - self.y,
     distance = Math.hypot(dx, dy);
-  routeSeconds = target.room ? Math.ceil(distance / 100) : null;
-  if (target.room && distance <= 5) {
+  routeSeconds = target.room || target.cart ? Math.ceil(distance / 100) : null;
+  if (routeSeconds !== null && distance <= 5) {
     target = null;
     routeSeconds = null;
     autoDir = [0, 0];
@@ -764,15 +791,24 @@ function draw() {
     emit("floorroom", roomInfo);
   }
   if (active) navigate();
+  const onCasinoFloor = active && !seated && !separate;
+  const hideCart = !onCasinoFloor || !cart;
+  const hidePlatform = !onCasinoFloor || (!platformAvailable && coreLayer !== 1);
+  if (cartRoute.hidden !== hideCart) cartRoute.hidden = hideCart;
+  if (platformButton.hidden !== hidePlatform) platformButton.hidden = hidePlatform;
+  const platformLabel = coreLayer === 1 ? "Step down to the floor" : "Step onto the cashier platform";
+  if (platformButton.textContent !== platformLabel) platformButton.textContent = platformLabel;
   const count = people.size + (active && !separate ? 1 : 0);
   const guests = document.getElementById("guests");
   const label = count + (count === 1 ? " guest" : " guests");
   if (guests.textContent !== label) guests.textContent = label;
   const progress = document.getElementById("passage");
-  progress.textContent =
-    routeSeconds === null
+  const routeLabel =
+    !target || routeSeconds === null
       ? ""
-      : "Walking to room " + target?.room + " · " + routeSeconds + " s";
+      : (target?.cart ? "Walking to the chip cart" : "Walking to room " + target?.room) +
+        " · " + routeSeconds + " s";
+  if (progress.textContent !== routeLabel) progress.textContent = routeLabel;
   emit("world:floor", {
     own,
     people,

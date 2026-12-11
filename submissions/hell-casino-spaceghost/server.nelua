@@ -1,5 +1,6 @@
 ## cinclude '"linux.h"'
 ## cinclude '"aoi.h"'
+## cinclude '"terrain.h"'
 ## cinclude '<stdlib.h>'
 ## cinclude '<string.h>'
 ## cinclude '<math.h>'
@@ -22,6 +23,10 @@ local function net_send(port: cint, peer: uint64, bytes: Bytes, size: cint) <cim
 local function net_flush_port(port: cint) <cimport, nodecl> end
 local function net_fanout(job: function(cint, cint), online: cint) <cimport, nodecl> end
 local function net_cookie(port: cint, peer: uint64, nonce: uint64, epoch: uint64): uint64 <cimport, nodecl> end
+local function casino_load_terrain(): cint <cimport, nodecl> end
+local function casino_layer_allowed(x: float32, y: float32, layer: uint8): cint <cimport, nodecl> end
+local function casino_hotspot_allowed(x: float64, y: float64): cint <cimport, nodecl> end
+local function casino_snap_hotspot(x: *float64, y: *float64) <cimport, nodecl> end
 local function world_seed(): uint64 <cimport, nodecl> end
 local function net_now(): uint64 <cimport, nodecl> end
 local function net_wait(deadline: uint64) <cimport, nodecl> end
@@ -75,7 +80,7 @@ local Player = @record{
   pop_from: uint32, pop_to: uint32, heard: uint32, hello_due: uint32,
   nonce: uint64, storage: *SessionStorage, joined: boolean, closing: boolean, survey_phase: uint8,
   used: boolean, last_use: uint32, balance: uint64, command: uint32, table_slot: cint,
-  queue_mode: uint8, queue_kind: uint8, circuit: cint,
+  queue_mode: uint8, queue_kind: uint8, layer: uint8, circuit: cint,
   popped: boolean, hit: boolean, last_pop: uint32, last_hit: uint32,
   aimed: boolean, aim_id: uint32, aim_tick: uint32, name: [16]uint8, name_len: cint
 }
@@ -199,14 +204,19 @@ local function reflect(x: float64): float64
 end
 
 local function advance_hotspot()
-  if tick == 0 then
-    hotspot_x = 500.0 + 9000.0 * draw(&hotspot_rng)
-    hotspot_y = 500.0 + 9000.0 * draw(&hotspot_rng)
-  else
-    local angle = 6.283185307179586 * draw(&hotspot_rng)
-    hotspot_x = reflect(hotspot_x + 3000.0 * cos(angle))
-    hotspot_y = reflect(hotspot_y + 3000.0 * sin(angle))
+  local from_x, from_y = hotspot_x, hotspot_y
+  for attempt: cint = 1, 1000 do
+    if tick == 0 then
+      hotspot_x = 500.0 + 9000.0 * draw(&hotspot_rng)
+      hotspot_y = 500.0 + 9000.0 * draw(&hotspot_rng)
+    else
+      local angle = 6.283185307179586 * draw(&hotspot_rng)
+      hotspot_x = reflect(from_x + 3000.0 * cos(angle))
+      hotspot_y = reflect(from_y + 3000.0 * sin(angle))
+    end
+    if casino_hotspot_allowed(hotspot_x, hotspot_y) ~= 0 then return end
   end
+  casino_snap_hotspot(&hotspot_x, &hotspot_y)
 end
 
 -- Main-thread ingress and per-port replication occupy different phases.
@@ -771,8 +781,7 @@ local function join(p: *Player, name: Bytes, size: cint)
   -- wider surveys across four ticks and keep each guest's phase for the session.
   p.survey_phase = (next_survey_phase[p.port] + p.port) % 4
   next_survey_phase[p.port] = (next_survey_phase[p.port] + 1) % 4
-  -- Spawn all players by the same policy. Gameplay RNG is independent of the hotspot.
-  if joins % 12 == 0 then salon_x, salon_y = game.salon(draw(&use_rng)), game.salon(draw(&use_rng)) end
+  if joins % 12 == 0 then salon_x, salon_y = game.boarding_desk(draw(&use_rng)) end
   joins = joins + 1
   p.x, p.y = game.spawn_axis(salon_x, draw(&use_rng)), game.spawn_axis(salon_y, draw(&use_rng))
   local b = queue(p, 0x81, 17 + length)
@@ -841,7 +850,8 @@ local function deliver(p: *Player, data: Bytes, size: cint): boolean
     elseif op == 3 and length == 5 then
       do_use(p, uint32(read_le(b, 4)))
     elseif op == 4 and length == 6 then
-      if b[4] ~= 0 then reject(p, 4, 16) end
+      if casino_layer_allowed(p.x, p.y, b[4]) ~= 0 then p.layer = b[4]
+      else reject(p, 4, 16) end
     elseif op == 0xA0 and length == 12 then
       table_command(p, b)
     elseif op == 0xA4 and length == 5 then
@@ -1046,8 +1056,14 @@ local function move_and_index()
       active[i] = active[active_count]
     else
       if p.joined then
-        p.x = clamp(p.x + 5.0_f32 * p.dx)
-        p.y = clamp(p.y + 5.0_f32 * p.dy)
+        local tx, ty = clamp(p.x + 5.0_f32 * p.dx), clamp(p.y + 5.0_f32 * p.dy)
+        if casino_layer_allowed(tx, ty, p.layer) ~= 0 then
+          p.x, p.y = tx, ty
+        elseif p.dx ~= 0 and casino_layer_allowed(tx, p.y, p.layer) ~= 0 then
+          p.x = tx
+        elseif p.dy ~= 0 and casino_layer_allowed(p.x, ty, p.layer) ~= 0 then
+          p.y = ty
+        end
         local bin = cell(p.y) * GRID + cell(p.x)
         points[slot] = (@Point){id=p.id, x=p.x, y=p.y}
         history[history_index][slot] = points[slot]
@@ -1657,7 +1673,10 @@ local function emit_snapshot(w: *Fanout, p: *Player)
   write_le(Bytes(&b[7]), p.move_seq, 4)
   put_float(Bytes(&b[11]), p.x)
   put_float(Bytes(&b[15]), p.y)
-  b[19], b[20] = flags, 0
+  -- Code 0x80 has no tip identity. Use that idle code to advertise the
+  -- cashier platform under this passenger without an extra frame.
+  if flags == 0 and casino_layer_allowed(p.x, p.y, 1) ~= 0 then flags = 0x80 end
+  b[19], b[20] = flags, p.layer
   s.size = s.size + 21
 
   if w.overflow then p.closing = true; return end
@@ -1695,7 +1714,7 @@ local function replicate_port(worker: cint, port: cint) <cattribute 'HELL_FANOUT
   net_flush_port(port)
 end
 
-if net_open() ~= 0 then exit(1) end
+if casino_load_terrain() == 0 or net_open() ~= 0 then exit(1) end
 for i: cint = 0, CAPACITY - 1 do
   free_slots[i], available_matches[i], available_rings[i] = CAPACITY-1-i, CAPACITY-1-i, CAPACITY-1-i
 end
@@ -1705,6 +1724,8 @@ while true do
   net_tick_start(deadline)
   if tick % 1200 == 0 then
     advance_hotspot()
+    game.open_desks(hotspot_x, hotspot_y)
+    joins = 0
     for i: cint = 0, active_count - 1 do
       local p = &players[active[i]]
       if p.joined then hotspot(p) end

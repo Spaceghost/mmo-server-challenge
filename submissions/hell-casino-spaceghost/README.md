@@ -50,10 +50,11 @@ The game binds sixteen consecutive UDP ports. For a loopback-only host add `BIND
 cargo build --release --locked -p tide-bridge -p tide-bot
 TIDE_SERVER=127.0.0.1:7100 ./target/release/tide-bridge \
   --listen 127.0.0.1:8090 --web submissions/hell-casino-spaceghost/web
-./target/release/tide-bot --port 7100 --seed 42 --transport udp --mode check
+./target/release/tide-bot --port 7100 --seed 42 --transport udp --mode check \
+  --terrain submissions/hell-casino-spaceghost/terrain.txt
 ```
 
-Open `http://127.0.0.1:8090`. The committed browser configuration uses v1 MOVE, INFO, STATE, LEAVE and TICK_END. Batches of twelve boarding passengers arrive in the same salon on one continuous 10,000-unit map. Reception desks repeat every 400 units. Two nearby guests share visibility across port and salon boundaries. The moving chip cart follows the seeded hotspot. All humans and bots use the same build, rules, extensions and UDP transport. [Frozen challenge rules](https://github.com/arjaythedev/mmo-server-challenge/blob/39fd6b042a6052dd4273ca612b23392121e29270/docs/CORE.md)
+Open `http://127.0.0.1:8090`. The browser uses the official bridge. The chip cart visits nine public cashier exchanges on one continuous 10,000-unit map. Boarding parties of up to twelve meet at reception desks within 3,000 units of the current cart. Open the **Passage register** and choose **Walk to the chip cart** to follow its live HOTSPOT. At any exchange you can step onto its cashier platform and back down. The entire floor is walkable. Nearby guests see one another across platforms, salons and UDP ports. All humans and bots use the same build, rules, extensions and UDP transport. [Frozen challenge rules](https://github.com/arjaythedev/mmo-server-challenge/blob/6df619e9f5155a57cbf3c3f9f25cf39c335bbe8f/docs/CORE.md)
 
 ## Game and network architecture
 
@@ -90,6 +91,7 @@ node checks/deck.mjs
 node checks/tip-flags.mjs
 nelua --release checks/rules.nelua
 node checks/tournament.mjs http://127.0.0.1:8090/
+node checks/cashiers.mjs http://127.0.0.1:8090/
 ```
 
 With Playwright Core and Chromium installed, the optional two-browser check takes one or more game URLs. Set `CHROME_BIN` if Chromium is installed separately. It checks two-way tipping, UTF-8 chat and keyboard focus, privacy at the table, and a real hand. In WebRTC mode it also checks room travel, play through a gateway interruption, and return to the same salon on reload.

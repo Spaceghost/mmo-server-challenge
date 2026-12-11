@@ -17,8 +17,8 @@ export class TipReader {
     }
     if (op !== 0x87) return;
     const flags = body.getUint8(16);
-    if (!flags) return;
     const code = flags & 0x7f;
+    if (!code) return;
     const tick = body.getUint32(0, true);
     let peer;
     if (code === 0x7f && previous?.byteLength >= 1 && previous.byteLength <= 4) {
