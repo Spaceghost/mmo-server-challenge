@@ -2,26 +2,40 @@
 -- the resulting state without calling game code for each viewer.
 local game = @record{}
 
--- All reception desks are on the common floor. The ship boards guests
--- within one 3,000-unit hotspot jump of the current chip exchange.
-local boarding_desks: [625]uint16
-local desk_count: cint
+-- Boarding parties visit each available reception desk once per round.
+local DESK_SPACING: cint <comptime> = 400
+local DESKS_ACROSS: cint <comptime> = 10000 // DESK_SPACING
+local BOARDING_RADIUS: cint <comptime> = 3500
+-- An inclusive diameter spans at most this many desk coordinates on each axis.
+local DESK_WINDOW: cint <comptime> = 2 * BOARDING_RADIUS // DESK_SPACING + 1
+local boarding_desks: [DESK_WINDOW * DESK_WINDOW]uint16
+local desk_count, remaining: cint
 function game.open_desks(x: float64, y: float64)
   desk_count = 0
-  for row: cint = 0, 24 do
-    for col: cint = 0, 24 do
-      local dx, dy = 200.0 + 400.0 * col - x, 200.0 + 400.0 * row - y
-      if dx*dx + dy*dy <= 3000.0 * 3000.0 then
-        boarding_desks[desk_count] = uint16(row*25 + col)
-        desk_count = desk_count + 1
+  for row: cint = 0, DESKS_ACROSS - 1 do
+    local dy = DESK_SPACING // 2 + DESK_SPACING * row - y
+    if dy * dy <= BOARDING_RADIUS * BOARDING_RADIUS then
+      for col: cint = 0, DESKS_ACROSS - 1 do
+        local dx = DESK_SPACING // 2 + DESK_SPACING * col - x
+        if dx * dx + dy * dy <= BOARDING_RADIUS * BOARDING_RADIUS then
+          boarding_desks[desk_count] = uint16(row * DESKS_ACROSS + col)
+          desk_count = desk_count + 1
+        end
       end
     end
   end
+  remaining = desk_count
 end
 
 function game.boarding_desk(draw: float64): (float32, float32)
-  local desk = cint(boarding_desks[cint(draw * desk_count)])
-  return float32(200 + 400*(desk % 25)), float32(200 + 400*(desk // 25))
+  if remaining == 0 then remaining = desk_count end
+  -- Swap the chosen desk out of the available prefix until the next round.
+  local index = cint(draw * remaining)
+  remaining = remaining - 1
+  local desk = cint(boarding_desks[index])
+  boarding_desks[index], boarding_desks[remaining] = boarding_desks[remaining], uint16(desk)
+  return float32(DESK_SPACING // 2 + DESK_SPACING * (desk % DESKS_ACROSS)),
+         float32(DESK_SPACING // 2 + DESK_SPACING * (desk // DESKS_ACROSS))
 end
 
 function game.spawn_axis(salon: float32, draw: float64): float32

@@ -1,5 +1,6 @@
 // Run on an isolated challenge server through its stock WebSocket bridge.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 
 const endpoint = new URL("ws", process.argv[2] || "http://127.0.0.1:8090/");
@@ -95,12 +96,19 @@ try {
   await until(() => clerk.cart && guest.cart, "the exchange location");
   for (const p of [clerk, guest]) {
     // A passenger may be up to 12 units from the desk on each axis.
-    assert.ok(Math.hypot(p.spawn[0] - p.cart[0], p.spawn[1] - p.cart[1]) <= 3000 + Math.hypot(12, 12));
+    assert.ok(Math.hypot(p.spawn[0] - p.cart[0], p.spawn[1] - p.cart[1]) <= 3500 + Math.hypot(12, 12));
   }
-  const centers = [1800, 4800, 7800];
-  const nearest = (pos) => centers.reduce((a, b) => Math.abs(pos - a) <= Math.abs(pos - b) ? a : b);
-  const cx = nearest(clerk.x), cy = nearest(clerk.y);
-  await Promise.all([clerk.walkTo(cx + 138, cy), guest.walkTo(cx + 138, cy)]);
+  const rows = readFileSync(new URL("../terrain.txt", import.meta.url), "utf8").trimEnd().split(/\r?\n/).slice(2);
+  const platform = (col, row) => rows[row]?.[col] === "3";
+  const row = Math.floor(clerk.cart[1] / 25);
+  let col = Math.floor(clerk.cart[0] / 25);
+  assert.ok(platform(col, row));
+  while (platform(col + 1, row)) col++;
+  let top = row, bottom = row;
+  while (platform(col, top - 1)) top--;
+  while (platform(col, bottom + 1)) bottom++;
+  const edge = 25 * (col + 1), cy = 25 * (top + bottom + 1) / 2;
+  await Promise.all([clerk.walkTo(edge - 12, cy), guest.walkTo(edge - 12, cy)]);
   await until(() => clerk.flags === 0x80 && guest.flags === 0x80, "platform flags");
   clerk.changeLayer(1);
   await until(() => clerk.layer === 1, "step onto the platform");
@@ -110,9 +118,9 @@ try {
   assert.equal(guest.layer, 0);
   clerk.move(1, 1);
   await until(() => clerk.y > cy + 45, "slide along the platform edge");
-  assert.ok(clerk.x >= cx + 145 && clerk.x < cx + 150);
+  assert.ok(clerk.x >= edge - 5 && clerk.x < edge);
   clerk.changeLayer(0);
-  await until(() => clerk.layer === 0 && clerk.x > cx + 160, "walk off the exchange");
+  await until(() => clerk.layer === 0 && clerk.x > edge + 10, "walk off the exchange");
   clerk.move(0, 0);
   clerk.changeLayer(1);
   await until(() => clerk.rejects.some(([op, reason]) => op === 4 && reason === 16), "LAYER rejection off the platform");

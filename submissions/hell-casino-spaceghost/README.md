@@ -54,7 +54,7 @@ TIDE_SERVER=127.0.0.1:7100 ./target/release/tide-bridge \
   --terrain submissions/hell-casino-spaceghost/terrain.txt
 ```
 
-Open `http://127.0.0.1:8090`. The browser uses the official bridge. The chip cart visits nine public cashier exchanges on one continuous 10,000-unit map. Boarding parties of up to twelve meet at reception desks within 3,000 units of the current cart. Open the **Passage register** and choose **Walk to the chip cart** to follow its live HOTSPOT. At any exchange you can step onto its cashier platform and back down. The entire floor is walkable. Nearby guests see one another across platforms, salons and UDP ports. All humans and bots use the same build, rules, extensions and UDP transport. [Frozen challenge rules](https://github.com/arjaythedev/mmo-server-challenge/blob/6df619e9f5155a57cbf3c3f9f25cf39c335bbe8f/docs/CORE.md)
+Open `http://127.0.0.1:8090`. The browser uses the official bridge. The chip cart visits nine public cashier exchanges on one continuous 10,000-unit map. Boarding parties of up to twelve meet at reception desks within 3,500 units of the current cart. Each desk receives one party before the next round begins. Open the **Passage register** and choose **Walk to the chip cart** to follow its live HOTSPOT. At any exchange you can step onto its cashier platform and back down. The entire floor is walkable. Nearby guests see one another across platforms, salons and UDP ports. All humans and bots use the same build, rules, extensions and UDP transport. [Frozen challenge rules](https://github.com/arjaythedev/mmo-server-challenge/blob/6df619e9f5155a57cbf3c3f9f25cf39c335bbe8f/docs/CORE.md)
 
 ## Game and network architecture
 
@@ -90,6 +90,8 @@ The official bridge carries reliable `0xAA` requests (scope byte followed by tex
 node checks/deck.mjs
 node checks/tip-flags.mjs
 nelua --release checks/rules.nelua
+gcc -std=c11 -O2 -ffp-contract=off checks/terrain.c -lm -o build/check-terrain
+./build/check-terrain
 node checks/tournament.mjs http://127.0.0.1:8090/
 node checks/cashiers.mjs http://127.0.0.1:8090/
 ```

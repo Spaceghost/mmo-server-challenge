@@ -158,3 +158,33 @@ for kind:uint8=0,1 do
   end
 end
 print('Both oaths change the resolved street in both varieties of poker.')
+
+local game = require 'game'
+-- Each complete round visits every in-range desk, even with repeated draws.
+local function check_rounds(x: float64, y: float64)
+  local count: cint
+  for row: cint = 0, 24 do
+    for col: cint = 0, 24 do
+      local dx, dy = 200 + 400 * col - x, 200 + 400 * row - y
+      if dx*dx + dy*dy <= 3500*3500 then count = count + 1 end
+    end
+  end
+  assert(count > 0)
+  game.open_desks(x, y)
+  for round: cint = 1, 2 do
+    local visited: [625]boolean
+    for i: cint = 0, count-1 do
+      local draw = 0.9999999999999999
+      if round == 1 then draw = float64((i*1297) % 997) / 997.0 end
+      local px, py = game.boarding_desk(draw)
+      assert(cint(px) % 400 == 200 and cint(py) % 400 == 200)
+      local index = (cint(py) // 400) * 25 + cint(px) // 400
+      assert(not visited[index]); visited[index] = true
+      local dx, dy = px-x, py-y
+      assert(dx*dx + dy*dy <= 3500*3500)
+    end
+  end
+end
+check_rounds(500, 500); check_rounds(9500, 9500)
+check_rounds(5000, 5000); check_rounds(4811.75, 1712.5)
+print('All reception desks visited once per round at the center and edges of the map.')
