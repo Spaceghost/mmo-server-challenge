@@ -1,3 +1,4 @@
+import { TipReader } from "./tips.js";
 import { deck } from "./layout.js";
 import { toMap, fromMap } from "./coordinates.js";
 import {
@@ -28,6 +29,7 @@ let roomInfo = describe(roomNumber);
 let routeSeconds = null;
 const emit = (name, detail) =>
   document.dispatchEvent(new CustomEvent(name, { detail }));
+const tips = new TipReader();
 const keys = new Set(),
   people = new Map();
 let own = 0,
@@ -436,6 +438,7 @@ export function openFloor(id, px, py, move, pop, name) {
   draw();
 }
 export function closeFloor() {
+  tips.previous = null;
   active = false;
   generation++;
   clearTimeout(retry);
@@ -458,14 +461,11 @@ export function closeFloor() {
 }
 export function coreFloor(op, b) {
   if (separate || !active) return;
-  if (op === 0xa5 && b.byteLength === 12) {
-    showPop(b.getUint32(0, true), b.getUint32(4, true));
-    return;
-  }
   if (op === 0x87) {
     x = b.getFloat32(8, true);
     y = b.getFloat32(12, true);
   }
+  tips.read(op, b, own, showPop);
   if (op === 0x86)
     cart = { x: b.getFloat32(4, true), y: b.getFloat32(8, true) };
   if (op === 0x84) {
@@ -474,21 +474,26 @@ export function coreFloor(op, b) {
     const name = new TextDecoder().decode(
       new Uint8Array(b.buffer, b.byteOffset + 5, n),
     );
-    people.set(id, { ...people.get(id), name });
+    const guest = people.get(id);
+    if (guest) guest.name = name;
+    else people.set(id, { name });
   }
   if (op === 0x83) {
     for (let i = 0; i < b.getUint16(4, true); i++)
       people.delete(b.getUint32(6 + 4 * i, true));
   }
   if (op === 0x82) {
-    for (let i = 0; i < b.getUint16(4, true); i++) {
+    const count = b.getUint16(4, true);
+    for (let i = 0; i < count; i++) {
       const k = 6 + 13 * i;
       const id = b.getUint32(k, true);
-      people.set(id, {
-        ...people.get(id),
-        x: b.getFloat32(k + 4, true),
-        y: b.getFloat32(k + 8, true),
-      });
+      let guest = people.get(id);
+      if (!guest) {
+        guest = {};
+        people.set(id, guest);
+      }
+      guest.x = b.getFloat32(k + 4, true);
+      guest.y = b.getFloat32(k + 8, true);
     }
   }
   if (op === 0x87) draw();

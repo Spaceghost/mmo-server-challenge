@@ -15,7 +15,7 @@
 #include <time.h>
 #include "capacity.h"
 
-enum { PORTS = 16, BATCH = 32, MTU = 1400 };
+enum { PORTS = 16, BATCH = 64, MTU = 1400, MIN_PARALLEL_PLAYERS = 64 };
 static int fds[PORTS];
 static unsigned char secret[32];
 typedef struct {
@@ -28,7 +28,7 @@ static Batch rx;
 
 /* A snapshot occupies up to 255 segments (nseg is u8). Blocks stay owned
  * until sendmmsg returns. Four blocks bound outstanding work on each port. */
-enum { MAX_SEGMENTS = 255, ARENA_PARTS = 512, CLIENTS = 128, DEPTH = 4, GSO_PARTS = 46 };
+enum { MAX_SEGMENTS = 255, ARENA_PARTS = 256, CLIENTS = 128, DEPTH = 4, GSO_PARTS = 46 };
 typedef struct { uint64_t peer; int first, count; } Delivery;
 typedef struct TxBlock {
     uint8_t payload[ARENA_PARTS * MTU];
@@ -102,7 +102,7 @@ void net_fanout(PortJob job, int online) {
     atomic_store_explicit(&capacity_online, (unsigned)online, memory_order_relaxed);
     atomic_fetch_add_explicit(&capacity_ticks, 1, memory_order_relaxed);
     if (online >= 512 && sender_count && !async_started) start_senders();
-    if (worker_count == 1 || online < BATCH * 2) {
+    if (worker_count == 1 || online < MIN_PARALLEL_PLAYERS) {
         for (int port = 0; port < PORTS; ++port) job(0, port);
         return;
     }
@@ -368,7 +368,6 @@ void net_flush_port(int port) {
 static TxBlock *reserve_block(int port, int space) {
     PortQueue *q = &tx[port];
     if (q->current && (q->current->cursor + space > ARENA_PARTS ||
-                       q->current->bytes + space * MTU > (int)sizeof q->current->payload ||
                        q->current->count == CLIENTS))
         flush_block(port);
     if (!q->current) {
@@ -382,8 +381,12 @@ static TxBlock *reserve_block(int port, int space) {
     return q->current;
 }
 
-WireSegment *net_segments(int port) {
-    TxBlock *block = reserve_block(port, MAX_SEGMENTS);
+WireSegment *net_segments(int port, int rows, uint32_t pending) {
+    /* Each pending reliable chunk fits in one part. After that prefix, each
+     * fresh STATE part holds 105 rows. A tip and TICK_END fit in one more.
+     * Each part uses at most MTU bytes in both the packed and padded paths. */
+    uint64_t space = (uint64_t)pending + (rows + 104) / 105 + 1;
+    TxBlock *block = reserve_block(port, space < MAX_SEGMENTS ? (int)space : MAX_SEGMENTS);
     WireSegment *first = &block->parts[block->cursor];
     first->bytes = &block->payload[block->bytes];
     return first;

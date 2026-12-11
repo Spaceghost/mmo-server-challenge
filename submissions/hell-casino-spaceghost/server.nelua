@@ -55,7 +55,8 @@ local TICK_NS <comptime> = 50000000
 local STATE_STRIDE <comptime> = 21 + 9 + 105*13
 local REL_MAX <comptime> = 1300
 
-local Chunk = @record{size: cint, last: uint32, bytes: [REL_MAX]uint8}
+local SMALL_CHUNK <comptime> = 128
+local Chunk = @record{size: cint, last: uint32, capacity: cint, bytes: [0]uint8}
 -- Keep frequently accessed player fields separate from the reliable lanes.
 -- A staged chunk becomes its numbered outgoing message at commit.
 local INLINE_RELIABLE <comptime> = 8
@@ -80,7 +81,7 @@ local Player = @record{
 }
 local WireSegment: type <cimport, nodecl> = @record{size: cint, bytes: Bytes}
 local Segment = @WireSegment
-local function net_segments(port: cint): *[0]Segment <cimport, nodecl> end
+local function net_segments(port: cint, rows: cint, pending: uint32): *[0]Segment <cimport, nodecl> end
 local function net_send_snapshot(port: cint, peer: uint64, parts: *Segment, count: cint) <cimport, nodecl> end
 
 -- Chat owns separate, bounded storage. Quiet sessions add no replication work.
@@ -208,20 +209,30 @@ local function advance_hotspot()
 end
 
 -- Main-thread ingress and per-port replication occupy different phases.
--- Reuse these same-sized buffers on their port when an ACK releases one.
-local spare_chunks: [16][256]*Chunk
-local spare_count: [16]cint
-local function take_chunk(port: cint): *Chunk
-  local n = spare_count[port]
-  if n == 0 then return (@*Chunk)(malloc(#Chunk)) end
-  spare_count[port] = n-1
-  return spare_chunks[port][n-1]
+-- Short replies and full reliable chunks return to separate pools on their port.
+local spare_chunks: [16][2][256]*Chunk
+local spare_count: [16][2]cint
+local function take_chunk(port: cint, needed: cint): *Chunk
+  local pool: cint = 0
+  local capacity: cint = SMALL_CHUNK
+  if needed > SMALL_CHUNK then pool, capacity = 1, REL_MAX end
+  local n = spare_count[port][pool]
+  if n ~= 0 then
+    spare_count[port][pool] = n-1
+    return spare_chunks[port][pool][n-1]
+  end
+  local chunk = (@*Chunk)(malloc(#Chunk+csize(capacity)))
+  if chunk ~= nilptr then chunk.capacity = capacity end
+  return chunk
 end
+
 local function return_chunk(port: cint, chunk: *Chunk)
   if chunk == nilptr then return end
-  local n = spare_count[port]
+  local pool: cint = 0
+  if chunk.capacity > SMALL_CHUNK then pool = 1 end
+  local n = spare_count[port][pool]
   if n == 256 then free(chunk); return end
-  spare_chunks[port][n], spare_count[port] = chunk, n+1
+  spare_chunks[port][pool][n], spare_count[port][pool] = chunk, n+1
 end
 
 -- Most sessions need only the inline window. Preserve sequence numbers
@@ -263,13 +274,21 @@ end
 local function queue(p: *Player, op: uint8, payload: cint): Bytes
   if p.staged_size + payload + 3 > REL_MAX then commit_reliable(p) end
   if p.closing then return nilptr end
-  if p.storage.staged == nilptr then
-    p.storage.staged = take_chunk(p.port)
-    if p.storage.staged == nilptr then p.closing = true; return nilptr end
+  -- Promote a short staging buffer without splitting its numbered message.
+  local needed = p.staged_size + payload + 3
+  local chunk = p.storage.staged
+  if chunk == nilptr or needed > chunk.capacity then
+    local next = take_chunk(p.port, needed)
+    if next == nilptr then p.closing = true; return nilptr end
+    if chunk ~= nilptr then
+      memcpy(Bytes(&next.bytes[0]), Bytes(&chunk.bytes[0]), csize(p.staged_size))
+      return_chunk(p.port, chunk)
+    end
+    p.storage.staged, chunk = next, next
   end
-  local out = Bytes(&p.storage.staged.bytes[p.staged_size])
+  local out = Bytes(&chunk.bytes[p.staged_size])
   frame(out, op, payload)
-  p.staged_size = p.staged_size + payload + 3
+  p.staged_size = needed
   return Bytes(&out[3])
 end
 
@@ -850,7 +869,7 @@ local function receive_reliable(p: *Player, seq: uint32, data: Bytes, size: cint
       if p.storage.ahead == nilptr then return end
     end
     if p.storage.ahead[slot] ~= nilptr then return end
-    local chunk = take_chunk(p.port)
+    local chunk = take_chunk(p.port, size)
     if chunk == nilptr then return end
     chunk.size = size
     memcpy(Bytes(&chunk.bytes[0]), data, csize(size))
@@ -1550,8 +1569,9 @@ local function emit_reliable(w: *Fanout, p: *Player): *Segment
   return s
 end
 
-local function emit_state(w: *Fanout, s: *Segment): *Segment
+local function emit_state(w: *Fanout, s: *Segment): (*Segment, Bytes)
   local cursor: RowCursor
+  local tail: Bytes = nilptr
   local remaining = w.row_count
   while remaining > 0 do
     if s.size + 22 > 1400 then s = open_segment(w) end
@@ -1564,37 +1584,67 @@ local function emit_state(w: *Fanout, s: *Segment): *Segment
     write_spans(&header[9], &ordered_rows[0], &w.spans[0], &cursor, count)
     s.size = s.size + 9 + 13 * count
     remaining = remaining - count
+    tail = header
   end
-  return s
+  return s, tail
+end
+
+-- High bit means incoming. Low codes 1..103 count back from the last STATE
+-- row, 104..111 patch the viewer ID with XOR 1..8, 112..126 address staff,
+-- and 127 reads the preceding ID patch. The bridge can release a partial tick,
+-- so every referenced frame must share the final datagram with TICK_END.
+local function emit_tip(w: *Fanout, s: *Segment, tail: Bytes, p: *Player): (*Segment, uint8)
+  local actor, hit = p.pop_from, p.pop_to
+  p.pop_from = 0
+  local a = &players[actor % CAPACITY]
+  if a.id ~= actor or not on_promenade(a) then return s, 0 end
+  local peer = hit
+  local direction: uint8 = 0
+  if is_staff(hit) then
+    local index = hit-FIRST_STAFF
+    if index < 15 then return s, uint8(0x70+index) end
+  else
+    local q = &players[hit % CAPACITY]
+    if q.id ~= hit or not on_promenade(q) then return s, 0 end
+    if p.id == hit then peer, direction = actor, 0x80 end
+  end
+  local patch = peer ~ p.id
+  if patch >= 1 and patch <= 8 then return s, direction | uint8(0x67+patch) end
+  local limit = w.stride
+  if limit == 0 then limit = 1400 end
+  if tail ~= nilptr and s.size+21 <= limit then
+    local count = cint(read_le(Bytes(&tail[7]), 2))
+    for i: cint = count-1, 0, -1 do
+      if read_le(Bytes(&tail[9+i*13]), 4) == peer then
+        return s, direction | uint8(count-i)
+      end
+    end
+  end
+  -- Otherwise patch the viewer's own session ID. Omit leading zero bytes
+  -- and put the patch next to the TICK_END that supplies role and tick.
+  local width: cint = 1
+  while width < 4 and (patch >> (width*8)) ~= 0 do width = width+1 end
+  if s.size+3+width+21 > limit then s = open_segment(w) end
+  local event = Bytes(&s.bytes[s.size])
+  frame(event, 0xA5, width)
+  write_le(Bytes(&event[3]), patch, width)
+  s.size = s.size+3+width
+  return s, direction | 0x7f
 end
 
 local function emit_snapshot(w: *Fanout, p: *Player)
   commit_reliable(p)
   if p.closing then return end
   w.stride = 1400
-  w.packets = net_segments(p.port)
+  w.packets = net_segments(p.port, w.row_count, p.next_out-p.acked)
   w.packet_count, w.overflow = 0, false
   local s = emit_reliable(w, p)
-  -- Once the reliable lane fits in the first segment, its final size decides
-  -- the stride. Every subsequent STATE-only segment fits 105 rows, or 103
-  -- with TICK_END. Game events and longer reliable prefixes use the full MTU.
-  if w.packet_count == 1 and p.pop_from == 0 then w.stride = 0 end
-  s = emit_state(w, s)
-  if p.pop_from ~= 0 then
-    -- Seating can change after the request and before this tick is sent.
-    local a, z = &players[p.pop_from % CAPACITY], &players[p.pop_to % CAPACITY]
-    local available = is_staff(p.pop_to) or (z.id == p.pop_to and on_promenade(z))
-    if a.id == p.pop_from and on_promenade(a) and available then
-      if s.size + 15 > 1400 then s = open_segment(w) end
-      local event = Bytes(&s.bytes[s.size])
-      frame(event, 0xA5, 12)
-      write_le(Bytes(&event[3]), p.pop_from, 4)
-      write_le(Bytes(&event[7]), p.pop_to, 4)
-      write_le(Bytes(&event[11]), tick, 4)
-      s.size = s.size + 15
-    end
-    p.pop_from = 0
-  end
+  -- When the reliable prefix fits in one segment, its final size decides the stride.
+  if w.packet_count == 1 then w.stride = 0 end
+  local tail: Bytes
+  s, tail = emit_state(w, s)
+  local flags: uint8 = 0
+  if p.pop_from ~= 0 then s, flags = emit_tip(w, s, tail, p) end
   if s.size + 21 > 1400 then s = open_segment(w) end
   local b = Bytes(&s.bytes[s.size])
   frame(b, 0x87, 18)
@@ -1602,7 +1652,7 @@ local function emit_snapshot(w: *Fanout, p: *Player)
   write_le(Bytes(&b[7]), p.move_seq, 4)
   put_float(Bytes(&b[11]), p.x)
   put_float(Bytes(&b[15]), p.y)
-  b[19], b[20] = 0, 0
+  b[19], b[20] = flags, 0
   s.size = s.size + 21
 
   if w.overflow then p.closing = true; return end

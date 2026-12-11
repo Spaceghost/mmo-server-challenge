@@ -20,7 +20,9 @@ typedef struct {
     uint64_t chat_attempts, chat_lines, chat_echoes, chat_rejects;
     uint64_t ends, gaps, partial, bytes, records, results, errors;
 #ifdef CROWD_STATE_DIGEST
-    uint64_t state_sum, state_xor;
+    uint64_t state_sum, state_xor, tip_sum, tip_xor, tip_count[3];
+    uint32_t last_tip_tick;
+    uint64_t reliable_hash, reliable_chunks;
 #endif
     uint64_t seen[4];
     uint32_t assembling;
@@ -68,6 +70,55 @@ static void digest_state(Guest *g, uint32_t tick, const uint8_t *rows, unsigned 
         g->state_sum += hash;
         g->state_xor ^= hash;
     }
+}
+/* Compare the game effect independently of whether it used a full frame,
+ * an inline reference or a peer ID patch. previous always belongs to the
+ * same datagram and frame run. A byte lost in another segment cannot alias. */
+static void digest_tip(Guest *g, uint32_t tick, const uint8_t *frame, const uint8_t *previous) {
+    const uint8_t *b = frame + 3;
+    unsigned len = u16(frame);
+    uint32_t actor = g->session, hit = 0;
+    unsigned encoding = 0;
+    if (frame[2] == 0xa5 && len == 13 && u32(b + 8) == tick) {
+        actor = u32(b);
+        hit = u32(b + 4);
+    } else if (frame[2] == 0x87 && len == 19 && b[16]) {
+        unsigned code = b[16] & 127;
+        encoding = 1;
+        if (code == 127 && previous && previous[2] == 0xa5 && u16(previous) >= 2 && u16(previous) <= 5) {
+            uint32_t patch = 0;
+            for (unsigned i = 0; i + 1 < u16(previous); ++i)
+                patch |= (uint32_t)previous[3 + i] << (8 * i);
+            hit = g->session ^ patch;
+            encoding = 2;
+        } else if (code >= 0x68 && code < 0x70) {
+            hit = g->session ^ (code - 0x67);
+        } else if (b[16] >= 0x70 && b[16] < 0x7f) {
+            hit = UINT32_C(0xffff0000) + code - 0x70;
+        } else if (code && code <= 103 && previous && previous[2] == 0x82 &&
+                   u16(previous) >= 7 && u32(previous + 3) == tick) {
+            unsigned rows = u16(previous + 7);
+            if (code <= rows && u16(previous) == 7 + 13 * rows)
+                hit = u32(previous + 9 + (rows - code) * 13);
+        }
+        if (b[16] & 128) {
+            actor = hit;
+            hit = g->session;
+        }
+    } else {
+        return;
+    }
+    if (!actor || !hit || actor == hit || (actor != g->session && hit != g->session) ||
+        (g->last_tip_tick == tick && g->tip_count[0]+g->tip_count[1]+g->tip_count[2])) {
+        ++g->errors;
+        return;
+    }
+    g->last_tip_tick = tick;
+    ++g->tip_count[encoding];
+    uint64_t key = mix_state((uint64_t)g->session << 32 | tick);
+    uint64_t hash = mix_state(key ^ ((uint64_t)actor << 32 | hit));
+    g->tip_sum += hash;
+    g->tip_xor ^= hash;
 }
 #endif
 static float f32(const uint8_t *p) {
@@ -183,6 +234,9 @@ static int guest_output(Guest *g, unsigned step, uint8_t *out) {
     return (int)g->pending_len + 27;
 }
 static void guest_frames(Guest *g, const uint8_t *p, unsigned n, int measured, uint32_t tick) {
+#ifdef CROWD_STATE_DIGEST
+    const uint8_t *previous = NULL;
+#endif
     while (n >= 2 && u16(p)) {
         unsigned len = u16(p);
         if (len + 2 > n) {
@@ -192,6 +246,11 @@ static void guest_frames(Guest *g, const uint8_t *p, unsigned n, int measured, u
         const uint8_t *b = p + 3;
 #ifdef CROWD_ORACLE
         audit_frame(g, p[2], b, len - 1, tick);
+#endif
+#ifdef CROWD_STATE_DIGEST
+        if (measured && (p[2] == 0xa5 || p[2] == 0x87))
+            digest_tip(g, tick, p, previous);
+        previous = p;
 #endif
         switch (p[2]) {
         case 0x81:
@@ -331,6 +390,15 @@ static void guest_input(Guest *g, const uint8_t *p, unsigned n, int measured) {
         }
         unsigned len = u16(p + 4);
         if (u32(p) == g->received) {
+#ifdef CROWD_STATE_DIGEST
+            if (measured) {
+                uint64_t hash = mix_state((uint64_t)g->session << 32 | tick) ^ u32(p);
+                for (unsigned i = 0; i < len; ++i)
+                    hash = (hash ^ p[6 + i]) * UINT64_C(0x100000001b3);
+                g->reliable_hash += mix_state(hash);
+                ++g->reliable_chunks;
+            }
+#endif
             guest_frames(g, p + 6, len, measured, tick);
             ++g->received;
         }

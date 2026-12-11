@@ -1,4 +1,5 @@
 // Node 22+. Run against the challenge bridge of an isolated test server.
+import { TipReader } from "../web/tips.js";
 import assert from "node:assert/strict";
 const endpoint = new URL("ws", process.argv[2] || "http://127.0.0.1:8090/");
 endpoint.protocol = endpoint.protocol === "https:" ? "wss:" : "ws:";
@@ -22,6 +23,8 @@ class Passenger {
     this.events = [];
     this.states = [];
     this.pops = [];
+    const tips = new TipReader();
+    const recordTip = (actor, hit, tick) => this.pops.push([actor, hit, tick]);
     this.known = new Set();
     let pending = Buffer.alloc(0);
     this.socket.onopen = () =>
@@ -48,14 +51,7 @@ class Passenger {
           this.y = b.readFloatLE(12);
         }
         if (op === 0x84) this.known.add(b.readUInt32LE());
-        if (op === 0xa5) {
-          assert.equal(b.length, 12);
-          this.pops.push([
-            b.readUInt32LE(),
-            b.readUInt32LE(4),
-            b.readUInt32LE(8),
-          ]);
-        }
+        tips.read(op, new DataView(b.buffer, b.byteOffset, b.byteLength), this.id, recordTip);
         if (op === 0xa1) this.chips = b.readUInt32LE();
         if (op === 0xa2) {
           this.state = {

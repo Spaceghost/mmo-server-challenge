@@ -24,7 +24,7 @@ static void put32(unsigned char *p, uint32_t x) {
 static void encode(int worker, int port) {
     (void)worker;
     for (unsigned j = 0; j < GROUPS; j++) {
-        WireSegment *s = net_segments(port);
+        WireSegment *s = net_segments(port, 0, 0);
         s->size = 42;
         memset(s->bytes, 0, 42);
         s->bytes[0] = 5;

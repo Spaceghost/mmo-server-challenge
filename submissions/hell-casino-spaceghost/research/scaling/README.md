@@ -2,9 +2,56 @@
 
 The official five-minute benchmark held **20,500 players** on `13822c0` with 45 ms p95 tick jitter, 99 ms p99, 99.9984% visibility and zero dropped connections. This was the first published challenge hold over 20,000. Ghost Town’s best published hold was 18,000 on `1adb7e4`. Hell Casino also passed 21,500 during the ramp. Its five-minute hold there failed the jitter thresholds, reaching 891 ms p95 and 1,440 ms p99. The EC2 server registered outbound bandwidth and packet-rate allowance exceedances over the full run. [Official Hell Casino result](https://github.com/arjaythedev/mmo-server-challenge/pull/3#issuecomment-7577537204) · [AWS run](https://github.com/arjaythedev/mmo-server-challenge/actions/runs/48477631454) · [Official Ghost Town result](https://github.com/arjaythedev/mmo-server-challenge/pull/6#issuecomment-7564494583)
 
+DOORBUSTER subsequently held 20,000 at 27 ms p95 and 34 ms p99. Its 21,000 hold reached 136 ms p99. Its terrain and seed differ from Hell Casino’s. [DOORBUSTER’s official result](https://github.com/arjaythedev/mmo-server-challenge/pull/8#issuecomment-7604106733)
+
 ## What qualified at 20 Hz
 
 The winning hold delivered 123,027,983 player ticks in 300 seconds, about **20.005 ticks per target player per second**. The referee qualifies entries using expected 20 Hz coverage, missed deliveries and tick arrival jitter. The server clock has no separate Hz field in that verdict. Player density determines the required wire rate. The measured 20,500 score does not establish a fixed NIC limit. [Jitter isolation, wire census and official scoring](jitter.md)
+
+## What fits in the eight flag bits
+
+Hell Casino’s public STATE rows carry the full ID, both exact coordinates and a zero public flag byte. The required TICK_END already has a private self flag byte. A coin tip involves its recipient and one other identity. The current tick and the recipient’s session ID are already known at both ends. The same encoder runs for everyone. [Fixed core frames](https://github.com/arjaythedev/mmo-server-challenge/blob/6df619e9f5155a57cbf3c3f9f25cf39c335bbe8f/docs/PROTOCOL.md#server--client-core)
+
+| Low seven bits | How the client obtains the other identity |
+| --- | --- |
+| 0 | No tip |
+| 1–103 | Count back this many rows from the end of the STATE immediately preceding TICK_END in the same UDP datagram |
+| 104–111 | XOR the recipient’s session ID with 1–8 |
+| 112–126 | Outgoing tip to the indexed member of the shared staff roster |
+| 127 | XOR the recipient’s session ID with a one- to four-byte little-endian patch in the immediately preceding 0xA5 frame |
+
+The high bit marks an incoming passenger tip. A row reference, small ID patch or staff reference adds zero bytes. The longer patch uses four to seven bytes including framing. The former effect used 15 bytes per recipient. Only the two passengers receive the effect. A staff tip goes to the giver. The stock bridge can release a partial tick, so a reference and all the data it needs travel in the same datagram. An old cached game client needs refreshed assets to display these effects. The new client also decodes the old server’s 12-byte payload. [Bridge release behavior](https://github.com/arjaythedev/mmo-server-challenge/blob/6df619e9f5155a57cbf3c3f9f25cf39c335bbe8f/crates/common/src/udp.rs#L340) · [Flag decoder checks](../../checks/tip-flags.mjs)
+
+### Memory, send calls and wire bytes at fixed load
+
+The control is the previous PR head, `03ff4f3`. Each pair used the same core wire format, fixed clock, seed `594494449`, 40% hotspot pursuit and 2,400 warmup ticks on the same i7-9700K. Two runs of each build contribute to each mean. The in-process comparison used four cores. The real UDP comparison used two cores for the server and protocol decoder, and two for independent socket receivers. Peak RSS includes the in-process clients.
+
+| Workload and measurement | Previous head | This build |
+| --- | ---: | ---: |
+| 22,500 players, 600 ticks, peak RSS | 88.85 MiB | 50.79 MiB |
+| Same run, process CPU per tick | 36.01 ms | 36.43 ms |
+| Same run, p95 elapsed tick work | 16.78 ms | 20.36 ms |
+| 21,500 players, 160 ticks over real UDP, peak RSS | 81.18 MiB | 46.73 MiB |
+| Same run, process CPU per tick | 138.77 ms | 138.52 ms |
+| Same run, calls to kernel `sendmmsg` | 124,815 | 67,775 |
+| Same run, UDP payload bytes at the receivers | 11,086,888,288 | 11,085,775,066 |
+
+At 22,500 both versions delivered all 13.5 million player ticks and 3,379,718,006 position records. At 21,500 they delivered all 3.44 million player ticks and 818,031,055 position records. The required rows accounted for 95.92% of the control’s UDP bytes. The flag codec and resulting packet packing saved 1,113,222 bytes, or 0.0100% of all UDP payload. Kernel CPU still dominates the real UDP replay. The four-core replay traded 0.42 CPU-ms/tick for 38.06 MiB of resident memory.
+
+Short reliable replies now use 128-byte buffers. A staging message that outgrows 128 bytes moves to a 1,300-byte buffer and is committed as one numbered chunk. Its port reuses each size separately after acknowledgement. For snapshot storage, the server reserves at most one segment per pending reliable chunk, one per 105 STATE rows rounded up, and one for the tick end and optional tip. This halves the fixed transmit arena while preserving room for a single 255-segment snapshot.
+
+Ghost Town builds directly into UDP segmentation buffers and flushes a 64-entry batch at 58 entries or 256 KiB. DOORBUSTER estimates a viewer’s snapshot size, uses 64-entry send batches and refreshes its viewer order every 16 ticks. Hell Casino adopted bounded reservations and 64-entry batches. On our identical 21,500-player stream, changing only the batch size from 32 to 64 reduced kernel calls from 125,928 to 67,775. Adding 96 or 160 KiB block limits to the 32-entry version raised calls to 186,974 or 140,507. Refreshing viewer order every 16 ticks gave mixed CPU results at 22,500, so this build retains the per-tick spatial order. [Ghost Town fanout](https://github.com/0xlorenz/mmo-server-challenge/blob/62f95de200afe512f8bc118b8d4375183c0cf263/submissions/ghost-town-0xlorenz/src/fanout.valk) · [DOORBUSTER UDP reservations](https://github.com/miniminh/mmo-server-challenge/blob/effe7f350b3c1dde28bbd970a9ea89cf2fa60f58/submissions/doorbuster-miniminh/src/udp.rs#L1317) · [DOORBUSTER viewer ordering](https://github.com/miniminh/mmo-server-challenge/blob/effe7f350b3c1dde28bbd970a9ea89cf2fa60f58/submissions/doorbuster-miniminh/src/game.rs#L1000)
+
+A separate decode pass compared every position, all 840,570 delivered reliable chunks and all 55,780 directed tip deliveries at 21,500 players. The position, reliable and tip hashes matched the previous head. Of the tips, 27,338 cost zero extra bytes and 28,442 carried an ID patch. The reconnect test replaced 128 of 256 sessions and forced UDP segmentation fallback. Its independent visibility oracle passed all 98,867,108 pair checks, including under AddressSanitizer and UndefinedBehaviorSanitizer.
+
+The stock referee passed all core checks with 200 players over 120 seconds at 1 ms p95 and 2 ms p99 jitter. The two-browser bridge test passed two-way tips, private chat and seated protection. With two asynchronous senders and two fanout workers, 5,000 real loopback clients averaged 19.993 Hz for 30 seconds with zero gaps, incomplete ticks or decoding errors.
+
+The browser now updates a guest’s existing position object in place. In four paired V8 trials of the actual STATE handler, 4,944,000 records for 1,200 guests took a median **264.93 CPU-ms before and 105.33 after**, a 2.52× handler speedup. Both handlers produced identical final guest maps. The test excludes rendering, network delivery and the server. To reproduce it from the submission directory, save the previous browser source and run the fixture. [Browser benchmark](browser_state.mjs)
+
+```sh
+git show 03ff4f3:submissions/hell-casino-spaceghost/web/lobby.js > build/previous-lobby.js
+node research/scaling/browser_state.mjs build/previous-lobby.js
+```
 
 ## Working above the 20,500-player score
 
@@ -14,7 +61,7 @@ The official 20,500-player hold received 14.82 Gbit/s of UDP payload and 1.64 mi
 
 At a fixed 21,500 players, the previous head sent 3,071,202,924 position records in 600 measured ticks. Those records alone accounted for 39.93 GB of the 41.71 GB UDP payload, or 95.7%. Each visible subject costs 13 bytes for its identity, exact x/y coordinates and flags. IDs and coordinates must reach each viewer at the required near and far update rates. The stock client has no opcode for a shared block reference or coordinate delta. The server can share row storage and use masks and offsets internally. [Challenge visibility rules](https://github.com/arjaythedev/mmo-server-challenge/blob/6df619e9f5155a57cbf3c3f9f25cf39c335bbe8f/README.md) · [STATE frame](https://github.com/arjaythedev/mmo-server-challenge/blob/6df619e9f5155a57cbf3c3f9f25cf39c335bbe8f/docs/PROTOCOL.md#server--client)
 
-The server encodes an authoritative row once per subject per tick. A worker copies contiguous visible runs and compacts the selected rows at the edges of a circle. On the newer submission workers retain selections as offsets or masks and copy the chosen rows straight into the final STATE frames. A position-only datagram fills 1,395 bytes with 105 records. When the reliable prefix fits, Linux uses that stride for UDP segmentation. Longer prefixes and game events retain the 1,400-byte budget. Each destination keeps its own tick, sequence numbers and delivery order.
+The server encodes an authoritative row once per subject per tick. A worker copies contiguous visible runs and compacts the selected rows at the edges of a circle. On the newer submission workers retain selections as offsets or masks and copy the chosen rows straight into the final STATE frames. A position-only datagram fills 1,395 bytes with 105 records. When the reliable prefix fits, Linux uses that stride for UDP segmentation. Longer reliable prefixes use the 1,400-byte stride. A private tip fits the selected stride for its recipient. Each destination keeps its own tick, sequence numbers and delivery order.
 
 ### Fixed-workload results and game headroom
 
@@ -270,7 +317,7 @@ CROWD=22500 CHASE_PERCENT=75 WARM_TICKS=2400 SAMPLE_TICKS=600 \
   LD_PRELOAD="$PWD/build/scaling/replay.so" taskset -c 0-3 ./build/hellcasino
 ```
 
-To compare the exact positions delivered by two builds, add `-DCROWD_STATE_DIGEST` to the replay library build. Run both executables with hotspot seed `287573953`, the same fixed clock, 2,400 warmup ticks and 160 sample ticks. The library hashes the viewer, tick, subject, coordinate bits and flags. Summing and XORing those hashes makes the result independent of the order of subjects within a tick.
+To compare the exact positions delivered by two builds, add `-DCROWD_STATE_DIGEST` to the replay library build. Run both executables with hotspot seed `287573953`, the same fixed clock, 2,400 warmup ticks and 160 sample ticks. The library hashes the viewer, tick, subject, coordinate bits and flags. Summing and XORing those hashes makes the result independent of the order of subjects within a tick. The same option reports a digest over newly delivered reliable chunks and an independent digest keyed by the recipient, tick, tipper and target. The flag comparison above used 21,500 players and seed `594494449` with 160 measured ticks.
 
 For a fixed-input replay with kernel delivery, build the following two programs. Start the two receivers in separate terminals on a Linux host with UDP segmentation and receive offload (GSO/GRO). Each prints `ready` after binding its share of the loopback sockets. The default 20,000-player run uses 1,250 sockets on ports 17300 through 18549 on 127.66.22.4. For 21,500 or 22,500 players, pass that count as the second argument to **both** receivers and set `CROWD` to the same value. Those runs use 1,344 or 1,407 sockets, respectively, shared evenly between the receivers.
 

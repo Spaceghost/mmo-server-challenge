@@ -429,13 +429,24 @@ int clock_nanosleep(clockid_t clk, int flags, const struct timespec *abs, struct
             fprintf(stderr, "%llu pair checks, %llu oracle errors\n",
                     (unsigned long long)comparisons, (unsigned long long)audit_errors);
 #ifdef CROWD_STATE_DIGEST
-        uint64_t state_sum = 0, state_xor = 0;
+        uint64_t state_sum = 0, state_xor = 0, tip_sum = 0, tip_xor = 0, tips[3] = {0};
+        uint64_t reliable_hash = 0, reliable_chunks = 0;
         for (unsigned i = 0; i < count; ++i) {
+            reliable_hash += guests[i].reliable_hash;
+            reliable_chunks += guests[i].reliable_chunks;
             state_sum += guests[i].state_sum;
             state_xor ^= guests[i].state_xor;
+            tip_sum += guests[i].tip_sum;
+            tip_xor ^= guests[i].tip_xor;
+            for (int j = 0; j < 3; ++j) tips[j] += guests[i].tip_count[j];
         }
         fprintf(stderr, "state_digest %016llx %016llx\n",
                 (unsigned long long)state_sum, (unsigned long long)state_xor);
+        fprintf(stderr, "reliable_digest %016llx chunks %llu\n",
+                (unsigned long long)reliable_hash, (unsigned long long)reliable_chunks);
+        fprintf(stderr, "tip_digest %016llx %016llx legacy %llu inline %llu patches %llu\n",
+                (unsigned long long)tip_sum, (unsigned long long)tip_xor,
+                (unsigned long long)tips[0], (unsigned long long)tips[1], (unsigned long long)tips[2]);
 #endif
 #ifdef CROWD_FORWARD_UDP
         report_sends();

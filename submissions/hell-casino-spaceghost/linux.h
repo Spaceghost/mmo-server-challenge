@@ -9,7 +9,7 @@ uint8_t *net_bytes(int index);
 int net_size(int index);
 uint64_t net_peer(int index);
 typedef struct { int size; uint8_t *bytes; } WireSegment;
-WireSegment *net_segments(int port);
+WireSegment *net_segments(int port, int rows, uint32_t pending);
 void net_send_snapshot(int port, uint64_t peer, WireSegment *parts, int count);
 void net_send(int port, uint64_t peer, const uint8_t *bytes, int size);
 /* Protocol integers are at most eight bytes and may start at any address.
