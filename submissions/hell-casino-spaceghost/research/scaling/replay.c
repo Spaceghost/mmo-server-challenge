@@ -24,14 +24,27 @@ static struct __attribute__((aligned(64))) {
     Traffic value;
 } per_port[16];
 static Traffic window[20], rate, peak;
-static uint64_t peak_ipv4;
+static uint64_t peak_ipv4, peak_port_ipv4_bytes;
+static uint64_t total_ipv4_bytes, peak_tick_ipv4_bytes, baseline_backlog, peak_baseline_backlog;
 static void record_rate(void) {
     Traffic current = {0};
     for (unsigned port = 0; port < 16; port++) {
+        uint64_t port_ipv4 = per_port[port].value.bytes + 28 * per_port[port].value.datagrams;
+        if (port_ipv4 > peak_port_ipv4_bytes)
+            peak_port_ipv4_bytes = port_ipv4;
         current.bytes += per_port[port].value.bytes;
         current.datagrams += per_port[port].value.datagrams;
         per_port[port].value = (Traffic){0};
     }
+    uint64_t tick_ipv4 = current.bytes + 28 * current.datagrams;
+    total_ipv4_bytes += tick_ipv4;
+    if (tick_ipv4 > peak_tick_ipv4_bytes) peak_tick_ipv4_bytes = tick_ipv4;
+    /* Bytes still waiting after each 50 ms tick on an ideal 12.5 Gbit/s
+     * IPv4 link, starting with an empty queue and no burst allowance. */
+    const uint64_t budget = 78125000;
+    baseline_backlog += tick_ipv4;
+    baseline_backlog = baseline_backlog > budget ? baseline_backlog - budget : 0;
+    if (baseline_backlog > peak_baseline_backlog) peak_baseline_backlog = baseline_backlog;
     unsigned i = (step - warm) % 20;
     rate.bytes = rate.bytes - window[i].bytes + current.bytes;
     rate.datagrams = rate.datagrams - window[i].datagrams + current.datagrams;
@@ -413,6 +426,10 @@ int clock_nanosleep(clockid_t clk, int flags, const struct timespec *abs, struct
                peak.bytes * 8e-9, peak_ipv4 * 8e-9,
                (unsigned long long)peak.datagrams);
         double wall_seconds = (now - wall_start) * 1e-9;
+        printf(",\"mean_ipv4_gbps\":%.3f,\"peak_ipv4_bytes_per_tick\":%llu,"
+               "\"peak_port_ipv4_bytes_per_tick\":%llu,\"peak_baseline_backlog_bytes\":%llu",
+               total_ipv4_bytes * 20.0 * 8e-9 / sample, (unsigned long long)peak_tick_ipv4_bytes,
+               (unsigned long long)peak_port_ipv4_bytes, (unsigned long long)peak_baseline_backlog);
         printf(",\"wall_seconds\":%.3f", wall_seconds);
 #ifdef CROWD_FORWARD_UDP
         /* Real elapsed time for the same datagrams checked by the clients.

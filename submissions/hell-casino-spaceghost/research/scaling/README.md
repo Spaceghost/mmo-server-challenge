@@ -8,6 +8,38 @@ DOORBUSTER subsequently held 20,000 at 27 ms p95 and 34 ms p99. Its 21,000 hold 
 
 The winning hold delivered 123,027,983 player ticks in 300 seconds, about **20.005 ticks per target player per second**. The referee qualifies entries using expected 20 Hz coverage, missed deliveries and tick arrival jitter. The server clock has no separate Hz field in that verdict. Player density determines the required wire rate. The measured 20,500 score does not establish a fixed NIC limit. [Jitter isolation, wire census and official scoring](jitter.md)
 
+## Port load at 22,500 players
+
+The server gives successive arrivals on each UDP port different turns for their 150-unit surveys. Each guest gets a full survey on arrival, exact positions within 50 units every tick, and a wider survey every fourth tick. On glibc x86-64 with GCC 11 or later, GCC selects a port worker for the available CPU at startup. The x86-64-v3 version can inline bit counts and vector operations through the visibility and packing loops. [Core visibility rules](https://github.com/arjaythedev/mmo-server-challenge/blob/6df619e9f5155a57cbf3c3f9f25cf39c335bbe8f/docs/CORE.md#what-every-player-sees)
+
+Four i7-9700K cores ran the server and deterministic clients in one process, with 40% pursuing the hotspot. After 2,400 warmup ticks, both builds delivered all 135,000,000 player ticks across 6,000 measured ticks. The simulation clock ran faster than wall time and the clients decoded the datagrams in memory. Changing a guest's survey turn changes which exact far positions are due on any given tick.
+
+| Five minutes of game time, hotspot seed 594494449 | Previous PR head `119ad02` | Per-port turns and CPU dispatch |
+| --- | ---: | ---: |
+| Process CPU per tick, including clients | 35.717 ms | 33.820 ms |
+| Elapsed work per tick, p95 / p99 | 18.59 / 23.88 ms | 16.95 / 19.89 ms |
+| Most IPv4 bytes on one server port in one tick | 6,551,677 | 5,653,801 |
+| Mean / peak rolling second of IPv4 traffic at 20 Hz | 12.454 / 12.633 Gbit/s | 12.454 / 12.632 Gbit/s |
+| Exact position records | 33,647,323,163 | 33,647,334,276 |
+
+Across a second hotspot seed, 287573953, the busiest port fell from 6,469,073 to 5,648,356 bytes in a 600-tick window. The figures count the 16 server sockets. ENA assigns hardware queues separately.
+
+At 20 Hz, a 12.5 Gbit/s link can carry 78,125,000 bytes per tick across all ports. The release's biggest tick needed 81,410,625 IPv4 bytes. An ideal link serving exactly the baseline rate, starting empty, would accumulate up to 396.14 MB after a tick, equivalent to 253.5 ms of service. This calculation includes 28 bytes per UDP datagram for IPv4 and UDP headers. The official 21,500-player hold averaged 16.67 Gbit/s with the referee's movement. AWS rates the instance for up to 40 Gbit/s while burst capacity is available. [Official AWS run](https://github.com/arjaythedev/mmo-server-challenge/actions/runs/48477631454) · [EC2 instance specifications](https://docs.aws.amazon.com/ec2/latest/instancetypes/co.html) · [EC2 bandwidth and credits](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/ec2-instance-network-bandwidth.html#available-instance-bandwidth)
+
+In a matched 160-tick Linux loopback test, two cores ran the server and protocol validation and two drained the sockets. All 3,600,000 player ticks arrived on both builds. CPU per tick changed from 146.06 to 144.23 ms and UDP payload throughput from 4.25 to 4.27 Gbit/s. Both runs hit the receiver jitter histogram's 2,001 ms cap. [Jitter measurement method](jitter.md)
+
+The stock referee's separate five-minute **local hold failed at 22,500**. The two-core server and two-core generator used hotspot seed 594494449, bot seed 971101, and 4,500-player warmup steps six seconds apart. The referee recorded 41,448,874 delivered player ticks, about **6.14 per target player per second**, with 69.26% of expected tick slots missed. Sampled visibility was 100%, dropped connections were zero, and p95 and p99 jitter both reached 2,001 ms. The official AWS score stands at 20,500.
+
+At 200 players, the stock referee passed every core check over 120 seconds with 1 ms p95 and 2 ms p99 jitter. An independent oracle checked 98,990,420 directed player pairs through session reuse and forced UDP segmentation fallback. It found zero visibility or ordering errors. With the same per-port turns, the portable and CPU-dispatched builds produced identical digests for 147,407,105 position rows, 15,351 reliable chunks and 3,594 private tip deliveries.
+
+To reproduce the five-minute simulation, build the replay library as described below and run from the submission directory.
+
+```sh
+BIND_ADDRESS=127.0.0.1 PORT=28480 REPLAY_CLOCK=1 HOTSPOT_SEED=594494449 \
+  CROWD=22500 CHASE_PERCENT=40 WARM_TICKS=2400 SAMPLE_TICKS=6000 \
+  LD_PRELOAD="$PWD/build/scaling/replay.so" taskset -c 0-3 ./build/hellcasino
+```
+
 ## What fits in the eight flag bits
 
 Hell Casino’s public STATE rows carry the full ID, both exact coordinates and a zero public flag byte. The required TICK_END already has a private self flag byte. A coin tip involves its recipient and one other identity. The current tick and the recipient’s session ID are already known at both ends. The same encoder runs for everyone. [Fixed core frames](https://github.com/arjaythedev/mmo-server-challenge/blob/6df619e9f5155a57cbf3c3f9f25cf39c335bbe8f/docs/PROTOCOL.md#server--client-core)

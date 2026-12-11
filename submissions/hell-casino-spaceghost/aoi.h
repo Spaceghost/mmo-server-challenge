@@ -1,6 +1,16 @@
 #ifndef HELLCASINO_AOI_H
 #define HELLCASINO_AOI_H
 #include <stdint.h>
+
+/* Resolve once for the whole port job so its inlined visibility and packing
+ * loops can use the host's vector and bit-count instructions together. */
+#if defined(__x86_64__) && defined(__ELF__) && defined(__GLIBC__) && \
+    defined(__GNUC__) && !defined(__clang__) && __GNUC__ >= 11
+#define HELL_FANOUT_ATTRIBUTES flatten, target_clones("arch=x86-64-v3", "default")
+#else
+#define HELL_FANOUT_ATTRIBUTES
+#endif
+
 #ifdef __SSE2__
 #include <immintrin.h>
 #endif

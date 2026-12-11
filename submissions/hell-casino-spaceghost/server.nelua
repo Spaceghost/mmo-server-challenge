@@ -73,7 +73,7 @@ local Player = @record{
   move_seq: uint32, born: uint32, survey_tick: uint32, staged_size: cint,
   visible: *[0]uint32, visible_size: cint, visible_capacity: cint,
   pop_from: uint32, pop_to: uint32, heard: uint32, hello_due: uint32,
-  nonce: uint64, storage: *SessionStorage, joined: boolean, closing: boolean,
+  nonce: uint64, storage: *SessionStorage, joined: boolean, closing: boolean, survey_phase: uint8,
   used: boolean, last_use: uint32, balance: uint64, command: uint32, table_slot: cint,
   queue_mode: uint8, queue_kind: uint8, circuit: cint,
   popped: boolean, hit: boolean, last_pop: uint32, last_hit: uint32,
@@ -152,6 +152,7 @@ local hotspot_rng = world_seed()
 local use_rng: uint64 = net_now()
 local casino_rng: uint64 = net_now() ~ 0xA341316C_u64
 local joins: uint32
+local next_survey_phase: [16]uint8
 local supper_chairs: uint32
 local last_winner: [16]uint8
 local last_winner_n: uint8
@@ -766,6 +767,10 @@ local function join(p: *Player, name: Bytes, size: cint)
   p.name_len = length
   p.joined = true
   p.born = tick
+  -- IDs allocated together often share an ingress port. Spread that port's
+  -- wider surveys across four ticks and keep each guest's phase for the session.
+  p.survey_phase = (next_survey_phase[p.port] + p.port) % 4
+  next_survey_phase[p.port] = (next_survey_phase[p.port] + 1) % 4
   -- Spawn all players by the same policy. Gameplay RNG is independent of the hotspot.
   if joins % 12 == 0 then salon_x, salon_y = game.salon(draw(&use_rng)), game.salon(draw(&use_rng)) end
   joins = joins + 1
@@ -1671,7 +1676,7 @@ end
 
 -- Each port's recipients and transmit queue have exactly one writer per tick.
 -- The world grid, identity, position and name fields are read-only until the join.
-local function replicate_port(worker: cint, port: cint)
+local function replicate_port(worker: cint, port: cint) <cattribute 'HELL_FANOUT_ATTRIBUTES'>
   local w = &fanout[worker]
   local slot = port_head[port]
   while slot >= 0 do
@@ -1679,7 +1684,7 @@ local function replicate_port(worker: cint, port: cint)
     for i: cint = 0, w.touched_count-1 do w.known[w.touched[i]] = 0 end
     w.touched_count = 0
     w.row_count, w.span_count = 0, 0
-    if p.born == tick or (tick + p.id) % 4 == 0 then
+    if p.born == tick or (tick + p.survey_phase) % 4 == 0 then
       survey(w, p)
     else
       nearby(w, p)
