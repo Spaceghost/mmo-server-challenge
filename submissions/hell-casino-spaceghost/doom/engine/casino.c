@@ -21,7 +21,13 @@
 
 static uint8_t before_sprites[WIDTH * HEIGHT], sprite_mask[WIDTH * HEIGHT];
 static uint32_t frame[WIDTH * HEIGHT], palette[256];
-static int masked_view, capture_sprites;
+static int masked_view, capture_sprites, in_ring, horizon_shift;
+API void casino_ring(int active, int horizon) {
+    in_ring = active;
+    horizon_shift = active ? horizon : 0;
+}
+int casino_private_view(void) { return in_ring; }
+int casino_horizon(void) { return horizon_shift; }
 static int room_left, room_right, room_south, room_north;
 static mobj_t *peers[PEERS];
 static int peer_pixels, hand_tics;
@@ -103,7 +109,7 @@ void casino_mask(int sprites_drawn) {
         if (capture_sprites) memcpy(before_sprites, I_VideoBuffer, sizeof(before_sprites));
         return;
     }
-    if (!seat) picture(438,264,hand_tics ? "HCHAND1":"HCHAND0",1);
+    if (!seat && !in_ring) picture(438,264,hand_tics ? "HCHAND1":"HCHAND0",1);
     if (seat > 1) {
         row(0, seat == 3 ? 5 : 2, 43);
         if (seat == 2) row(5, 5, 77);

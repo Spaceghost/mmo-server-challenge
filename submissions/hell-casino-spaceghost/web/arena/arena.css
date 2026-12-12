@@ -1,0 +1,231 @@
+#ringInk {
+  z-index: 2;
+  pointer-events: none;
+}
+body.in-ring #scene {
+  z-index: 0;
+}
+body.in-ring .lantern-glass {
+  z-index: 1;
+}
+body.in-ring
+  :is(
+    .world-labels,
+    .top-tools,
+    .notices,
+    .foot-hud,
+    .edge,
+    .hud,
+    #passengerChat,
+    #passageState,
+    #inspect,
+    #popStatus,
+    .revue-ledger,
+    .revue-state,
+    #revueBill,
+    #revuePlaybill,
+    #tableDoors,
+    #seat,
+    #pokerFelt
+  ) {
+  display: none !important;
+}
+#ringSign {
+  position: absolute;
+  z-index: 7;
+  left: 50%;
+  bottom: 20%;
+  transform: translateX(-50%);
+  border: 1px solid #e4ab66;
+  background: #241914ed;
+  color: #ffdda8;
+  padding: 0.75em 1.2em;
+  border-radius: 0.2em;
+  font:
+    bold 1rem Georgia,
+    serif;
+}
+#ringBill {
+  width: min(27rem, 94vw);
+  max-height: 92dvh;
+  overflow: auto;
+  padding: clamp(16px, 3vw, 28px);
+  background: linear-gradient(154deg, #313d3a, #192726 50%, #30201f);
+  color: #f9ebd0;
+  border: 1px solid #bd9d70;
+  border-radius: 3px;
+  box-shadow:
+    inset 0 0 0 5px #14201c,
+    inset 0 0 0 6px #bb94554a,
+    0 20px 80px #070f0ecc;
+}
+#ringBill::backdrop {
+  background: #070e10ae;
+}
+#ringBill header,
+#ringHud header,
+#ringHud footer,
+.ring-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75em;
+}
+#ringBill header {
+  padding-bottom: 1em;
+  border-bottom: 1px solid #b1956459;
+}
+#ringTitle {
+  font:
+    normal clamp(1.7rem, 5vw, 2.35rem) / 1.1 Georgia,
+    serif;
+  margin: 0.17em 0 0;
+}
+#ringBill small,
+#ringVenue,
+#ringPot {
+  display: block;
+  color: #e3be81;
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  font-size: 0.71rem;
+  font-weight: 650;
+}
+#ringBill button,
+#ringHud button {
+  border: 1px solid #c3a27283;
+  background: #233330;
+  color: #fff1d2;
+  padding: 0.48em 0.76em;
+  border-radius: 3px;
+}
+#ringBill #ringClose {
+  background: transparent;
+  font-size: 1.15rem;
+}
+#ringGear {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.7rem;
+}
+#ringGear label {
+  display: grid;
+  gap: 0.25em;
+  color: #e2d1b4;
+  font-size: 0.85em;
+}
+#ringGear select {
+  width: 100%;
+  color: #fff1d2;
+  background: #0d1c1b;
+  border: 1px solid #af9166a3;
+  font: inherit;
+  padding: 0.65em 0.45em;
+}
+.ring-wide {
+  grid-column: span 2;
+}
+#ringControls {
+  font-size: 0.85em;
+  color: #d2c9b8;
+}
+#ringBill p {
+  line-height: 1.45;
+}
+.ring-actions {
+  margin-top: 1.1em;
+}
+#ringBill #ringEnter {
+  background: #e2bd81;
+  color: #211a13;
+  font-weight: bold;
+  flex: 1;
+}
+#ringHud {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  pointer-events: none;
+  font-variant-numeric: tabular-nums;
+}
+#ringHud header,
+#ringHud footer {
+  position: absolute;
+  gap: 1em;
+  left: clamp(8px, 2vw, 28px);
+  padding: 0.65em 0.9em;
+  border: 1px solid #d4b58178;
+  background: linear-gradient(110deg, #162724ed, #17232bf0);
+  box-shadow: 0 3px 16px #15161977;
+}
+#ringHud header {
+  top: clamp(8px, 2vw, 22px);
+}
+#ringHud footer {
+  bottom: clamp(8px, 2vw, 22px);
+}
+#ringHud strong {
+  display: block;
+  font:
+    normal 1.15rem Georgia,
+    serif;
+}
+#ringClock {
+  margin-top: 0.25em;
+}
+.ring-life {
+  display: grid;
+  grid-template-columns: auto minmax(50px, 8vw) 3ch;
+  gap: 0.15em 0.5em;
+  align-items: center;
+  font-size: 0.78rem;
+}
+.ring-life meter {
+  width: 100%;
+  height: 0.75em;
+  accent-color: #95cbb0;
+}
+#ringHud button {
+  pointer-events: auto;
+  font-size: 0.81em;
+}
+#ringHud #ringFire {
+  display: none;
+  position: absolute;
+  bottom: 8%;
+  right: 4%;
+  width: 4.6em;
+  height: 4.6em;
+  border-radius: 50%;
+  background: #54362be8;
+  touch-action: none;
+}
+@media (pointer: coarse), (max-width: 680px) {
+  body.in-ring #pad {
+    display: grid;
+    z-index: 6;
+  }
+  #ringHud #ringFire {
+    display: block;
+  }
+  #ringHud header {
+    left: 0.4rem;
+    right: 0.4rem;
+    top: 0.4rem;
+    font-size: 0.8em;
+    padding: 0.5rem;
+  }
+  #ringHud footer {
+    left: auto;
+    right: 0.4rem;
+    bottom: 0.4rem;
+    padding: 0.35rem;
+    font-size: 0.75em;
+  }
+  #ringHud footer kbd {
+    display: none;
+  }
+  #ringHud strong {
+    font-size: 1em;
+  }
+}

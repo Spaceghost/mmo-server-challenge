@@ -1,3 +1,5 @@
+import { prepareVistas, ringVistas } from "./arena/scenery.js";
+import { ringPainter, loadCast } from "./arena/paint.js";
 import createDoom from "./doom/engine.js";
 import { resources, coinSound } from "./doom/resources.js";
 import { deck, mapBytes } from "./map.js";
@@ -23,7 +25,7 @@ function mapPosition(q) {
   return { x: Math.round(q.x * scale), y: Math.round(-q.z * scale) };
 }
 
-export async function createWorld(canvas, interact, revue) {
+export async function createWorld(canvas, interact, revue, arena) {
   const [doom, iwad] = await Promise.all([createDoom(), resources(mapBytes)]);
   const report = coinSound();
   doom.FS.writeFile("/doom2.wad", new Uint8Array(iwad));
@@ -33,6 +35,9 @@ export async function createWorld(canvas, interact, revue) {
   canvas.height = 400;
   const surface = canvas.getContext("2d");
   let image, pixels, spriteMask;
+  let drawRing, drawVistas, wasInRing = false, ringImage, ringBuildImage;
+  let buildJob, lastRingPose = {};
+
   const voyageView = document.getElementById("voyage"),
     supperView = document.getElementById("widowTable");
   const traced = document.getElementById("traced");
@@ -99,6 +104,13 @@ export async function createWorld(canvas, interact, revue) {
     };
   }
   function rendererName() {
+    if (arena.active()) {
+      traced.hidden = true;
+      if (lanternBase) lanternBase.hidden = true;
+      if (lantern) lantern.canvas.hidden = glassKey !== canvas.dataset.ringKey;
+      document.body.classList.remove("splat-table");
+      return;
+    }
     const glassView = !!lantern && !inMap && (onLanding || tableGlass);
     const tracedView = !!gpu && !aboardBuild && !inMap && !glassView;
     traced.hidden = !tracedView;
@@ -144,15 +156,26 @@ export async function createWorld(canvas, interact, revue) {
   function gallery(x, y) {
     return Math.abs(x-buildBoard.x) < 190 && Math.abs(y-buildBoard.y) < 206;
   }
+  function loadBuild() {
+    if (build) return Promise.resolve(build);
+    if (!buildJob) buildJob = import("./build-engine/view.js").then(m => m.openBuild())
+      .then(engine => (build = engine)).finally(() => { buildJob = null; });
+    return buildJob;
+  }
+  function prepareRing(ring, engine) {
+    loadCast(); prepareVistas();
+    warmLantern(ring.key);
+    if (engine === "build") loadBuild().catch(error => {
+      document.getElementById("feedback").textContent = "JFBuild could not open. The Doom view is available.";
+      console.warn("Ring renderer:", error.message);
+    });
+  }
   function visitBuild() {
     if (loadingBuild) return;
     leftGallery = false;
     loadingBuild = (async () => {
       try {
-        if (!build) {
-          const { openBuild } = await import("./build-engine/view.js");
-          build = await openBuild();
-        }
+        await loadBuild();
         if (!voyageView.hidden && (gallery(position.x, position.y) || quality === "build") &&
             build.draw(position.x, position.y, eye, yaw)) setBuild(true);
       } catch (error) {
@@ -376,26 +399,32 @@ export async function createWorld(canvas, interact, revue) {
     document.body.classList.toggle("mouse-look", document.pointerLockElement === canvas);
   });
   document.addEventListener("mousemove", (e) => {
-    if (document.pointerLockElement === canvas) look(e.movementX * .0035);
+    if (document.pointerLockElement === canvas) {
+      if (arena.active()) arena.look(e.movementX * .0035, e.movementY * .9);
+      else look(e.movementX * .0035);
+    }
   });
   canvas.addEventListener("pointerdown", (e) => {
-    if (!e.isPrimary || e.button !== 0) return;
+    if (e.button !== 0 || (!e.isPrimary && !(arena.active() && e.pointerType === "touch" && !pointer))) return;
     pointerType = e.pointerType;
     dragged = false;
     if (pointerType === "mouse") return;
-    pointer = { x: e.clientX, id: e.pointerId };
+    pointer = { x: e.clientX, y: e.clientY, id: e.pointerId };
     canvas.setPointerCapture(e.pointerId);
   });
   canvas.addEventListener("pointermove", (e) => {
     if (pointer?.id !== e.pointerId) return;
     const delta = e.clientX - pointer.x;
-    if (Math.abs(delta) > 1) {
+    const dy = e.clientY - pointer.y;
+    if (Math.abs(delta) > 1 || (arena.active() && Math.abs(dy) > 1)) {
       dragged = true;
-      look(delta * 0.008);
+      if (arena.active()) arena.look(delta * .008, dy * 1.05);
+      else look(delta * .008);
+      pointer.y = e.clientY;
       pointer.x = e.clientX;
     }
   });
-  canvas.addEventListener("lostpointercapture", () => { pointer = null; });
+  canvas.addEventListener("lostpointercapture", (e) => { if (pointer?.id === e.pointerId) pointer = null; });
   canvas.addEventListener("click", (e) => {
     if (dragged || inMap || e.button !== 0) return;
     const locked = document.pointerLockElement === canvas;
@@ -407,14 +436,14 @@ export async function createWorld(canvas, interact, revue) {
       return;
     }
     if (seated) return;
-    if (scenery.use(fx * 640, fy * 400)) return;
+    if (!arena.busy() && scenery.use(fx * 640, fy * 400)) return;
     if (!seated && pointerType === "mouse" && !locked && canvas.requestPointerLock) {
       canvas.requestPointerLock()?.catch(() => {
         document.getElementById("feedback").textContent = "Mouse look unavailable. Turn with Q and X.";
       });
       return;
     }
-    interact("tip", aim(fx) ?? 0);
+    if (!arena.busy()) interact("tip", aim(fx) ?? 0);
   });
   document.addEventListener("keydown", (e) => {
     if (
@@ -489,6 +518,60 @@ export async function createWorld(canvas, interact, revue) {
     vy = detail.y;
     if (anchor) anchorAt = performance.now();
   });
+  function arenaFrame(now) {
+    const p = arena.sample(now);
+    const x = Math.round(p.ring.x + p.x), y = Math.round(p.ring.y + p.y);
+    const eyeHeight = p.flags & 2 ? 20 : p.flags & 4 ? 49 : 41;
+    if (!wasInRing || p.first) {
+      wasInRing = true;
+      if (inMap) toggleMap();
+      canvas.dataset.ringKey = p.ring.key;
+      drawVistas ||= ringVistas();
+      drawRing ||= ringPainter(document.getElementById("ringInk"));
+      rendererName();
+    }
+    doom._casino_ring(p.flags & 2 ? 2 : p.flags & 4 ? 3 : 1, p.horizon);
+    const floorEye = doom._casino_pose(x, y, 90 - p.yaw/toRad);
+    const isBuild = p.engine === "build" && !!build;
+    const bg = isBuild && build.draw(x, y, floorEye-41+eyeHeight, p.yaw, p.horizon);
+    if (bg) {
+      lastRingPose.x = undefined;
+      if (ringBuildImage?.data.buffer !== bg.buffer)
+        ringBuildImage = new ImageData(new Uint8ClampedArray(bg.buffer,bg.byteOffset,bg.byteLength),640,400);
+      surface.putImageData(ringBuildImage,0,0);
+    } else {
+      // Static scenery only changes when the camera moves or an animated flat advances.
+      const animation = Math.floor(now / 110);
+      if (p.first || lastRingPose.x !== x || lastRingPose.y !== y || lastRingPose.yaw !== p.yaw ||
+          lastRingPose.horizon !== p.horizon || lastRingPose.eye !== eyeHeight || lastRingPose.animation !== animation ||
+          ringImage?.data.buffer !== doom.HEAPU8.buffer) {
+        const address = doom._casino_frame(0), memory = doom.HEAPU8.buffer;
+        if (ringImage?.data.buffer !== memory)
+          ringImage = new ImageData(new Uint8ClampedArray(memory,address,640*400*4),640,400);
+        lastRingPose = {x,y,yaw:p.yaw,horizon:p.horizon,eye:eyeHeight,animation};
+      }
+      surface.putImageData(ringImage,0,0);
+    }
+    drawVistas(surface,p);
+    const name = bg ? "jfbuild-software" : "doom-software";
+    if (canvas.dataset.renderer !== name || p.first) {
+      canvas.dataset.renderer = name;
+      canvas.dataset.level = bg ? "HELLBOAT.MAP" : "MAP01";
+    }
+    const glass = !!lantern && glassKey === p.ring.key;
+    if (glass) {
+      lantern.canvas.hidden = false;
+      lantern.canvas.style.opacity = "1";
+      lantern.draw(p.x,p.y,eyeHeight,p.yaw,viewWidth,viewHeight,devicePixelRatio || 1,p.horizon);
+    }
+    const backend = glass ? lantern.backend : "classic";
+    if (canvas.dataset.ringSplats !== backend) canvas.dataset.ringSplats = backend;
+    drawRing(p,now,glass,reducedMotion.matches);
+    if (++frames % 5 === 0) {
+      canvas.dataset.frames = String(frames);
+      canvas.dataset.horizon = String(p.horizon);
+    }
+  }
   function frame(now) {
     requestAnimationFrame(frame);
     if (document.hidden || voyageView.hidden || (supperView.open && tableRoom?.kind !== 2)) {
@@ -501,6 +584,12 @@ export async function createWorld(canvas, interact, revue) {
     while (tickTime >= 1000 / 35) {
       doom._casino_tick();
       tickTime -= 1000 / 35;
+    }
+    if (arena.active()) { arenaFrame(now); return; }
+    if (wasInRing) {
+      wasInRing = false; doom._casino_ring(0,0);
+      delete canvas.dataset.ringKey; delete canvas.dataset.horizon; delete canvas.dataset.ringSplats;
+      rendererName();
     }
     if (anchor && !seated) {
       const lead = Math.max(0, Math.min(100, now - anchorAt)) / 1000;
@@ -663,6 +752,7 @@ export async function createWorld(canvas, interact, revue) {
   heading();
   requestAnimationFrame(frame);
   return {
+    prepareRing, get aboardBuild() { return aboardBuild; },
     warmLantern,
     buildPassage,
     sync,

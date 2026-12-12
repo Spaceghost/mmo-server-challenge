@@ -74,8 +74,8 @@ export async function landing(canvas, gpu, lost) {
     scene.add(painter);
     let priorWidth = 0,
       priorHeight = 0;
-    let oldX, oldY, oldEye, oldYaw;
-    function draw(x, y, eye, yaw, width, height, pixelRatio) {
+    let oldX, oldY, oldEye, oldYaw, oldHorizon;
+    function draw(x, y, eye, yaw, width, height, pixelRatio, horizon = 0) {
       const limit = software ? 640 : 1152;
       const ratio = Math.min(pixelRatio, limit / width, limit / 1.6 / height);
       const w = Math.max(1, Math.round(width * ratio)),
@@ -91,13 +91,17 @@ export async function landing(canvas, gpu, lost) {
         Math.abs(x - oldX) < 0.1 &&
         Math.abs(y - oldY) < 0.1 &&
         eye === oldEye &&
-        yaw === oldYaw
+        yaw === oldYaw && horizon === oldHorizon
       )
         return;
       oldX = x;
       oldY = y;
       oldEye = eye;
       oldYaw = yaw;
+      if (horizon !== oldHorizon) {
+        camera.setViewOffset(640, 400, 0, -horizon, 640, 400);
+        oldHorizon = horizon;
+      }
       dirty = false;
       const north = y > 0;
       camera.position.set(

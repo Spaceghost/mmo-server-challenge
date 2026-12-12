@@ -52,3 +52,23 @@ replace('i_video.c', 'void I_FinishUpdate (void)\n{', '''void I_FinishUpdate (vo
 replace('i_video.c', 'colors[i].b = gammatable[usegamma][*palette++];', '''colors[i].b = gammatable[usegamma][*palette++];
         extern void casino_palette(int,int,int,int);
         casino_palette(i, colors[i].r, colors[i].g, colors[i].b);''')
+
+# Match Build's classic vertical freelook. Walls, planes and sprites use the
+# same shifted horizon. Restoring the centered view also restores plane slopes.
+replace('r_main.c','    R_SetupFrame (player);', """    R_SetupFrame (player);
+    extern int casino_private_view(void);
+    extern int casino_horizon(void);
+    if (casino_private_view())
+        viewz = player->mo->floorz + (casino_private_view()==2 ? 20 : casino_private_view()==3 ? 49 : 41)*FRACUNIT;
+    int middle = viewheight/2 + casino_horizon();
+    if (centery != middle) {
+        centery = middle;
+        centeryfrac = middle * FRACUNIT;
+        for (int row = 0; row < viewheight; ++row) {
+            int dy = abs((row - middle) * FRACUNIT + FRACUNIT/2);
+            yslope[row] = FixedDiv((viewwidth<<detailshift)/2*FRACUNIT, dy);
+        }
+    }""")
+replace('r_things.c', '    for (thing = sec->thinglist', """    extern int casino_private_view(void);
+    if (casino_private_view()) return;
+    for (thing = sec->thinglist""")

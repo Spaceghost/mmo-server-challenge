@@ -63,12 +63,12 @@ EMSCRIPTEN_KEEPALIVE int packet_boot(void) {
     }
     return numsectors;
 }
-EMSCRIPTEN_KEEPALIVE uint32_t *packet_frame(int x, int y, int eye, int angle) {
+EMSCRIPTEN_KEEPALIVE uint32_t *packet_frame(int x, int y, int eye, int angle, int horizon) {
     x *= 16;
     y *= -16;
     updatesector(x, y, &current_sector);
     if (current_sector < 0) return NULL;
-    drawrooms(x, y, -eye * 256, angle & 2047, 100, current_sector);
+    drawrooms(x, y, -eye * 256, angle & 2047, 100 + horizon/2, current_sector);
     drawmasks();
     for (size_t i = 0; i < sizeof(indexed); ++i) pixels[i] = colors[indexed[i]];
     return pixels;

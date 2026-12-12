@@ -1,6 +1,7 @@
 ## cinclude '"linux.h"'
 ## cinclude '"aoi.h"'
 ## cinclude '"terrain.h"'
+## cinclude '"arena.h"'
 ## cinclude '<stdlib.h>'
 ## cinclude '<string.h>'
 ## cinclude '<math.h>'
@@ -329,8 +330,29 @@ local function live_player(id: uint32): *Player
   return p
 end
 
+local ArenaCash = @function(uint32,cint): cint
+local ArenaSend = @function(uint32,Bytes)
+local function arena_member(id:uint32): boolean <cimport,nodecl> end
+local function arena_command(id:uint32, now:uint32, b:Bytes, size:cint, allow:boolean, cash:ArenaCash, send:ArenaSend) <cimport,nodecl> end
+local function arena_service(now:uint32, cash:ArenaCash, send:ArenaSend) <cimport,nodecl> end
+local function arena_depart(id:uint32, now:uint32, cash:ArenaCash, send:ArenaSend) <cimport,nodecl> end
+local function arena_cash(id:uint32, delta:cint): cint
+  local p=live_player(id)
+  if p==nilptr then return -1 end
+  if delta<0 then p.storage.wallet.chips=p.storage.wallet.chips-uint32(-delta)
+  elseif delta>0 then game.credit(&p.storage.wallet,uint32(delta)) end
+  if delta~=0 then wallet_update(p) end
+  return cint(p.storage.wallet.chips)
+end
+local function arena_send(id:uint32, bytes:Bytes)
+  local p=live_player(id)
+  if p==nilptr then return end
+  local b=queue(p,0xAD,48)
+  if b~=nilptr then memcpy(b,bytes,48) end
+end
+
 local function on_promenade(p: *Player): boolean
-  return p.table_slot == 0 and p.circuit == 0 and not widow.seated(&p.storage.supper)
+  return p.table_slot == 0 and p.circuit == 0 and not widow.seated(&p.storage.supper) and not arena_member(p.id)
 end
 
 local function supper_snapshot(p: *Player)
@@ -749,7 +771,7 @@ local function do_use(p: *Player, seq: uint32)
   write_le(b, seq, 4)
   write_le(Bytes(&b[4]), outcome, 2)
   write_le(Bytes(&b[6]), p.balance, 8)
-  if aimed and aim == 0xffffffff_u32 then
+  if aimed and aim == 0xffffffff_u32 and not arena_member(p.id) then
     game.credit(&p.storage.wallet, uint32(reward))
     wallet_update(p)
   elseif on_promenade(p) then
@@ -865,6 +887,8 @@ local function deliver(p: *Player, data: Bytes, size: cint): boolean
       passage_state(p)
     elseif op == 0xA8 and length == 7 then
       supper_command(p,b)
+    elseif op == 0xAC and length >= 17 and length <= 53 then
+      arena_command(p.id,tick,b,length-1,p.queue_mode==0 and on_promenade(p),arena_cash,arena_send)
     elseif op == 0xAA then
       accept_chat(p, b, length-1)
     elseif op < 0xA0 then
@@ -1003,6 +1027,7 @@ local function remove_player(slot: cint)
     retired_next[history_index][i], retired_head[history_index][bin] = retired_head[history_index][bin], i+1
     retired_count[history_index] = i+1
   end
+  if arena_member(p.id) then arena_depart(p.id,tick,arena_cash,arena_send) end
   points[slot].id = 0
   if widow.seated(&p.storage.supper) then supper_chairs=supper_chairs-1 end
   leave_tables(p)
@@ -1745,6 +1770,7 @@ while true do
   end
   service_tables()
   move_and_index()
+  arena_service(tick, arena_cash, arena_send)
   if chat_count > 0 then dispatch_chat() end
   net_fanout(replicate_port, active_count)
   tick = tick + 1

@@ -25,6 +25,7 @@ import { deck, buildBoard } from "./layout.js";
 import { cardName, cardFan } from "./cards.js";
 import { supperTable } from "./widow.js";
 import { passengerChat } from "./chat.js";
+import { fightingRings, rings } from "./arena/game.js";
 import { cue } from "./saloon-sound.js";
 
 const $ = (id) => document.getElementById(id);
@@ -82,6 +83,7 @@ document.addEventListener("floorchat", (e) => chat.line(e.detail));
 document.addEventListener("floorchaterror", (e) => chat.reject(e.detail));
 
 function interact(action, a, b) {
+  if (arena.busy()) return;
   if (action === "table") select(a);
   if (action === "walk" && !table) walkOnDeck(a, b);
   if (action === "tip") tryTip(a);
@@ -94,7 +96,7 @@ function interact(action, a, b) {
 function loadWorld() {
   if (!openingWorld) {
     openingWorld = import("./world.js")
-      .then((m) => m.createWorld(canvas, interact, revue))
+      .then((m) => m.createWorld(canvas, interact, revue, arena))
       .then((ready) => {
         world = ready;
         setTipAim(world.aim);
@@ -140,9 +142,24 @@ const passage = midnightPassage((rev, stop, pick) =>
   }),
 );
 const revue = midnightRevue(openRegister);
+const arena = fightingRings({
+  send, eligible: () => online && rackReady && !table && !queued && !finalist && !previewSeat && !supper.showing && !tableRoom,
+  floor: () => lastFloor, hosted: separate, isBuild: () => world?.aboardBuild,
+  prepare: (ring,engine) => world?.prepareRing(ring,engine), changed: render,
+});
+for (const [i,id] of ["boilerRoute","moonwakeRoute"].entries()) {
+  $(id).onclick=()=>{
+    if (!lastFloor?.self || arena.busy()) return;
+    $("register").close();
+    arena.departing(i);
+    const ring=rings[i];
+    walkOnDeck(ring.x/deck.units,-ring.y/deck.units,0);
+  };
+}
 document.addEventListener("world:floor", (e) => {
   lastFloor = e.detail;
   world?.sync(e.detail);
+  arena.scan();
   passage.floor(e.detail);
   revue.floor(e.detail);
 });
@@ -173,6 +190,7 @@ $("chairMark").onclick = walkToOtherChair;
 $("nextDoor").onclick = () => travel(destinations()[0]);
 $("mirrorDoor").onclick = () => travel(destinations()[1]);
 function openRegister() {
+  if (arena.busy()) return;
   if (
     !online ||
     supper.showing ||
@@ -254,7 +272,7 @@ document.addEventListener("floorfull", () => {
   });
 });
 document.addEventListener("keydown", (e) => {
-  if ($("voyage").hidden || e.metaKey || e.ctrlKey || e.altKey || e.repeat)
+  if (arena.busy() || $("ringBill").open || $("voyage").hidden || e.metaKey || e.ctrlKey || e.altKey || e.repeat)
     return;
   if ($("register").open) {
     if (/^\d$/.test(e.key)) {
@@ -304,7 +322,7 @@ function send(op, size, write) {
   return true;
 }
 function command(verb, arg = 0, l = lane) {
-  if (!online || waiting) return;
+  if (arena.busy() || !online || waiting) return;
   waiting = true;
   confirmQuit = false;
   send(0xa0, 11, (d, i) => {
@@ -317,7 +335,7 @@ function command(verb, arg = 0, l = lane) {
   render();
 }
 function select(id, walk = true) {
-  if ((table && table.phase !== 3) || queued) return;
+  if (arena.busy() || (table && table.phase !== 3) || queued) return;
   choice = id;
   table = null;
   $("feedback").textContent = "";
@@ -427,9 +445,9 @@ function render() {
     playing = !!t && t.phase !== 3,
     atTable = online && near === choice;
   const inChair = !!(previewSeat || supper.showing || t || queued || finalist);
-  setSeated(playing || finalist || previewSeat || supper.showing || (!!tableRoom && inChair));
-  chat.context(!online || supper.showing || finalist || (previewSeat && !playing) ? null : playing ? 1 : 0);
-  const offPromenade = !!tableRoom || playing || queued || finalist || previewSeat || supper.showing;
+  setSeated(arena.busy() || playing || finalist || previewSeat || supper.showing || (!!tableRoom && inChair));
+  chat.context(arena.busy() || !online || supper.showing || finalist || (previewSeat && !playing) ? null : playing ? 1 : 0);
+  const offPromenade = arena.busy() || !!tableRoom || playing || queued || finalist || previewSeat || supper.showing;
   passage.seated(offPromenade);
   revue.seated(offPromenade);
   let chair = null;
@@ -611,6 +629,7 @@ function render() {
           : "Funeral Bell costs your rival two chips when you build at the raid.");
 }
 function processFrame(op, b) {
+  if (op === 0xad) { arena.snapshot(b); return; }
   const u = (i) => b.getUint32(i, true),
     s = (i) => b.getUint16(i, true),
     v = (i) => b.getUint8(i);
@@ -813,6 +832,7 @@ function board() {
     pending = bytes.slice(k);
   };
   ws.onclose = () => {
+    arena.reset();
     online = false;
     rackReady = false;
     lastFloor = null;

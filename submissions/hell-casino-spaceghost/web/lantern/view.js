@@ -1,7 +1,7 @@
 // Compile shaders and sort splats off the socket and input thread when available.
 function initialPose(place) {
   const stairs = place === "lantern";
-  return [0, stairs ? 3540 : -205, stairs ? 65 : 43, 0,
+  return [0, stairs ? 3540 : place.endsWith("-ring") ? -82 : -205, stairs ? 65 : 43, 0,
     innerWidth, innerHeight, devicePixelRatio || 1];
 }
 

@@ -1,4 +1,6 @@
 const notes = {
+  salvo: [115,62],
+  pulse: [233,83],
   deal: [392, 466],
   guard: [196, 294],
   stamp: [392, 587, 784],

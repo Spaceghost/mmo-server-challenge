@@ -11,6 +11,7 @@
     <link rel="stylesheet" href="style.css" />
     <link rel="stylesheet" href="saloon.css" />
     <link rel="stylesheet" href="revue.css" />
+    <link rel="stylesheet" href="arena/arena.css" />
     <script type="module" src="menu.js"></script>
     <title>Hell Casino</title>
   </head>
@@ -127,7 +128,30 @@
         tabindex="0"
         aria-label="The Doom riverboat. Walk with WASD, select a table, or open the room directory."
       ></canvas>
+      <canvas hidden id="ringInk" width="640" height="400" aria-hidden="true"></canvas>
       <div class="edge" aria-hidden="true"></div>
+      <button hidden id="ringSign" aria-haspopup="dialog"></button>
+      <section hidden id="ringHud" aria-label="Fighting ring">
+        <header><div class="ring-name"><small id="ringVenue"></small><strong id="ringClock"></strong></div>
+          <div class="ring-life"><label for="yourLife">You</label><meter id="yourLife" min="0" max="100"></meter><output id="yourHP"></output>
+            <label for="theirLife" id="rivalName">Rival</label><meter id="theirLife" min="0" max="100"></meter><output id="theirHP"></output></div>
+          <button id="ringBreak" aria-haspopup="dialog">Round menu</button></header>
+        <footer><div><span id="ringPot"></span><strong id="ringGun"></strong></div>
+          <button id="ringCycle" aria-label="Next weapon">Next weapon <kbd>]</kbd></button>
+          <button id="ringView" aria-label="Switch arena engine view"></button></footer>
+        <button id="ringFire">Fire</button>
+      </section>
+      <dialog id="ringBill" aria-labelledby="ringTitle">
+        <header><div><small id="ringBillPlace"></small><h2 id="ringTitle">Fight card</h2></div>
+          <button id="ringClose" aria-label="Close fight card">×</button></header>
+        <p id="ringTerms" role="status"></p>
+        <div id="ringGear"><label>Character<select id="ringSkin"><option>Freedoom Marine</option><option>Packet Marshal</option></select></label>
+          <label>Engine view<select id="ringEngine"><option value="doom">Doom</option><option value="build">JFBuild</option></select></label>
+          <label class="ring-wide">Weapon<select id="ringLoadout"></select></label>
+          <label class="ring-wide" id="ringBuyIn">Each player puts in<select id="ringStake"><option value="0">Practice · 0 chips</option><option value="1">5 play chips</option><option value="2">25 play chips</option></select></label></div>
+        <p id="ringControls">WASD moves. Look up or down with the mouse or a touch drag. Hold fire with a click or Space. [ and ] change weapons. Page Up and Page Down look vertically. Home centers the view.</p>
+        <div class="ring-actions"><button id="ringEnter">Join round</button><button id="ringLeave" hidden></button></div>
+      </dialog>
       <header class="hud">
         <div class="wordmark">
           <span class="crest" aria-hidden="true">♠</span>
@@ -282,6 +306,9 @@
         <h3>On this deck</h3>
         <div class="destinations"><button type="button" id="lanternRoute">Walk to the Lantern Glass</button>
           <button type="button" id="buildRoute">Walk to the Build-engine Hellboat</button></div>
+        <h3>Fighting rings</h3>
+        <div class="destinations"><button id="boilerRoute">Walk to the Boiler Ring</button>
+          <button id="moonwakeRoute">Walk to the Moonwake Ring</button></div>
         <div id="deckRoutes" class="destinations"></div>
         <div class="destinations">
           <button type="button" id="cartRoute" hidden>Walk to the chip cart</button>
@@ -359,6 +386,8 @@
           Hold’em and stud cost 25 play chips. Approach the starboard gauge board in the paddlewheel gallery to explore
           the Hellboat in the Build engine. The passage register can guide you there or switch you back.
         </p>
+        <h3>The fighting rings</h3>
+        <p>Walk to either ring through the passage register, or approach it on foot. Two players in the same salon choose the same ring and stake. Each chooses a character, weapon and engine view independently. The winner collects the pot. Ties and unmatched rounds return each stake. Leaving a paired round forfeits. Practice costs zero chips.</p>
         <h3>The Widow’s Twenty-One</h3>
         <p>
           Buy in for five chips. Choose a keepsake before your first draw. H

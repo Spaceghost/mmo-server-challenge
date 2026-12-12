@@ -12,6 +12,16 @@ Walk up to a table from any open aisle. The floor opens onto Crown Keep’s sand
 
 Approach the starboard gauge board in the paddlewheel gallery to step onto the **Build-engine Hellboat**. JFBuild, a port of the engine used by Duke Nukem 3D, draws all 583 sectors of the packet. The same chairs, games and splat scenery work there. Choose **Return to the original deck** in the register to switch back in place. [Build map and screenshot](doom/README.md#the-build-engine-hellboat)
 
+## The fighting rings
+
+Take the **Passage register → Fighting rings** to the Boiler Ring or Moonwake Ring. Open the fight card when you arrive. Two passengers on the same landing choose the same stake. You can play as the Freedoom Marine carrying the Marshal’s shrinker in JFBuild, or take a Doom super shotgun onto the moon deck as the Marshal. Each player can switch character, weapon and engine view during the bout.
+
+![A Freedoom Marine and Packet Marshal duel across the Boiler and Moonwake rings in Doom and JFBuild](doom/proof/fighting-rings.gif)
+
+Practice is free. For a wager, both players put in **5 or 25 play chips**. A knockout wins the pot. At 45 seconds the higher remaining health wins. A draw, cancellation before pairing, or an empty fight card after one minute returns each stake. Leaving after pairing forfeits to the other player. Shots, health and stakes belong to the two fighters. Table guests can keep playing their hands. [Arena mechanics and artwork](doom/README.md#the-fighting-rings)
+
+## Controls
+
 | Control | Action |
 | --- | --- |
 | ↑ / ↓, Enter, Esc | Choose a menu item, enter it, or go back. During mouse look, Esc releases the pointer. In the promenade, Esc opens the main menu and **Resume Game** returns to the same session. |
@@ -20,7 +30,9 @@ Approach the starboard gauge board in the paddlewheel gallery to step onto the *
 | WASD or on-screen arrows | Walk. On desktop, click the scene and move the mouse to look. On touch, drag. Q and X turn in steps. |
 | E at the Widow’s table | Buy in for five play chips and choose your first keepsake. H hits, S stands, X snips with the shears, and 1 or 2 chooses a reflection. |
 | Click a poker table sign, then E or **Sit down** | Walk to the table and take a seat. Choose the house, a duel or a tournament. |
-| Space, F, or a click on a passenger | Toss a house coin to the person you aim at, including the staff. Watch it arc to their hand. The gratuity leaves both play-chip racks intact. |
+| In a ring, click to capture the mouse, then hold the primary button or Space | Fire. Mouse movement or a touch drag aims vertically and horizontally. On touch, hold **Fire** beside the movement pad. Page Up and Page Down change pitch. Home centers it. |
+| [ and ], mouse wheel, or **Next weapon** | Cycle the 20 weapons. **Round menu** selects any weapon or character directly. **View** switches between Doom and JFBuild in place. |
+| On the promenade, Space, F, or a click on a passenger | Toss a house coin to the person you aim at, including the staff. Watch it arc to their hand. The gratuity leaves both play-chip racks intact. |
 | R or **Passage register** | Open the directory to walk to any table, dial a room, visit a landmark, or copy your room link. A mirror door leads back through its pair. |
 | V or **Automap** | Open or close Doom’s automap. |
 | Brass bell | Ring for a play-chip comp. Tipping and the bell share the v1 USE cooldown. |
@@ -73,6 +85,8 @@ The challenge runs at 20 Hz. Every passenger receives a TICK_END every 50 ms. Po
 Sixteen UDP ports share the simulation. A worker owns a port’s recipients while building their snapshots. On Linux with at least three available CPUs, a bounded queue lets senders deliver completed snapshots as the next ones are built. Each port keeps its transmit order. The server uses recvmmsg, sendmmsg and UDP segmentation when the route supports it. `FANOUT_WORKERS` and `FANOUT_SENDERS` can override the CPU-affinity defaults. Zero senders selects inline delivery. The session table holds 65,536 identities. On commit `979cfe7`, the official AWS benchmark held **22,000 players for five minutes** with 23 ms p99 tick jitter, 100% measured visibility and zero drops. [Official benchmark](https://github.com/arjaythedev/mmo-server-challenge/pull/3#issuecomment-7614875573) · [Capacity tests and reproduction](research/scaling/README.md)
 
 Poker settlement runs on the simulation thread once per table decision. Occupied tables receive a one-second deadline check. A command has an 11-byte application payload and changed tables send a private 56-byte state payload per seat. Both poker variants share that rules engine. Blackjack takes a six-byte decision and returns a private 64-byte snapshot on the same reliable path. Only revealed cards leave the server. Blackjack adds no periodic table updates. The WebRTC gateway has no wallet, cards or route to that engine. [Poker evaluation](poker.nelua) · [Table rules](tables.nelua) · [Room and transport implementation](server.nelua)
+
+Arena input and state use reliable game extensions `0xAC` and `0xAD` on the existing bridge. The server pairs exact room names, annexes, landings, rings and stakes, holds the two wagers and settles the round once. It simulates movement, cover, aim, projectiles and health at 20 Hz. Each fighter receives a private 48-byte state payload at 10 Hz while the round is live. An empty list costs a single check per tick. [Server simulation](arena.h) · [Weapon definitions](arsenal.h) · [Three-browser check](checks/arena.mjs)
 
 ## Independent WebRTC deployment
 
