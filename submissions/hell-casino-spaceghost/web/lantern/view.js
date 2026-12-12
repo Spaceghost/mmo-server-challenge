@@ -1,5 +1,5 @@
 // Keep GPU sorting and shader compilation off the thread that services the game socket and input.
-function offscreen(canvas, gpu, initialPose, lost) {
+function offscreen(canvas, gpu, initialPose, lost, place) {
   return new Promise((resolve, reject) => {
     const output = canvas.transferControlToOffscreen();
     const worker = new Worker(new URL("./worker.js", import.meta.url), {
@@ -42,18 +42,18 @@ function offscreen(canvas, gpu, initialPose, lost) {
         fail(Error(data.error || "Graphics context lost"));
       }
     };
-    worker.postMessage({ canvas: output, gpu, pose: initialPose }, [output]);
+    worker.postMessage({ canvas: output, gpu, pose: initialPose, place }, [output]);
   });
 }
 
-export async function openLantern(lost) {
+export async function openLantern(lost, place = "lantern") {
   const threaded =
     !!HTMLCanvasElement.prototype.transferControlToOffscreen &&
     typeof Worker !== "undefined";
   const initialPose = [
     0,
-    3540,
-    65,
+    place === "lantern" ? 3540 : -205,
+    place === "lantern" ? 65 : 43,
     0,
     innerWidth,
     innerHeight,
@@ -69,9 +69,9 @@ export async function openLantern(lost) {
       canvas.setAttribute("aria-hidden", "true");
       canvas.className = "lantern-glass";
       try {
-        if (inWorker) return await offscreen(canvas, gpu, initialPose, lost);
+        if (inWorker) return await offscreen(canvas, gpu, initialPose, lost, place);
         const { landing } = await import("./paint.js");
-        const view = await landing(canvas, gpu, lost);
+        const view = await landing(canvas, gpu, lost, place);
         try {
           await view.prime(initialPose);
         } catch (error) {

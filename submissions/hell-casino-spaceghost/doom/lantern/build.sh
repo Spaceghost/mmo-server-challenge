@@ -1,5 +1,5 @@
 #!/bin/sh
-# Rebuild the static renderer and both original landings.
+# Rebuild the renderer, the Lantern Glass landings and the three table interiors.
 set -eu
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 web="$here/../../web/lantern"
@@ -24,3 +24,4 @@ cp "$tmp/node_modules/gaussian-splat-lite/NOTICE" "$web/splat-NOTICE.txt"
 echo 'Hell Casino adapts the model URL base to globalThis.location for use in a dedicated worker.' >> "$web/splat-NOTICE.txt"
 cp "$tmp/node_modules/gaussian-splat-lite/THIRD_PARTY_LICENSES.md" "$web/splat-third-party.md"
 python3 "$here/carve.py"
+python3 -B "$here/tables.py"

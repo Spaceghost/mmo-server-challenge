@@ -2,7 +2,8 @@ import createDoom from "./doom/engine.js";
 import { resources, coinSound } from "./doom/resources.js";
 import { deck, mapBytes } from "./map.js";
 import { revueScenery } from "./revue-world.js";
-import { separate } from "./lobby.js";
+import { separate, tableRoom } from "./lobby.js";
+import { tableRooms, portalY, portalWidth, closestChair } from "./table-rooms.js";
 import { hasStair } from "./rooms.js";
 
 const scale = deck.units,
@@ -35,7 +36,8 @@ export async function createWorld(canvas, interact, revue) {
     supperView = document.getElementById("widowTable");
   const traced = document.getElementById("traced");
   let lantern = null, lanternBase, lanternSurface, foreground, foregroundPixels;
-  let openingLantern, onLanding = false, glassOpacity = -1;
+  let openingLantern, glassKey, onLanding = false, tableGlass = false;
+  const failedGlass = new Set();
   let gpu = null,
     inMap = false,
     table = null,
@@ -93,7 +95,7 @@ export async function createWorld(canvas, interact, revue) {
     };
   }
   function rendererName() {
-    const glassView = onLanding && !inMap && !seated;
+    const glassView = !!lantern && !inMap && (onLanding || tableGlass);
     const tracedView = !!gpu && !inMap && !glassView;
     traced.hidden = !tracedView;
     if (lanternBase) lanternBase.hidden = !glassView;
@@ -104,7 +106,17 @@ export async function createWorld(canvas, interact, revue) {
       ? "webgpu-doom-pathtracer"
       : "doom-software";
     canvas.dataset.level = "MAP01";
+    document.body.classList.toggle("splat-table", tableGlass && !!tableRoom && glassView);
   }
+  function roomBounds() {
+    if (tableRoom) {
+      const { x, y, width } = tableRoom;
+      doom._casino_room_bounds(x-width, x+width, y+portalY, y+228);
+    } else doom._casino_room_bounds(0,0,0,0);
+    rendererName();
+  }
+  document.addEventListener("tableworld", roomBounds);
+  roomBounds();
   function classic() {
     const old = gpu;
     gpu = null;
@@ -118,26 +130,47 @@ export async function createWorld(canvas, interact, revue) {
     const old = lantern;
     lantern = null;
     onLanding = false;
+    tableGlass = false;
     delete canvas.dataset.landing;
     rendererName();
     old?.dispose();
   }
-  function warmLantern() {
-    if (openingLantern || !useGlass) return openingLantern;
-    openingLantern = import("./lantern/view.js").then((m) => m.openLantern(loseLantern)).then((view) => {
+  function warmLantern(key = "lantern") {
+    if (!useGlass || failedGlass.has(key)) return;
+    if (key === glassKey) return openingLantern;
+    glassKey = key;
+    loseLantern();
+    const lost = () => {
+      if (glassKey !== key) return;
+      failedGlass.add(key);
+      loseLantern();
+    };
+    // Rapid turns or a new walking route can supersede a door before its GPU
+    // setup finishes. Open only the latest request, one graphics context at a time.
+    const task = Promise.resolve(openingLantern).then(async () => {
+      if (openingLantern !== task) return;
+      const { openLantern } = await import("./lantern/view.js");
+      const view = await openLantern(lost, key);
+      if (openingLantern !== task) { view.dispose(); return; }
       lantern = view;
-      lanternBase = document.createElement("canvas");
-      lanternBase.width = 640;
-      lanternBase.height = 400;
-      lanternBase.setAttribute("aria-hidden", "true");
-      lanternBase.className = "lantern-base";
-      lanternSurface = lanternBase.getContext("2d", { alpha: false });
-      foreground = new ImageData(640, 400);
-      foregroundPixels = new Uint32Array(foreground.data.buffer);
+      if (!lanternBase) {
+        lanternBase = document.createElement("canvas");
+        lanternBase.width = 640;
+        lanternBase.height = 400;
+        lanternBase.setAttribute("aria-hidden", "true");
+        lanternBase.className = "lantern-base";
+        lanternSurface = lanternBase.getContext("2d", { alpha: false });
+        foreground = new ImageData(640, 400);
+        foregroundPixels = new Uint32Array(foreground.data.buffer);
+      }
       canvas.before(lanternBase, view.canvas);
       rendererName();
-    }).catch((e) => console.warn("Lantern Glass is using the Doom stair:", e.message));
-    return openingLantern;
+    }).catch((e) => {
+      failedGlass.add(key);
+      console.warn("Using the Doom view for " + key, e.message);
+    });
+    openingLantern = task;
+    return task;
   }
   if (navigator.gpu && quality !== "classic" && quality !== "splat") {
     const fixtures = deck.map.things
@@ -179,6 +212,44 @@ export async function createWorld(canvas, interact, revue) {
       y: (100 - ((height - eye) * 160) / forward) / 200,
       depth: forward,
     };
+  }
+  // Project the same arched opening carved into each room. The live promenade
+  // frame stays beneath the splats and is visible through the opening on return.
+  function doorway(room) {
+    const y = room.y + portalY;
+    const project = (x, h) => point({ x: room.x + x, y }, h);
+    const shape = [project(-portalWidth, 0)];
+    for (let i = 0; i <= 12; i++) {
+      const angle = Math.PI * i / 12;
+      shape.push(project(-portalWidth * Math.cos(angle), 70 + 31 * Math.sin(angle)));
+    }
+    shape.push(project(portalWidth, 0));
+    return shape.every(Boolean) ? shape : null;
+  }
+  function visibleDoor() {
+    if (!floor?.self || inMap || tableRoom || seated) return null;
+    let best, distance = 420;
+    for (const room of tableRooms) {
+      const d = Math.hypot(position.x - room.x, position.y - room.y - portalY);
+      if (d >= distance || position.y >= room.y + portalY - 5) continue;
+      const shape = doorway(room);
+      if (shape && shape.some((p) => p.x > -.08 && p.x < 1.08)) {
+        best = { room, shape };
+        distance = d;
+      }
+    }
+    return best;
+  }
+  function outlineDoor(shape) {
+    if (!shape) return;
+    surface.beginPath();
+    shape.forEach((p, i) => i ? surface.lineTo(p.x * 640, p.y * 400) : surface.moveTo(p.x * 640, p.y * 400));
+    surface.strokeStyle = "#6a462d";
+    surface.lineWidth = 5;
+    surface.stroke();
+    surface.strokeStyle = "#eac482";
+    surface.lineWidth = 2;
+    surface.stroke();
   }
   function sync(detail) {
     floor = detail;
@@ -229,9 +300,9 @@ export async function createWorld(canvas, interact, revue) {
       seated &&
       ((!table && chair === null) || next !== (table?.kind ?? chair))
     ) {
-      const desk = mapPosition(deck.anchors.get(101 + next));
-      position = { x: desk.x, y: desk.y - 145 };
-      yaw = 0;
+      const room = tableRooms[next];
+      position = closestChair(room, anchor || position);
+      yaw = position.y > room.y ? Math.PI : 0;
       heading();
       if (inMap) toggleMap();
     }
@@ -379,7 +450,7 @@ export async function createWorld(canvas, interact, revue) {
   });
   function frame(now) {
     requestAnimationFrame(frame);
-    if (document.hidden || voyageView.hidden || supperView.open) {
+    if (document.hidden || voyageView.hidden || (supperView.open && tableRoom?.kind !== 2)) {
       last = 0;
       return;
     }
@@ -411,35 +482,45 @@ export async function createWorld(canvas, interact, revue) {
     const north = position.y > 0;
     const passageOpen = floor?.self && hasStair(floor.room.number, north, separate);
     const along = Math.abs(position.y);
-    if (passageOpen && !seated && !inMap && Math.abs(position.x) < 560 && along > 2850)
+    const preview = visibleDoor();
+    const room = tableRoom || preview?.room;
+    if (room && !inMap) warmLantern(room.key);
+    else if (passageOpen && !seated && !inMap && Math.abs(position.x) < 560 && along > 2850)
       warmLantern();
-    const visibleLanding = !!(lantern && passageOpen && !inMap && !seated &&
+    const visibleLanding = !!(lantern && glassKey === "lantern" && passageOpen && !inMap && !seated &&
       along > 3328 && Math.abs(position.x) < 223);
-    if (onLanding !== visibleLanding) {
+    const insideGlass = !!(lantern && room && glassKey === room.key && !inMap);
+    if (onLanding !== visibleLanding || tableGlass !== insideGlass) {
       onLanding = visibleLanding;
+      tableGlass = insideGlass;
       rendererName();
     }
-    if (onLanding) {
-      const landing = north ? "gilt-stair" : "moon-deck";
-      if (canvas.dataset.landing !== landing) canvas.dataset.landing = landing;
-      // Fade at the entrance where the WAD hallway widens beyond the carved landings.
-      const opacity = Math.min(1, (along - 3328) / 48, (223 - Math.abs(position.x)) / 12);
-      if (opacity !== glassOpacity) {
-        lantern.canvas.style.opacity = String(opacity);
-        glassOpacity = opacity;
-      }
+    const glass = onLanding || tableGlass;
+    if (glass) {
+      const opacity = onLanding ? Math.min(1, (along - 3328) / 48, (223 - Math.abs(position.x)) / 12) : 1;
+      if (lantern.canvas.style.opacity !== String(opacity)) lantern.canvas.style.opacity = String(opacity);
+      const clip = preview && !tableRoom
+        ? "polygon(" + preview.shape.map((p) => (p.x*100).toFixed(2) + "% " + (p.y*100).toFixed(2) + "%").join(",") + ")" : "";
+      if (lantern.canvas.style.clipPath !== clip) lantern.canvas.style.clipPath = clip;
       try {
-        lantern.draw(position.x, position.y, eye, yaw, viewWidth, viewHeight, devicePixelRatio || 1);
+        lantern.draw(position.x - (room?.x || 0), position.y - (room?.y || 0),
+          tableGlass && seated ? 34 : eye, yaw, viewWidth, viewHeight, devicePixelRatio || 1);
       } catch (error) {
         console.warn("Lantern Glass render:", error.message);
+        failedGlass.add(glassKey);
         loseLantern();
       }
-    } else if (canvas.dataset.landing) delete canvas.dataset.landing;
-    const masked = !!gpu && !inMap && !onLanding;
+    }
+    if (onLanding) {
+      const name = north ? "gilt-stair" : "moon-deck";
+      if (canvas.dataset.landing !== name) canvas.dataset.landing = name;
+    }
+    else if (canvas.dataset.landing) delete canvas.dataset.landing;
+    const masked = !!gpu && !inMap && !glass;
     if (masked) gpu.draw(camera());
-    if (!seated && !inMap && now >= nextPins) scenery.refresh(position);
-    const withProps = !seated && !inMap && scenery.hasVisible();
-    const off = doom._casino_frame(masked ? 1 : withProps || onLanding ? 2 : 0);
+    if (!tableRoom && !seated && !inMap && now >= nextPins) scenery.refresh(position);
+    const withProps = !tableRoom && !seated && !inMap && scenery.hasVisible();
+    const off = doom._casino_frame(masked ? 1 : withProps || glass ? 2 : 0);
     const memory = doom.HEAPU8.buffer;
     if (!image || image.data.buffer !== memory) {
       image = new ImageData(
@@ -457,14 +538,19 @@ export async function createWorld(canvas, interact, revue) {
     const packetVisible =
       withProps &&
       scenery.draw(pixels, spriteMask, now, !reducedMotion.matches);
-    if (onLanding) {
+    if (glass && lantern) {
       lanternSurface.putImageData(image, 0, 0);
       // Keep wall-clipped passengers, coins and the player's hand above the splats.
+      const layer = tableRoom ? 4 : 1;
       for (let i = 0; i < pixels.length; ++i)
-        foregroundPixels[i] = spriteMask[i] & 1 ? pixels[i] : 0;
+        foregroundPixels[i] = spriteMask[i] & layer ? pixels[i] : 0;
       surface.putImageData(foreground, 0, 0);
     } else {
       surface.putImageData(image, 0, 0);
+    }
+    if (!inMap && !seated) {
+      if (preview) outlineDoor(preview.shape);
+      else if (tableRoom && !tableGlass) outlineDoor(doorway(tableRoom));
     }
     if ((canvas.dataset.ghostPacket === "visible") !== packetVisible)
       canvas.dataset.ghostPacket = packetVisible ? "visible" : "hidden";
@@ -477,12 +563,29 @@ export async function createWorld(canvas, interact, revue) {
     }
     if (now < nextPins) return;
     nextPins = now + 55;
+    const exploring = tableRoom && !seated && !inMap;
+    const doorPoint = exploring && point({ x: tableRoom.x, y: tableRoom.y + portalY }, 69);
+    const opposite = tableRoom?.chairs[position.y < tableRoom.y ? 1 : 0];
+    const seatPoint = exploring && point(opposite, 49);
+    if (doorPoint && seatPoint && Math.abs(doorPoint.x - seatPoint.x) * viewWidth < 115 &&
+        Math.abs(doorPoint.y - seatPoint.y) * viewHeight < 40) {
+      seatPoint.y = doorPoint.y + 40 / viewHeight;
+    }
+    for (const [id, spot] of [["doorMark", doorPoint], ["chairMark", seatPoint]]) {
+      const pin = document.getElementById(id);
+      pin.hidden = !spot || spot.x < .08 || spot.x > .92 || spot.y < .14 || spot.y > .78;
+      if (pin.hidden) continue;
+      pin.style.visibility = "visible";
+      pin.style.left = spot.x * 100 + "%";
+      pin.style.top = spot.y * 100 + "%";
+    }
     const occupied = [];
     for (const pin of pins) {
       const p = point(pin.where, pin.h);
       const visible =
         !seated &&
         !inMap &&
+        !tableRoom &&
         p &&
         p.depth < 980 &&
         deck.nav.visible(

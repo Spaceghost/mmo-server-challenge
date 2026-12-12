@@ -13,6 +13,10 @@ import {
   roomLimit,
   speakOnFloor,
   separate,
+  tableRoom,
+  enterAtRail,
+  returnToPromenade,
+  walkToOtherChair,
 } from "./lobby.js";
 import { midnightPassage } from "./passage.js";
 import { midnightRevue } from "./revue.js";
@@ -123,6 +127,7 @@ const supper = supperTable({
         (!table || table.phase === 3),
   changed: () => render(),
   returnToDeck: () => canvas.focus(),
+  walkOut: () => returnToPromenade(),
 });
 export function enterPacket() {
   return loadWorld();
@@ -149,18 +154,29 @@ document.addEventListener("world:clearPops", () => world?.clearPops());
 function roomSigns(info) {
   $("roomNo").textContent =
     String(info.number) + (info.annex > 1 ? " · " + info.annex : "");
-  $("locationName").textContent = info.name;
+  $("locationName").textContent = tableRoom?.name || info.name;
   const [next, mirror] = destinations();
   $("nextDoor").textContent = "Door " + next + "  ›";
   $("mirrorDoor").textContent = "Mirror " + mirror + "  ◇";
 }
 document.addEventListener("floorroom", (e) => roomSigns(e.detail));
+document.addEventListener("tableworld", ({ detail }) => {
+  if (detail) canvas.dataset.tableWorld = detail.key;
+  else delete canvas.dataset.tableWorld;
+  $("locationName").textContent = detail?.name || currentRoom().name;
+  render();
+});
+$("walkChair").onclick = () => { if (tableRoom) select(tableRoom.kind); };
+$("returnPortal").onclick = () => returnToPromenade();
+$("doorMark").onclick = () => returnToPromenade();
+$("chairMark").onclick = walkToOtherChair;
 $("nextDoor").onclick = () => travel(destinations()[0]);
 $("mirrorDoor").onclick = () => travel(destinations()[1]);
 function openRegister() {
   if (
     !online ||
     supper.showing ||
+    previewSeat || queued ||
     table?.phase === 1 ||
     table?.phase === 2 ||
     finalist
@@ -264,6 +280,7 @@ document.addEventListener("keydown", (e) => {
 });
 $("sit").onclick = () => {
   if (near === choice && online) {
+    enterAtRail(choice);
     if (choice === 2) {
       supper.open();
       return;
@@ -311,7 +328,10 @@ function select(id, walk = true) {
   render();
 }
 $("widowTab").onclick = () => select(2);
-$("deckWidow").onclick = () => supper.open();
+$("deckWidow").onclick = () => {
+  if (near === 2) { enterAtRail(2); supper.open(); }
+  else walkTo(2, () => { if (near === 2) supper.open(); });
+};
 $("holdTab").onclick = () => select(0);
 $("studTab").onclick = () => select(1);
 
@@ -406,17 +426,23 @@ function render() {
     kind = t?.kind ?? choice,
     playing = !!t && t.phase !== 3,
     atTable = online && near === choice;
-  setSeated(playing || finalist || previewSeat || supper.showing);
+  const inChair = !!(previewSeat || supper.showing || t || queued || finalist);
+  setSeated(playing || finalist || previewSeat || supper.showing || (!!tableRoom && inChair));
   chat.context(!online || supper.showing || finalist || (previewSeat && !playing) ? null : playing ? 1 : 0);
-  passage.seated(
-    playing || queued || finalist || previewSeat || supper.showing,
-  );
-  revue.seated(playing || queued || finalist || previewSeat || supper.showing);
-  world?.setTable(t, lane, previewSeat ? choice : null);
+  const offPromenade = !!tableRoom || playing || queued || finalist || previewSeat || supper.showing;
+  passage.seated(offPromenade);
+  revue.seated(offPromenade);
+  let chair = null;
+  if (supper.showing && tableRoom?.kind === 2) chair = 2;
+  else if (previewSeat || (tableRoom && (queued || finalist))) chair = choice;
+  world?.setTable(t, lane, chair);
+  $("tableDoors").hidden = !tableRoom || inChair;
+  $("walkChair").hidden = near === tableRoom?.kind;
+  $("stand").textContent = tableRoom ? "Stand up" : "Back to the promenade";
   document.body.classList.toggle("at-table", !!t || previewSeat);
   $("seat").hidden = supper.showing || !(t || queued || atTable);
   $("pokerFelt").hidden = !t;
-  $("deckWidow").disabled = playing || queued || previewSeat || finalist;
+  $("deckWidow").disabled = !online || playing || queued || previewSeat || finalist;
   $("sit").firstChild.textContent =
     kind === 2 ? "Play · 5 chips " : "Sit down ";
   if (t) {
@@ -435,7 +461,7 @@ function render() {
     : kind === 2
       ? "Private blackjack · 5 play chips"
       : "25 play chips per seat";
-  $("directory").disabled = !online || playing || finalist;
+  $("directory").disabled = !online || playing || finalist || previewSeat || queued;
   $("holdTab").disabled =
     $("studTab").disabled =
     $("widowTab").disabled =

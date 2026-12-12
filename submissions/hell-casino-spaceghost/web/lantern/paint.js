@@ -29,7 +29,7 @@ async function openBackend(canvas, gpu, lost) {
   }
 }
 
-export async function landing(canvas, gpu, lost) {
+export async function landing(canvas, gpu, lost, place) {
   let software = false;
   if (gpu) {
     const adapter = await navigator.gpu?.requestAdapter();
@@ -70,7 +70,8 @@ export async function landing(canvas, gpu, lost) {
       },
     });
     scene.add(painter);
-    for (const name of ["gilt-stair.spz", "moon-deck.spz"]) {
+    const stairs = place === "lantern";
+    for (const name of stairs ? ["gilt-stair.spz", "moon-deck.spz"] : [place + ".spz"]) {
       const mesh = new SplatMesh({
         url: new URL(name, import.meta.url).href,
         editable: false,
@@ -111,8 +112,8 @@ export async function landing(canvas, gpu, lost) {
       const north = y > 0;
       camera.position.set(
         x / 64,
-        (eye - (north ? 40 : 0)) / 64,
-        -(y - (north ? 3744 : -3744)) / 64,
+        (eye - (stairs && north ? 40 : 0)) / 64,
+        -(y - (stairs ? (north ? 3744 : -3744) : 0)) / 64,
       );
       camera.rotation.set(0, -yaw, 0);
       renderer.render(scene, camera);

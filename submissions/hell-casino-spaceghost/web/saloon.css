@@ -173,6 +173,35 @@ dialog input {
   flex-direction: column;
   justify-content: space-between;
 }
+body.splat-table #widowTable {
+  background: linear-gradient(0deg, #0a1713ed, transparent 66%, #15100e54);
+}
+body.splat-table #widowTable::backdrop { background: transparent; }
+body.splat-table #voyage:has(#widowTable[open]) > :is(.hud, .top-tools, .foot-hud, .world-labels, .notices, #passengerChat, #pad) {
+  visibility: hidden;
+}
+body.splat-table #widowTable .widowRoom,
+body.splat-table #widowTable .lampGlow { display: none; }
+#tableDoors {
+  position: absolute;
+  top: max(122px, calc(env(safe-area-inset-top) + 108px));
+  right: clamp(12px, 3.2vw, 52px);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 5px;
+}
+#tableDoors button {
+  background: #142722eb;
+  color: #ffe5aa;
+  border: 1px solid #b39961;
+  border-radius: 3px;
+  padding: 7px 11px;
+  font: 600 13px Georgia, serif;
+}
+@media (max-width:650px), (max-height:520px) {
+  #tableDoors { top: 93px; }
+}
 .widowRoom,
 .lampGlow {
   position: absolute;

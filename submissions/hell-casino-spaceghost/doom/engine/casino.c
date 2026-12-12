@@ -22,6 +22,7 @@
 static uint8_t before_sprites[WIDTH * HEIGHT], sprite_mask[WIDTH * HEIGHT];
 static uint32_t frame[WIDTH * HEIGHT], palette[256];
 static int masked_view, capture_sprites;
+static int room_left, room_right, room_south, room_north;
 static mobj_t *peers[PEERS];
 static int peer_pixels, hand_tics;
 static int shown[15], seat = 0, in_map = 0;
@@ -47,10 +48,10 @@ static void picture(int x,int y,const char *name,int scale) {
                 int px=x+i*scale, py=y+(c[0]+j)*scale;
                 if(px<0 || px+1>=WIDTH || py<0 || py+1>=HEIGHT)continue;
                 unsigned off=py*WIDTH+px;
-                I_VideoBuffer[off]=c[j+3];sprite_mask[off]=1;
+                I_VideoBuffer[off]=c[j+3];sprite_mask[off]=5;
                 if(scale==2){
                     I_VideoBuffer[off+1]=I_VideoBuffer[off+WIDTH]=I_VideoBuffer[off+WIDTH+1]=c[j+3];
-                    sprite_mask[off+1]=sprite_mask[off+WIDTH]=sprite_mask[off+WIDTH+1]=1;
+                    sprite_mask[off+1]=sprite_mask[off+WIDTH]=sprite_mask[off+WIDTH+1]=5;
                 }
             }
             c+=len+4;
@@ -69,15 +70,27 @@ static void row(int first, int count, int y) {
 }
 API int casino_peer_pixels(void) { return peer_pixels; }
 API const uint8_t *casino_sprite_mask(void) { return sprite_mask; }
+API void casino_room_bounds(int left, int right, int south, int north) {
+    room_left=left; room_right=right; room_south=south; room_north=north;
+}
+int casino_table_actor(const mobj_t *thing) {
+    if (room_left == room_right) return 0;
+    int x = thing->x >> FRACBITS, y = thing->y >> FRACBITS;
+    if (x < room_left || x > room_right || y < room_south || y > room_north) return 0;
+    int type = thing->spawnpoint.type;
+    return thing->type == MT_PLAYER || thing->type == MT_PUFF ||
+           type == 31 || type == 32 || type == 33 || type == 35;
+}
 void casino_column(int x, int lo, int hi, int peer) {
     if (x < 0 || x >= WIDTH) return;
     if (lo < 0) lo = 0;
     if (hi >= HEIGHT) hi = HEIGHT-1;
-    if (peer > 0 && hi >= lo) peer_pixels += hi-lo+1;
+    if (peer >= 0 && (peer & 2) && hi >= lo) peer_pixels += hi-lo+1;
     // Mark the painted sky separately so a riverboat can cross the horizon.
     // The path tracer needs both layers. Classic props only need the foreground.
     if (capture_sprites && (peer >= 0 || masked_view)) {
-        uint8_t layer = peer < 0 ? 2 : 1;
+        // Bit 4 keeps the table's occupants, flying coins and hand above its own interior.
+        uint8_t layer = peer < 0 ? 2 : (peer & 1) ? 5 : 1;
         for (int y=lo; y<=hi; y++) sprite_mask[y*WIDTH+x] = layer;
     }
 }

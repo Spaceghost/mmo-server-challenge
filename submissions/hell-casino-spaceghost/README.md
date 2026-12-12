@@ -4,6 +4,8 @@ A Mississippi palace packet is taking on passengers in 1878. Choose **New Game**
 
 Choose **Passage register → Walk to the Lantern Glass** to see the moon deck through the landing clock. Walk through it to reach the next salon. WebGPU and WebGL2 draw both landings with Gaussian splats. [The level and screenshots](doom/README.md#the-lantern-glass)
 
+Each card table has a walk-through world. Visit Crown Keep for Hold’em, the Signal Yard for stud, or Celeste’s Winter Garden for blackjack. Walk around the felt, sit at either chair with **E**, then stand and walk through the arch back to the same promenade. A table sign or the passage register guides you there. [Table worlds and screenshots](doom/README.md#the-table-worlds)
+
 | Control | Action |
 | --- | --- |
 | ↑ / ↓, Enter, Esc | Choose a menu item, enter it, or go back. During a visit, Esc opens the main menu and **Resume Game** returns to the same session. |

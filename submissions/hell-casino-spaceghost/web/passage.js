@@ -1,7 +1,7 @@
 // The register gives walking directions. Encounters happen at the engraved seals inside MAP01.
 import { cue } from "./saloon-sound.js";
 import { deck } from "./layout.js";
-import { walkOnDeck } from "./lobby.js";
+import { walkOnDeck, tableRoom } from "./lobby.js";
 
 const encounters = [
   [
@@ -109,7 +109,7 @@ export function midnightPassage(send) {
       (!enabled || (busy === false && shown !== state.rev + "/" + at))
     )
       $("encounter").close();
-    $("locationName").textContent = area || room;
+    $("locationName").textContent = tableRoom?.name || area || room;
   }
   function choose(pick) {
     if (busy || !canUse(at)) return;

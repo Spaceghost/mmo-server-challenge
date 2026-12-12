@@ -153,6 +153,8 @@
         </button>
         <button class="pin door-pin" id="nextDoor">Next salon</button
         ><button class="pin door-pin" id="mirrorDoor">Mirror passage</button>
+        <button class="pin door-pin" id="doorMark" hidden>Promenade ↗</button>
+        <button class="pin table-pin" id="chairMark" hidden>Opposite chair</button>
         <button id="bell" class="pin bell-pin" aria-label="Ring the comp bell">
           ♢
         </button>
@@ -164,6 +166,10 @@
         <button id="revueCard" aria-label="Open the Midnight Revue playbill">Revue <b id="revueCount">0/4</b></button>
         <span id="guests">0 guests</span>
       </div>
+      <nav id="tableDoors" aria-label="Table world" hidden>
+        <button id="walkChair" type="button">Walk to the chair</button>
+        <button id="returnPortal" type="button">Return through portal</button>
+      </nav>
       <div class="notices" aria-live="polite">
         <p id="feedback"></p>
         <p id="popStatus"></p>
@@ -345,8 +351,10 @@
         <p>
           Walk the promenade with WASD, the arrow keys, or the on-screen arrows.
           Turn with Q and X or drag. Welcome aboard, darlin’. The steward keeps
-          your room after sunrise. Tap a table sign to approach. Press E to sit
-          and choose your opponent. A seat costs 25 play chips.
+          your room after sunrise. A table sign guides you through its arch.
+          Walk around the felt, press E beside a chair to sit, and stand up to
+          explore again. Walk back under the arch or choose Return through portal.
+          Hold’em and stud cost 25 play chips.
         </p>
         <h3>The Widow’s Twenty-One</h3>
         <p>

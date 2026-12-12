@@ -17,8 +17,10 @@ extern void casino_column(int,int,int,int);
 void R_DrawMaskedColumn (column_t* column)''')
 replace('r_things.c','    colfunc ();', '    casino_column(dc_x,dc_yl,dc_yh,casino_peer_column);\n            colfunc ();')
 replace('r_things.c','vis->mobjflags = thing->flags;', '''vis->mobjflags = thing->flags;
+    extern int casino_table_actor(const mobj_t *);
+    if (casino_table_actor(thing)) vis->mobjflags |= 0x20000000;
     if (thing->type == MT_PLAYER && !thing->player) vis->mobjflags |= 0x40000000;''')
-replace('r_things.c','    patch = W_CacheLumpNum (vis->patch+firstspritelump, PU_CACHE);','''    casino_peer_column = (vis->mobjflags & 0x40000000) != 0;
+replace('r_things.c','    patch = W_CacheLumpNum (vis->patch+firstspritelump, PU_CACHE);','''    casino_peer_column = (vis->mobjflags >> 29) & 3;
     patch = W_CacheLumpNum (vis->patch+firstspritelump, PU_CACHE);''')
 replace('r_things.c','    colfunc = basecolfunc;\n}', '    colfunc = basecolfunc;\n    casino_peer_column = 0;\n}')
 replace('r_main.c','    R_ClearPlanes ();','    extern void casino_begin_view(void);\n    casino_begin_view();\n    R_ClearPlanes ();')

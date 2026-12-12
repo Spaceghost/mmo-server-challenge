@@ -71,10 +71,18 @@ export function navigation(data) {
     y = Math.max(bottom + 1, Math.min(bottom + height * step - 1, y));
     return center(nearest[cell(x, y)]);
   }
-  function path(from, to) {
+  function path(from, to, allowed) {
     const a = onDeck(from.x, from.y),
       b = onDeck(to.x, to.y);
-    if (visible(a, b, true, 48)) return [b];
+    function clear(start, end, clearance) {
+      if (allowed) {
+        const steps = Math.ceil(Math.hypot(end.x - start.x, end.y - start.y) / 10);
+        for (let i = 1; i <= steps; i++)
+          if (!allowed({ x: start.x + (end.x-start.x)*i/steps, y: start.y + (end.y-start.y)*i/steps })) return false;
+      }
+      return visible(start, end, true, clearance);
+    }
+    if (clear(a, b, 48)) return [b];
     const start = cell(a.x, a.y),
       end = cell(b.x, b.y);
     const prev = new Int32Array(nearest.length).fill(-1);
@@ -88,7 +96,8 @@ export function navigation(data) {
         if (
           prev[j] === -1 &&
           open(j) &&
-          (j === end || canWalk(center(j).x, center(j).y, 44))
+          (!allowed || allowed(center(j))) &&
+          (j === end || canWalk(center(j).x, center(j).y, allowed ? 18 : 44))
         ) {
           prev[j] = i;
           queue[t++] = j;
@@ -104,7 +113,7 @@ export function navigation(data) {
     let last = a;
     for (let i = 0; i < points.length; ) {
       let j = i;
-      while (j + 1 < points.length && visible(last, points[j + 1], true, 42))
+      while (j + 1 < points.length && clear(last, points[j + 1], allowed ? 18 : 42))
         j++;
       last = points[j];
       result.push(last);

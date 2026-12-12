@@ -25,7 +25,7 @@ function total(cards) {
   }
   return ace && sum <= 11 ? sum + 10 : sum;
 }
-export function supperTable({ send, canEnter, changed, returnToDeck }) {
+export function supperTable({ send, canEnter, changed, returnToDeck, walkOut }) {
   const dialog = $("widowTable"),
     actions = $("widowActions");
   let state = null,
@@ -102,6 +102,10 @@ export function supperTable({ send, canEnter, changed, returnToDeck }) {
     }
     close();
   }
+  function walkPromenade() {
+    close();
+    walkOut();
+  }
   $("widowLeave").onclick = leave;
   dialog.addEventListener("cancel", (e) => {
     e.preventDefault();
@@ -128,7 +132,7 @@ export function supperTable({ send, canEnter, changed, returnToDeck }) {
     $("widowCall").textContent = reason;
     $("widowTell").textContent = "";
     actions.replaceChildren();
-    option("Return to the promenade", "", close);
+    option("Return to the promenade", "", walkPromenade);
   }
   function paint() {
     if (!state || !dialog.open) return;
@@ -178,7 +182,7 @@ export function supperTable({ send, canEnter, changed, returnToDeck }) {
     $("widowLeave").textContent = won
       ? "Bank & leave ↗"
       : finished
-        ? "Promenade ↗"
+        ? "Stand up ↗"
         : "Leave table ↗";
     const keepFocus = actions.contains(document.activeElement);
     actions.replaceChildren();
@@ -221,7 +225,7 @@ export function supperTable({ send, canEnter, changed, returnToDeck }) {
           : "The stake stays with Celeste. A fresh shoe and new keepsakes await.";
       option("Deal again · 5 chips", "A new invitation", first, "d").disabled =
         busy || s.rack < 5;
-      option("Walk the promenade", "", close);
+      option("Walk the promenade", "", walkPromenade);
       return;
     }
     if (s.offers) {

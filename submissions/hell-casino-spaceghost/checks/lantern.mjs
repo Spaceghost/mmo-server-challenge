@@ -74,8 +74,8 @@ try {
       +document.querySelector("#scene").dataset.frames > 1,
   );
   assert(
-    !requests.some((u) => u.includes("/lantern/")),
-    "boarding loaded the stair renderer",
+    !requests.some((u) => /\/(gilt-stair|moon-deck)\.spz$/.test(u)),
+    "boarding loaded the two distant stair models",
   );
   const initial = await page.evaluate(() => window.landingPose.room);
   await page.locator("#directory").click();

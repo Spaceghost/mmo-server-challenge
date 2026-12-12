@@ -1,6 +1,7 @@
 import { TipReader } from "./tips.js";
 import { deck } from "./layout.js";
 import { toMap, fromMap } from "./coordinates.js";
+import { tableRooms, crossedPortal, inRoom, portalY, closestChair } from "./table-rooms.js";
 import {
   address,
   describe,
@@ -52,7 +53,43 @@ let own = 0,
   lastInput = 0;
 let target = null,
   reached = -1,
-  autoDir = [0, 0];
+  autoDir = [0, 0], sentDir = [0, 0];
+export let tableRoom = null;
+let previousDeckPoint = null, previousSalon = "", lastInside, wallReturn;
+function enterRoom(room) {
+  if (room === tableRoom) return;
+  tableRoom = room;
+  lastInside = null;
+  wallReturn = null;
+  emit("tableworld", room);
+}
+function trackDoor(here) {
+  const salon = roomInfo.key + "/" + roomInfo.annex + "/" + (route.layer || 0);
+  if (salon !== previousSalon) {
+    enterRoom(null);
+  } else if (previousDeckPoint) {
+    if (tableRoom) {
+      if (here.y < tableRoom.y + portalY && crossedPortal(tableRoom, previousDeckPoint, here)) {
+        enterRoom(null);
+      } else if (here.y >= tableRoom.y + portalY && inRoom(tableRoom, here)) {
+        lastInside = here;
+        wallReturn = null;
+      } else {
+        // The stock server retains a direction until STOP. A late batch of
+        // ticks can overshoot a wall. Walk back to the last legal floor point.
+        wallReturn = lastInside || tableRoom.inside;
+      }
+    } else if (here.y > previousDeckPoint.y) {
+      const room = tableRooms.find((r) => crossedPortal(r, previousDeckPoint, here) && inRoom(r, here));
+      if (room) enterRoom(room);
+    }
+  }
+  previousDeckPoint = here;
+  previousSalon = salon;
+}
+export function enterAtRail(kind) {
+  if (reached === kind && active) enterRoom(tableRooms[kind]);
+}
 let popCore,
   seated = false,
   seatVersion = 0,
@@ -91,6 +128,12 @@ document.addEventListener("world:heading", (e) => {
   if (active && keys.size) sendDirection();
 });
 function directions() {
+  if (seated) return [0, 0];
+  if (wallReturn) {
+    const p = position(), goal = fromMap(wallReturn, center(p), separate);
+    const dx = goal.x-p.x, dy = goal.y-p.y, length = Math.hypot(dx, dy) || 1;
+    return [dx/length, dy/length];
+  }
   if (target !== null) return autoDir;
   const x = Number(keys.has("d")) - Number(keys.has("a")),
     z = Number(keys.has("s")) - Number(keys.has("w"));
@@ -104,6 +147,12 @@ function directions() {
   const to = fromMap({ x: a.x + dx * 32, y: a.y + dy * 32 }, c, separate);
   let nx = to.x - p.x,
     ny = to.y - p.y;
+  if (tableRoom) {
+    const stride = separate ? 20 : 5, len = Math.hypot(nx, ny) || 1;
+    const next = toMap({ x: p.x + stride * nx / len, y: p.y + stride * ny / len }, c, separate);
+    if (!inRoom(tableRoom, { x: next.x, y: a.y })) nx = 0;
+    if (!inRoom(tableRoom, { x: nx ? next.x : a.x, y: next.y })) ny = 0;
+  }
   if (!separate) {
     // The scored core stays an open 10,000-unit world. Test the next player step in the WAD.
     const len = Math.hypot(nx, ny) || 1;
@@ -141,7 +190,7 @@ function sendDirection() {
     emit("world:stride", { x: (b.x - a.x) * 20, y: (b.y - a.y) * 20 });
   }
   if (!separate) {
-    moveCore(dx, dy);
+    if (moveCore(dx, dy)) sentDir = [dx, dy];
     return;
   }
   if (channel?.readyState !== "open" || channel.bufferedAmount > 1024) return;
@@ -150,6 +199,7 @@ function sendDirection() {
   data.setInt8(2, Math.round(dx * 127));
   data.setInt8(3, Math.round(dy * 127));
   channel.send(data.buffer);
+  sentDir = [dx, dy];
   lastInput = performance.now();
 }
 setInterval(() => {
@@ -460,6 +510,8 @@ export function closeFloor() {
   platformAvailable = false;
   target = null;
   reached = -1;
+  previousDeckPoint = null;
+  enterRoom(null);
   const pc = connection;
   connection = null;
   channel = null;
@@ -527,7 +579,7 @@ function center(p) {
 }
 function project(q, self = position()) {
   const m = toMap(q, center(self || { x: 200, y: 200 }), separate);
-  const safe = deck.nav.onDeck(m.x, m.y);
+  const safe = q === self && wallReturn ? wallReturn : deck.nav.onDeck(m.x, m.y);
   return { x: safe.x / deck.units, z: -safe.y / deck.units };
 }
 let pickTip = () => undefined;
@@ -592,8 +644,9 @@ function mapHere(p) {
   return deck.nav.onDeck(m.x, m.y);
 }
 function rail(kind) {
-  const a = deck.anchors.get(101 + kind);
-  return { x: a.x * deck.units, y: -a.z * deck.units - 132 };
+  const p = position();
+  return tableRoom?.kind === kind && p
+    ? closestChair(tableRoom, mapHere(p)) : tableRooms[kind].chairs[0];
 }
 function emitReach(id) {
   if (reached !== id) {
@@ -610,6 +663,11 @@ platformButton.onclick = () => {
 };
 cartRoute.onclick = () => {
   if (!active || seated || !cart || separate) return;
+  if (tableRoom) {
+    document.querySelector("#register").close();
+    returnToPromenade(() => cartRoute.click());
+    return;
+  }
   stepDown();
   target = { cart: true };
   keys.clear();
@@ -617,24 +675,57 @@ cartRoute.onclick = () => {
   document.querySelector("#register").close();
   navigate();
 };
-export function walkTo(kind) {
-  const p = position();
-  if (!active || seated || !p) return;
-  follow(rail(kind), kind);
+export function walkTo(kind, after) {
+  const chair = rail(kind);
+  follow(chair, kind, chair.y > tableRooms[kind].y ? Math.PI : 0, after);
 }
-function follow(to, kind, face) {
+export function walkToOtherChair() {
+  const p = position();
+  if (!tableRoom || !p) return;
+  const north = mapHere(p).y < tableRoom.y;
+  follow(tableRoom.chairs[north ? 1 : 0], tableRoom.kind, north ? Math.PI : 0);
+}
+function follow(to, kind, face, after) {
   const p = position();
   if (!active || seated || !p) return;
-  const points = deck.nav.path(mapHere(p), to);
-  if (!points.length) return;
+  let start = wallReturn || mapHere(p);
+  const points = [];
+  const add = (goal, room) => {
+    const stops = [];
+    if (room && (start.y-room.y)*(goal.y-room.y) < 0) {
+      // Take the aisle nearest the nave. The boat's outer map stretches one
+      // scored MOVE much farther than one walking step on the central deck.
+      const x = room.x - Math.sign(room.x) * (room.kind === 2 ? 149 : 202);
+      const side = start.y < room.y ? -1 : 1;
+      stops.push({x, y:room.y+side*150}, {x, y:room.y-side*150});
+    }
+    stops.push(goal);
+    const allowed = room ? (q) => inRoom(room, q) : undefined;
+    for (const stop of stops) {
+      const leg = deck.nav.path(start, stop, allowed);
+      if (!leg.length) return false;
+      points.push(...leg);
+      start = stop;
+    }
+    return true;
+  };
+  const next = tableRooms[kind];
+  if (tableRoom && tableRoom !== next) {
+    if (!add(tableRoom.inside, tableRoom) || !add(tableRoom.outside, tableRoom)) return;
+  }
+  if (next && next !== tableRoom && (!add(next.outside) || !add(next.inside, next))) return;
+  if (!add(to, next)) return;
   stepDown();
   keys.clear();
-  target = { points, step: 0, kind, face };
+  target = { points, step: 0, kind, face, after, chair: next && to };
   autoDir = [0, 0];
   navigate();
 }
 export function walkOnDeck(x, z, face) {
   follow({ x: x * deck.units, y: -z * deck.units }, undefined, face);
+}
+export function returnToPromenade(after) {
+  if (tableRoom) follow(tableRoom.outside, undefined, Math.PI, after);
 }
 export function destinations() {
   return doors(roomNumber, !separate);
@@ -659,6 +750,10 @@ function writeAddress() {
 }
 export function travel(number, freeAnnex = false) {
   if (!active || seated || number < 1n || number > roomLimit()) return;
+  if (tableRoom) {
+    returnToPromenade(() => travel(number, freeAnnex));
+    return;
+  }
   if (!separate) {
     const n = Number(number) - 1;
     stepDown();
@@ -704,20 +799,21 @@ export function travel(number, freeAnnex = false) {
 function navigate() {
   const self = position();
   if (!self) {
+    previousDeckPoint = null;
+    enterRoom(null);
     emitReach(-1);
     return;
   }
   const here = mapHere(self);
-  const near = [0, 1, 2].findIndex(
+  trackDoor(here);
+  const near = wallReturn ? -1 : [0, 1, 2].findIndex(
     (k) => Math.hypot(rail(k).x - here.x, rail(k).y - here.y) < 84,
   );
   emitReach(near);
-  if (!separate && keys.size && !target) {
+  if (!target || wallReturn) {
     const dir = directions();
-    if (dir[0] !== autoDir[0] || dir[1] !== autoDir[1]) {
-      autoDir = dir;
-      sendDirection();
-    }
+    if (dir[0] !== sentDir[0] || dir[1] !== sentDir[1]) sendDirection();
+    if (wallReturn) return;
   }
   if (!target) {
     routeSeconds = null;
@@ -727,8 +823,10 @@ function navigate() {
   if (target.points) {
     let point = target.points[target.step];
     const last = target.step === target.points.length - 1;
+    const atRail = target.chair && tableRoom?.kind === target.kind && near === target.kind &&
+      Math.hypot(target.chair.x - here.x, target.chair.y - here.y) < 84;
     if (
-      (target.kind !== undefined && near === target.kind) ||
+      atRail ||
       Math.hypot(point.x - here.x, point.y - here.y) < (separate ? 24 : 28) ||
       (!separate &&
         Math.hypot(
@@ -736,11 +834,13 @@ function navigate() {
           fromMap(point, center(self), false).y - self.y,
         ) < 3.8)
     ) {
-      if (last || target.kind === near) {
+      if (last || atRail) {
+        const after = target.after;
         if (target.face !== undefined) emit("world:face", target.face);
         target = null;
         autoDir = [0, 0];
         sendDirection();
+        after?.();
         return;
       }
       point = target.points[++target.step];
@@ -765,10 +865,8 @@ function navigate() {
         Math.round((dy / distance) * 127) / 127,
       ]
     : [0, 0];
-  if (next[0] !== autoDir[0] || next[1] !== autoDir[1]) {
-    autoDir = next;
-    sendDirection();
-  }
+  autoDir = next;
+  if (next[0] !== sentDir[0] || next[1] !== sentDir[1]) sendDirection();
 }
 function draw() {
   const self = position();

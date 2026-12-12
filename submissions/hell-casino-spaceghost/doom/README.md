@@ -26,6 +26,18 @@ The carver builds 36,850 Gaussians for the Gilt Stair and 167,185 for the Moon D
 
 Rebuild the shipped assets with `doom/lantern/build.sh` using Node.js, Python 3 and ImageMagick 7. The browser check boards through the stock bridge, samples pixels on each side, opens the automap and walks back to the original salon. It accepts `webgpu`, `webgl2` and `classic` as its second argument. [Browser check](../checks/lantern.mjs) · [Renderer notices](../web/lantern/splat-NOTICE.txt)
 
+## The table worlds
+
+Three brass arches open off the gaming rotunda. Through the first is Crown Keep, with an emerald Hold’em felt between crenellated towers. The Signal Yard flies nine pennants above the stud table. Magnolia branches and frosted glass surround Celeste’s blackjack table in the Winter Garden.
+
+| A hand at Crown Keep | The Signal Yard's return portal | Celeste’s Winter Garden |
+| --- | --- | --- |
+| ![A seated passenger playing Hold’em in the keep](proof/tables-keep.jpg) | ![Looking back over the stud table toward the promenade arch](proof/tables-portal.jpg) | ![The blackjack table between flowering magnolias](proof/tables-garden.jpg) |
+
+Walk through an arch or use **Passage register → Walk to** your table. **WASD** and the touch arrows work inside. Walk around the felt yourself or select **Opposite chair** to take the aisle. **E** beside either chair seats you facing the dealer or the return door. Stand up after a hand and walk back through the arch, or choose **Return through portal** for a guided walk.
+
+Each model occupies its table’s actual floor coordinates. The opening frames a live view of the other side. The browser loads one table model on approach (190–206 kB compressed). The game server deals the hand and settles the play chips through the existing connection. Classic Doom serves the same walk, chairs and game on browsers without accelerated splats. [Model source](lantern/tables.py) · [Browser round-trip check](../checks/table-worlds.mjs)
+
 ## The browser engine
 
 DoomGeneric runs the original Doom 1.9 BSP, wall, plane, clipping, sprite and automap code in WebAssembly. The simulation advances at 35 Hz. Each visible browser frame samples the player camera and draws directly into a reusable 640 × 400 RGBA buffer. The masked sprite pass runs when compositing the path tracer. Visplane spans use sixteen-bit screen coordinates. On WebGPU devices, James Randall’s WAD converter, BVH, path tracer, temporal filter and denoiser draw the same architecture. The chandeliers and deck lamps emit light. WAD sector lighting fills the covered saloons. Modern adapters can render up to 1440 × 900. Older NVIDIA adapters use a 640 × 400 budget and copy the finished GPU frame to the canvas. Automatic mode uses classic Doom on software adapters and switches back to it if a hardware tracer repeatedly misses 42 ms. Add `?renderer=classic` to select Doom or `?renderer=webgpu` to explicitly request the tracer, including its 384 × 240 software budget. Doom draws the masked passengers, hands, coins and sky. Lightweight dealt cards and lane miniatures present the live poker state. Boarding loads a 7.5 KiB register with the exact HCPLACES, HCSTAFF and HCNAV lumps. The full level, WASM engine and Freedoom resources load when the passenger chooses New Game. [DoomGeneric source](https://github.com/ozkl/doomgeneric/tree/e257a09527062bfb986b6e5e0780839b6cbd5b71) · [Doom platform](engine/) · [Pinned path tracer](https://github.com/JamesRandall/webgpu-doom-pathtracer/tree/85afcdccfcb2779433e12df4b807d776fd7a4eb0) · [Renderer integration](pathtracer/)

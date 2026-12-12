@@ -5,8 +5,7 @@ self.onmessage = async ({ data }) => {
   try {
     if (data.canvas) {
       view = await landing(data.canvas, data.gpu, () =>
-        self.postMessage({ lost: true }),
-      );
+        self.postMessage({ lost: true }), data.place);
       await view.prime(data.pose);
       self.postMessage({ backend: view.backend });
     } else if (view) {
