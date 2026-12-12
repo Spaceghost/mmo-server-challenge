@@ -35,6 +35,10 @@ export const themes = [
   },
 ];
 export const MAX_ROOM = 999999999999999999n;
+// Walking north or south crosses a row of the scored world's 25 × 25 salons.
+export function hasStair(number, north, separate) {
+  return separate || (north ? number > 25n : number <= 600n);
+}
 export function numberOf(key) {
   return /^salon-[1-9][0-9]{0,17}$/.test(key) ? BigInt(key.slice(6)) : 1n;
 }

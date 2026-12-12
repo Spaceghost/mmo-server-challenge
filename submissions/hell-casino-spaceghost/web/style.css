@@ -664,6 +664,13 @@ body.at-table .lanes button {
 #traced {
   image-rendering: pixelated;
 }
+.lantern-glass,
+.lantern-base {
+  pointer-events: none;
+}
+.lantern-base {
+  image-rendering: pixelated;
+}
 #traced {
   height: 100%;
   pointer-events: none;

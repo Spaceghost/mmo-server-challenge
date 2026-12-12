@@ -107,13 +107,20 @@ function directions() {
   if (!separate) {
     // The scored core stays an open 10,000-unit world. Test the next player step in the WAD.
     const len = Math.hypot(nx, ny) || 1;
-    const step = toMap(
-      { x: p.x + (nx / len) * 5, y: p.y + (ny / len) * 5 },
-      c,
-      false,
-    );
+    const next = { x: p.x + (nx / len) * 5, y: p.y + (ny / len) * 5 };
+    const step = toMap(next, c, false);
     if (!deck.nav.visible(a, { x: step.x, y: a.y })) nx = 0;
-    if (!deck.nav.visible(a, { x: nx ? step.x : a.x, y: step.y })) ny = 0;
+    const x = nx ? step.x : a.x;
+    const nextCenter = center(next);
+    if (nextCenter.y !== c.y) {
+      // A single legal core tick can overshoot the end of this copy of MAP01.
+      // Check the walk to the threshold and the remainder on the receiving stair.
+      const seam = nextCenter.y < c.y ? 3744 : -3744;
+      const arrive = toMap(next, nextCenter, false);
+      if (Math.abs(x) >= 224 ||
+          !deck.nav.visible(a, { x, y: seam }) ||
+          !deck.nav.visible({ x, y: -seam }, { x, y: arrive.y })) ny = 0;
+    } else if (!deck.nav.visible(a, { x, y: step.y })) ny = 0;
   }
   const length = Math.hypot(nx, ny);
   return length ? [nx / length, ny / length] : [0, 0];

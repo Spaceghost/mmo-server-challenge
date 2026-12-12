@@ -28,6 +28,10 @@ replace('r_plane.c','    colfunc ();','    extern void casino_column(int,int,int
 # The view renders four times as many native pixels. Visplane columns must hold y=399.
 replace('i_video.h','#define SCREENWIDTH  320','#define SCREENWIDTH  640')
 replace('i_video.h','#define SCREENHEIGHT 200','#define SCREENHEIGHT 400')
+# The browser provides the HUD. Vanilla enables its 320-wide status bar again
+# on the automap, where its fixed widget coordinates are outside the enlarged bar.
+replace('st_stuff.c', 'st_statusbaron = (!fullscreen) || automapactive;', 'st_statusbaron = !fullscreen;')
+replace('am_map.c', 'finit_height = SCREENHEIGHT - 32;', 'finit_height = SCREENHEIGHT;')
 p=Path('r_defs.h')
 import re
 p.write_text(re.sub(r'byte(\s+)(pad[1-4]|top\[SCREENWIDTH\]|bottom\[SCREENWIDTH\]);',r'unsigned short\1\2;',p.read_text()).replace('MAXDRAWSEGS\t\t256','MAXDRAWSEGS\t\t2048'))

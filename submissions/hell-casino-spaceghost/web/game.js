@@ -16,7 +16,8 @@ import {
 } from "./lobby.js";
 import { midnightPassage } from "./passage.js";
 import { midnightRevue } from "./revue.js";
-import { landmarks } from "./rooms.js";
+import { landmarks, hasStair } from "./rooms.js";
+import { deck } from "./layout.js";
 import { cardName, cardFan } from "./cards.js";
 import { supperTable } from "./widow.js";
 import { passengerChat } from "./chat.js";
@@ -173,6 +174,22 @@ function openRegister() {
   $("register").showModal();
 }
 $("directory").onclick = openRegister;
+$("lanternRoute").onclick = async () => {
+  const button = $("lanternRoute");
+  if (button.disabled || !lastFloor?.self) return;
+  button.disabled = true;
+  button.textContent = "Lighting the landing…";
+  await world?.warmLantern();
+  button.textContent = "Walk to the Lantern Glass";
+  button.disabled = false;
+  if (!$("register").open || !lastFloor?.self) return;
+  const room = lastFloor.room.number;
+  const pos = lastFloor.project(lastFloor.self, lastFloor.self);
+  const north = hasStair(room, true, separate) &&
+    (!hasStair(room, false, separate) || pos.z < 1200 / deck.units);
+  $("register").close();
+  walkOnDeck(0, (north ? -3520 : 3520) / deck.units, north ? 0 : Math.PI);
+};
 $("guide").onclick = () => $("guidebook").showModal();
 for (const close of document.querySelectorAll("dialog .close"))
   close.onclick = () => close.closest("dialog").close();

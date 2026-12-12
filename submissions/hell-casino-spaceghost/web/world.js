@@ -2,6 +2,8 @@ import createDoom from "./doom/engine.js";
 import { resources, coinSound } from "./doom/resources.js";
 import { deck, mapBytes } from "./map.js";
 import { revueScenery } from "./revue-world.js";
+import { separate } from "./lobby.js";
+import { hasStair } from "./rooms.js";
 
 const scale = deck.units,
   toRad = Math.PI / 180;
@@ -32,6 +34,8 @@ export async function createWorld(canvas, interact, revue) {
   const voyageView = document.getElementById("voyage"),
     supperView = document.getElementById("widowTable");
   const traced = document.getElementById("traced");
+  let lantern = null, lanternBase, lanternSurface, foreground, foregroundPixels;
+  let openingLantern, onLanding = false, glassOpacity = -1;
   let gpu = null,
     inMap = false,
     table = null,
@@ -89,9 +93,14 @@ export async function createWorld(canvas, interact, revue) {
     };
   }
   function rendererName() {
-    const tracedView = !!gpu && !inMap;
+    const glassView = onLanding && !inMap && !seated;
+    const tracedView = !!gpu && !inMap && !glassView;
     traced.hidden = !tracedView;
-    canvas.dataset.renderer = tracedView
+    if (lanternBase) lanternBase.hidden = !glassView;
+    if (lantern) lantern.canvas.hidden = !glassView;
+    canvas.dataset.renderer = glassView
+      ? "gaussian-splat-" + lantern.backend
+      : tracedView
       ? "webgpu-doom-pathtracer"
       : "doom-software";
     canvas.dataset.level = "MAP01";
@@ -104,7 +113,33 @@ export async function createWorld(canvas, interact, revue) {
   }
   // The CPU renderer is immediately playable while WebGPU compiles and submits a real first frame.
   const quality = new URL(location.href).searchParams.get("renderer") || "auto";
-  if (navigator.gpu && quality !== "classic") {
+  const useGlass = quality === "auto" || quality === "splat";
+  function loseLantern() {
+    const old = lantern;
+    lantern = null;
+    onLanding = false;
+    delete canvas.dataset.landing;
+    rendererName();
+    old?.dispose();
+  }
+  function warmLantern() {
+    if (openingLantern || !useGlass) return openingLantern;
+    openingLantern = import("./lantern/view.js").then((m) => m.openLantern(loseLantern)).then((view) => {
+      lantern = view;
+      lanternBase = document.createElement("canvas");
+      lanternBase.width = 640;
+      lanternBase.height = 400;
+      lanternBase.setAttribute("aria-hidden", "true");
+      lanternBase.className = "lantern-base";
+      lanternSurface = lanternBase.getContext("2d", { alpha: false });
+      foreground = new ImageData(640, 400);
+      foregroundPixels = new Uint32Array(foreground.data.buffer);
+      canvas.before(lanternBase, view.canvas);
+      rendererName();
+    }).catch((e) => console.warn("Lantern Glass is using the Doom stair:", e.message));
+    return openingLantern;
+  }
+  if (navigator.gpu && quality !== "classic" && quality !== "splat") {
     const fixtures = deck.map.things
       .filter((t) => t.type === 59 || t.type === 2028)
       .map((t) => {
@@ -373,11 +408,38 @@ export async function createWorld(canvas, interact, revue) {
       Math.round(position.y),
       90 - yaw / toRad,
     );
-    const masked = !!gpu && !inMap;
+    const north = position.y > 0;
+    const passageOpen = floor?.self && hasStair(floor.room.number, north, separate);
+    const along = Math.abs(position.y);
+    if (passageOpen && !seated && !inMap && Math.abs(position.x) < 560 && along > 2850)
+      warmLantern();
+    const visibleLanding = !!(lantern && passageOpen && !inMap && !seated &&
+      along > 3328 && Math.abs(position.x) < 223);
+    if (onLanding !== visibleLanding) {
+      onLanding = visibleLanding;
+      rendererName();
+    }
+    if (onLanding) {
+      const landing = north ? "gilt-stair" : "moon-deck";
+      if (canvas.dataset.landing !== landing) canvas.dataset.landing = landing;
+      // Fade at the entrance where the WAD hallway widens beyond the carved landings.
+      const opacity = Math.min(1, (along - 3328) / 48, (223 - Math.abs(position.x)) / 12);
+      if (opacity !== glassOpacity) {
+        lantern.canvas.style.opacity = String(opacity);
+        glassOpacity = opacity;
+      }
+      try {
+        lantern.draw(position.x, position.y, eye, yaw, viewWidth, viewHeight, devicePixelRatio || 1);
+      } catch (error) {
+        console.warn("Lantern Glass render:", error.message);
+        loseLantern();
+      }
+    } else if (canvas.dataset.landing) delete canvas.dataset.landing;
+    const masked = !!gpu && !inMap && !onLanding;
     if (masked) gpu.draw(camera());
     if (!seated && !inMap && now >= nextPins) scenery.refresh(position);
     const withProps = !seated && !inMap && scenery.hasVisible();
-    const off = doom._casino_frame(masked ? 1 : withProps ? 2 : 0);
+    const off = doom._casino_frame(masked ? 1 : withProps || onLanding ? 2 : 0);
     const memory = doom.HEAPU8.buffer;
     if (!image || image.data.buffer !== memory) {
       image = new ImageData(
@@ -395,7 +457,15 @@ export async function createWorld(canvas, interact, revue) {
     const packetVisible =
       withProps &&
       scenery.draw(pixels, spriteMask, now, !reducedMotion.matches);
-    surface.putImageData(image, 0, 0);
+    if (onLanding) {
+      lanternSurface.putImageData(image, 0, 0);
+      // Keep wall-clipped passengers, coins and the player's hand above the splats.
+      for (let i = 0; i < pixels.length; ++i)
+        foregroundPixels[i] = spriteMask[i] & 1 ? pixels[i] : 0;
+      surface.putImageData(foreground, 0, 0);
+    } else {
+      surface.putImageData(image, 0, 0);
+    }
     if ((canvas.dataset.ghostPacket === "visible") !== packetVisible)
       canvas.dataset.ghostPacket = packetVisible ? "visible" : "hidden";
     if (duet) drawDuet(now);
@@ -441,6 +511,7 @@ export async function createWorld(canvas, interact, revue) {
   heading();
   requestAnimationFrame(frame);
   return {
+    warmLantern,
     sync,
     setTable,
     aim,
