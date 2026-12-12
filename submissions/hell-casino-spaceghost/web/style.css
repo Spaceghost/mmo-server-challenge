@@ -1064,3 +1064,20 @@ body.at-table .lanes button {
     bottom: 4px;
   }
 }
+
+
+/* The coin lands under the sight while the mouse is captured. */
+body.mouse-look #voyage::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 4px;
+  height: 4px;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background: #ffe4ae;
+  box-shadow: 0 0 0 1px #30251c;
+  pointer-events: none;
+  z-index: 3;
+}

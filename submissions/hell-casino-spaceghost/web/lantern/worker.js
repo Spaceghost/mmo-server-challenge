@@ -3,12 +3,12 @@ import { landing } from "./paint.js";
 let view;
 self.onmessage = async ({ data }) => {
   try {
-    if (data.canvas) {
-      view = await landing(data.canvas, data.gpu, () =>
-        self.postMessage({ lost: true }), data.place);
-      await view.prime(data.pose);
+    if (data.canvas) view = await landing(data.canvas, data.gpu, () =>
+      self.postMessage({ lost: true }));
+    if (data.place) {
+      await view.select(data.place, data.pose);
       self.postMessage({ backend: view.backend });
-    } else if (view) {
+    } else {
       view.draw(...data.pose);
       self.postMessage({ painted: true });
     }

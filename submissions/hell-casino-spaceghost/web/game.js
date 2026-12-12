@@ -21,7 +21,7 @@ import {
 import { midnightPassage } from "./passage.js";
 import { midnightRevue } from "./revue.js";
 import { landmarks, hasStair } from "./rooms.js";
-import { deck } from "./layout.js";
+import { deck, buildBoard } from "./layout.js";
 import { cardName, cardFan } from "./cards.js";
 import { supperTable } from "./widow.js";
 import { passengerChat } from "./chat.js";
@@ -190,15 +190,15 @@ function openRegister() {
   $("register").showModal();
 }
 $("directory").onclick = openRegister;
-$("lanternRoute").onclick = async () => {
-  const button = $("lanternRoute");
-  if (button.disabled || !lastFloor?.self) return;
-  button.disabled = true;
-  button.textContent = "Lighting the landing…";
-  await world?.warmLantern();
-  button.textContent = "Walk to the Lantern Glass";
-  button.disabled = false;
-  if (!$("register").open || !lastFloor?.self) return;
+$("buildRoute").onclick = () => {
+  if (!lastFloor?.self || !world) return;
+  $("register").close();
+  if (world.buildPassage()) walkOnDeck(buildBoard.x / deck.units, -buildBoard.y / deck.units, Math.PI);
+};
+$("buildMark").onclick = () => $("buildRoute").click();
+$("lanternRoute").onclick = () => {
+  if (!lastFloor?.self) return;
+  world?.warmLantern();
   const room = lastFloor.room.number;
   const pos = lastFloor.project(lastFloor.self, lastFloor.self);
   const north = hasStair(room, true, separate) &&

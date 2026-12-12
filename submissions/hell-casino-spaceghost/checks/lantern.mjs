@@ -93,6 +93,9 @@ try {
   const hasSplats = backend !== "classic";
   const scene = page.locator("#scene");
   const mode = hasSplats ? "gaussian-splat-" + backend : "doom-software";
+  // The guided walk can reach the landing while a cold graphics pipeline compiles.
+  await page.waitForFunction((m) => document.querySelector("#scene").dataset.renderer === m,
+    mode, { timeout: 45000 });
   assert.equal(await scene.getAttribute("data-renderer"), mode);
   if (hasSplats) {
     for (const file of ["gilt-stair.spz", "moon-deck.spz"])
@@ -118,17 +121,20 @@ try {
         const meter = new OffscreenCanvas(32, 20);
         const ctx = meter.getContext("2d");
         ctx.drawImage(canvas, 0, 0, 32, 20);
-        const rgba = ctx.getImageData(15, 16, 2, 2).data;
-        const red = rgba[0],
-          green = rgba[1];
-        return (
-          rgba[3] > 180 &&
-          (warm ? red > 1.4 * green : green > 1.2 * red) && [
-            red,
-            green,
-            rgba[2],
-          ]
-        );
+        // Damask and gilt alternate underfoot. Sample across the runner so a
+        // single glint on a stair nosing cannot stand in for the carpet color.
+        const rgba = ctx.getImageData(12, 14, 8, 5).data;
+        const rgb = [0, 0, 0];
+        let count = 0, opposite = 0;
+        for (let i=0; i<rgba.length; i+=4) {
+          if (rgba[i+3] < 180) continue;
+          const red = rgba[i] > 1.4*rgba[i+1], jade = rgba[i+1] > 1.2*rgba[i];
+          if (warm ? jade : red) opposite++;
+          if (!(warm ? red : jade)) continue;
+          for (let c=0; c<3; c++) rgb[c] += rgba[i+c];
+          count++;
+        }
+        return count >= 6 && count > opposite && rgb.map(sum => Math.round(sum/count));
       },
       isNorth,
       { polling: 150, timeout: 20000 },

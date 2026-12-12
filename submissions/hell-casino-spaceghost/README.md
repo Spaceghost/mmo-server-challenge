@@ -2,16 +2,22 @@
 
 A Mississippi palace packet is taking on passengers in 1878. Choose **New Game** at the skull cursor to board on foot and follow the runner between II and III. A recorded multiplayer run plays behind the menu. **Watch Demo** opens the view across the entire screen. The grand stair climbs again every time it reaches the landing. A vampire maître d’hôtel, a horned porter, a skeleton waiter and Madame Celeste attend the tables and promenades. The client runs the original Doom renderer at 640 × 400, with James Randall’s WebGPU path tracer on supported browsers. [The WAD, engine and multiplayer proof](doom/README.md)
 
-Choose **Passage register → Walk to the Lantern Glass** to see the moon deck through the landing clock. Walk through it to reach the next salon. WebGPU and WebGL2 draw both landings with Gaussian splats. [The level and screenshots](doom/README.md#the-lantern-glass)
+Walk up to a table from any open aisle. The floor opens onto Crown Keep’s sandstone bluff, the Signal Yard’s rain-bright railway or Celeste’s moonlit Winter Garden. Walk around the felt, sit on either side with **E**, and walk away when the hand is over. The passage register can guide you to a chair. [Table worlds](doom/README.md#the-table-worlds)
 
-Each card table has a walk-through world. Visit Crown Keep for Hold’em, the Signal Yard for stud, or Celeste’s Winter Garden for blackjack. Walk around the felt, sit at either chair with **E**, then stand and walk through the arch back to the same promenade. A table sign or the passage register guides you there. [Table worlds and screenshots](doom/README.md#the-table-worlds)
+![Walking from the promenade into the three table worlds and playing a hand](doom/proof/table-walk.gif)
+
+**Passage register → Walk to the Lantern Glass** takes you to the stained-glass stair. The red runner meets the jade runner at the clock, with the riverboat visible through both landings. [The Lantern Glass](doom/README.md#the-lantern-glass)
+
+![Walking through the eleven o’clock arch to the moonlit deck](doom/proof/lantern-crossing.gif)
+
+Approach the starboard gauge board in the paddlewheel gallery to step onto the **Build-engine Hellboat**. JFBuild, a port of the engine used by Duke Nukem 3D, draws all 583 sectors of the packet. The same chairs, games and splat scenery work there. Choose **Return to the original deck** in the register to switch back in place. [Build map and screenshot](doom/README.md#the-build-engine-hellboat)
 
 | Control | Action |
 | --- | --- |
-| ↑ / ↓, Enter, Esc | Choose a menu item, enter it, or go back. During a visit, Esc opens the main menu and **Resume Game** returns to the same session. |
+| ↑ / ↓, Enter, Esc | Choose a menu item, enter it, or go back. During mouse look, Esc releases the pointer. In the promenade, Esc opens the main menu and **Resume Game** returns to the same session. |
 | T or Chat | Speak to nearby passengers on your landing. During a poker hand, speak privately to your opponent. Enter sends and Esc returns to play. |
 | G at a revue instrument | Play the act. Tap the instrument or use 1, 2 and 3. Choose **Tip a partner** to invite a passenger standing at the same stop. The **Revue** playbill gives walking directions. |
-| WASD or on-screen arrows | Walk. Drag to look around in first person. Q and X turn in steps. |
+| WASD or on-screen arrows | Walk. On desktop, click the scene and move the mouse to look. On touch, drag. Q and X turn in steps. |
 | E at the Widow’s table | Buy in for five play chips and choose your first keepsake. H hits, S stands, X snips with the shears, and 1 or 2 chooses a reflection. |
 | Click a poker table sign, then E or **Sit down** | Walk to the table and take a seat. Choose the house, a duel or a tournament. |
 | Space, F, or a click on a passenger | Toss a house coin to the person you aim at, including the staff. Watch it arc to their hand. The gratuity leaves both play-chip racks intact. |

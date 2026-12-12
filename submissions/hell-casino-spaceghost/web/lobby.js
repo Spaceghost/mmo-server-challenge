@@ -1,7 +1,7 @@
 import { TipReader } from "./tips.js";
 import { deck } from "./layout.js";
 import { toMap, fromMap } from "./coordinates.js";
-import { tableRooms, crossedPortal, inRoom, portalY, closestChair } from "./table-rooms.js";
+import { tableRooms, tableDepth, nearestTable, closestChair } from "./table-rooms.js";
 import {
   address,
   describe,
@@ -55,37 +55,10 @@ let target = null,
   reached = -1,
   autoDir = [0, 0], sentDir = [0, 0];
 export let tableRoom = null;
-let previousDeckPoint = null, previousSalon = "", lastInside, wallReturn;
 function enterRoom(room) {
   if (room === tableRoom) return;
   tableRoom = room;
-  lastInside = null;
-  wallReturn = null;
   emit("tableworld", room);
-}
-function trackDoor(here) {
-  const salon = roomInfo.key + "/" + roomInfo.annex + "/" + (route.layer || 0);
-  if (salon !== previousSalon) {
-    enterRoom(null);
-  } else if (previousDeckPoint) {
-    if (tableRoom) {
-      if (here.y < tableRoom.y + portalY && crossedPortal(tableRoom, previousDeckPoint, here)) {
-        enterRoom(null);
-      } else if (here.y >= tableRoom.y + portalY && inRoom(tableRoom, here)) {
-        lastInside = here;
-        wallReturn = null;
-      } else {
-        // The stock server retains a direction until STOP. A late batch of
-        // ticks can overshoot a wall. Walk back to the last legal floor point.
-        wallReturn = lastInside || tableRoom.inside;
-      }
-    } else if (here.y > previousDeckPoint.y) {
-      const room = tableRooms.find((r) => crossedPortal(r, previousDeckPoint, here) && inRoom(r, here));
-      if (room) enterRoom(room);
-    }
-  }
-  previousDeckPoint = here;
-  previousSalon = salon;
 }
 export function enterAtRail(kind) {
   if (reached === kind && active) enterRoom(tableRooms[kind]);
@@ -129,11 +102,6 @@ document.addEventListener("world:heading", (e) => {
 });
 function directions() {
   if (seated) return [0, 0];
-  if (wallReturn) {
-    const p = position(), goal = fromMap(wallReturn, center(p), separate);
-    const dx = goal.x-p.x, dy = goal.y-p.y, length = Math.hypot(dx, dy) || 1;
-    return [dx/length, dy/length];
-  }
   if (target !== null) return autoDir;
   const x = Number(keys.has("d")) - Number(keys.has("a")),
     z = Number(keys.has("s")) - Number(keys.has("w"));
@@ -147,12 +115,6 @@ function directions() {
   const to = fromMap({ x: a.x + dx * 32, y: a.y + dy * 32 }, c, separate);
   let nx = to.x - p.x,
     ny = to.y - p.y;
-  if (tableRoom) {
-    const stride = separate ? 20 : 5, len = Math.hypot(nx, ny) || 1;
-    const next = toMap({ x: p.x + stride * nx / len, y: p.y + stride * ny / len }, c, separate);
-    if (!inRoom(tableRoom, { x: next.x, y: a.y })) nx = 0;
-    if (!inRoom(tableRoom, { x: nx ? next.x : a.x, y: next.y })) ny = 0;
-  }
   if (!separate) {
     // The scored core stays an open 10,000-unit world. Test the next player step in the WAD.
     const len = Math.hypot(nx, ny) || 1;
@@ -510,7 +472,6 @@ export function closeFloor() {
   platformAvailable = false;
   target = null;
   reached = -1;
-  previousDeckPoint = null;
   enterRoom(null);
   const pc = connection;
   connection = null;
@@ -579,7 +540,7 @@ function center(p) {
 }
 function project(q, self = position()) {
   const m = toMap(q, center(self || { x: 200, y: 200 }), separate);
-  const safe = q === self && wallReturn ? wallReturn : deck.nav.onDeck(m.x, m.y);
+  const safe = deck.nav.onDeck(m.x, m.y);
   return { x: safe.x / deck.units, z: -safe.y / deck.units };
 }
 let pickTip = () => undefined;
@@ -645,8 +606,7 @@ function mapHere(p) {
 }
 function rail(kind) {
   const p = position();
-  return tableRoom?.kind === kind && p
-    ? closestChair(tableRoom, mapHere(p)) : tableRooms[kind].chairs[0];
+  return p ? closestChair(tableRooms[kind], mapHere(p)) : tableRooms[kind].chairs[0];
 }
 function emitReach(id) {
   if (reached !== id) {
@@ -688,33 +648,20 @@ export function walkToOtherChair() {
 function follow(to, kind, face, after) {
   const p = position();
   if (!active || seated || !p) return;
-  let start = wallReturn || mapHere(p);
+  const start = mapHere(p), next = tableRooms[kind];
   const points = [];
-  const add = (goal, room) => {
-    const stops = [];
-    if (room && (start.y-room.y)*(goal.y-room.y) < 0) {
-      // Take the aisle nearest the nave. The boat's outer map stretches one
-      // scored MOVE much farther than one walking step on the central deck.
-      const x = room.x - Math.sign(room.x) * (room.kind === 2 ? 149 : 202);
-      const side = start.y < room.y ? -1 : 1;
-      stops.push({x, y:room.y+side*150}, {x, y:room.y-side*150});
+  // Keep the guided walk to the opposite seat in the aisle beside the felt.
+  if (next && next === tableRoom && (start.y-next.y)*(to.y-next.y) < 0) {
+    const x = next.x - Math.sign(next.x) * (kind === 2 ? 149 : 202);
+    const side = start.y < next.y ? -1 : 1;
+    const first = { x, y: next.y + side*150 }, second = { x, y: next.y - side*150 };
+    for (const [a, b] of [[start, first], [first, second], [second, to]]) {
+      const path = deck.nav.path(a, b);
+      if (!path.length) return;
+      points.push(...path);
     }
-    stops.push(goal);
-    const allowed = room ? (q) => inRoom(room, q) : undefined;
-    for (const stop of stops) {
-      const leg = deck.nav.path(start, stop, allowed);
-      if (!leg.length) return false;
-      points.push(...leg);
-      start = stop;
-    }
-    return true;
-  };
-  const next = tableRooms[kind];
-  if (tableRoom && tableRoom !== next) {
-    if (!add(tableRoom.inside, tableRoom) || !add(tableRoom.outside, tableRoom)) return;
-  }
-  if (next && next !== tableRoom && (!add(next.outside) || !add(next.inside, next))) return;
-  if (!add(to, next)) return;
+  } else points.push(...deck.nav.path(start, to));
+  if (!points.length) return;
   stepDown();
   keys.clear();
   target = { points, step: 0, kind, face, after, chair: next && to };
@@ -799,21 +746,24 @@ export function travel(number, freeAnnex = false) {
 function navigate() {
   const self = position();
   if (!self) {
-    previousDeckPoint = null;
     enterRoom(null);
     emitReach(-1);
     return;
   }
   const here = mapHere(self);
-  trackDoor(here);
-  const near = wallReturn ? -1 : [0, 1, 2].findIndex(
+  if (!seated) {
+    const nearby = nearestTable(here);
+    // A small dead band prevents flicker on a boundary between snapshots.
+    if (tableRoom && tableDepth(tableRoom, here) < 0) enterRoom(null);
+    if (!tableRoom && tableDepth(nearby, here) >= 6) enterRoom(nearby);
+  }
+  const near = [0, 1, 2].findIndex(
     (k) => Math.hypot(rail(k).x - here.x, rail(k).y - here.y) < 84,
   );
   emitReach(near);
-  if (!target || wallReturn) {
+  if (!target) {
     const dir = directions();
     if (dir[0] !== sentDir[0] || dir[1] !== sentDir[1]) sendDirection();
-    if (wallReturn) return;
   }
   if (!target) {
     routeSeconds = null;

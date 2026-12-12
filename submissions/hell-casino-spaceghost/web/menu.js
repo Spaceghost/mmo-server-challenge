@@ -224,6 +224,11 @@ document.addEventListener("visibilitychange", () => {
 document.addEventListener("keydown", (e) => {
   if (e.ctrlKey || e.altKey || e.metaKey) return;
   if (title.hidden) {
+    if (e.key === "Escape" && document.pointerLockElement) {
+      document.exitPointerLock();
+      e.preventDefault();
+      return;
+    }
     if (e.key === "Escape" && !document.querySelector("#voyage dialog[open]")) {
       e.preventDefault();
       openTitle();

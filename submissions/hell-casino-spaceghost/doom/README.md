@@ -22,21 +22,36 @@ The brief for the two landings was a gaslit Mississippi packet in 1878. At eleve
 
 Choose **Passage register → Walk to the Lantern Glass** in New Game. Walk forward through the arch and backward to return. The register picks a stair with an adjacent salon at the edges of the scored world. The two ends of MAP01 are 7,488 Doom units apart. One camera places their splat models together at the threshold, including the 40-unit difference in landing height. The competition server supplies the passenger’s position on both sides through the same bridge connection.
 
-The carver builds 36,850 Gaussians for the Gilt Stair and 167,185 for the Moon Deck. It shapes the original pilot-glass triptych into a fanlight, lays out the floor runners and railings, and wraps an original painted riverbank around the far deck. Both SPZ files together are 785,783 bytes. The browser loads the bundled renderer and models on approach or when the route is selected. It tries WebGPU and WebGL2 and checks for a painted frame before displaying the layer. A dedicated worker handles rendering on browsers with transferable canvases. Doom supplies the people, coins and hand, and draws the stair when graphics acceleration is unavailable. [Scene source](lantern/carve.py) · [River artwork](lantern/river.webp) · [Gaussian Splat Lite 1.11.1](https://github.com/WilliamLiu-1997/Gaussian-Splat-Lite/tree/v1.11.1) · [Portal demonstration](https://x.com/oliviscusAI/status/2130869655363538947)
+The carver builds 36,850 Gaussians for the Gilt Stair and 111,142 for the Moon Deck. It shapes the original pilot-glass triptych into a fanlight, lays out the floor runners and railings, and wraps an original painted riverbank around the far deck. Both SPZ files together are 688,192 bytes. The browser loads the bundled renderer and models on approach or when the route is selected. It tries WebGPU and WebGL2 and checks for a painted frame before displaying the layer. A dedicated worker handles rendering on browsers with transferable canvases. Doom supplies the people, coins and hand, and draws the stair when graphics acceleration is unavailable. [Scene source](lantern/carve.py) · [River artwork](lantern/river.webp) · [Gaussian Splat Lite 1.11.1](https://github.com/WilliamLiu-1997/Gaussian-Splat-Lite/tree/v1.11.1) · [Portal demonstration](https://x.com/oliviscusAI/status/2130869655363538947)
 
 Rebuild the shipped assets with `doom/lantern/build.sh` using Node.js, Python 3 and ImageMagick 7. The browser check boards through the stock bridge, samples pixels on each side, opens the automap and walks back to the original salon. It accepts `webgpu`, `webgl2` and `classic` as its second argument. [Browser check](../checks/lantern.mjs) · [Renderer notices](../web/lantern/splat-NOTICE.txt)
 
 ## The table worlds
 
-Three brass arches open off the gaming rotunda. Through the first is Crown Keep, with an emerald Hold’em felt between crenellated towers. The Signal Yard flies nine pennants above the stud table. Magnolia branches and frosted glass surround Celeste’s blackjack table in the Winter Garden.
+Approach from any open aisle and the Doom floor fades into a pavilion around its actual felt. The river bluff behind Crown Keep, the rain-lit semaphore yard and the Winter Garden’s glasshouse each have a painted horizon. The towers, lanterns, walnut rails, chairs and magnolias sit at separate depths. Turn back from the far chair for a view across the Mississippi.
 
-| A hand at Crown Keep | The Signal Yard's return portal | Celeste’s Winter Garden |
+| Hold’em at Crown Keep | Stud in the Signal Yard | Celeste’s Winter Garden |
 | --- | --- | --- |
-| ![A seated passenger playing Hold’em in the keep](proof/tables-keep.jpg) | ![Looking back over the stud table toward the promenade arch](proof/tables-portal.jpg) | ![The blackjack table between flowering magnolias](proof/tables-garden.jpg) |
+| ![A seated passenger playing Hold’em](proof/tables-keep.jpg) | ![Semaphore lights behind the stud table](proof/tables-yard.jpg) | ![The blackjack table beneath the magnolias](proof/tables-garden.jpg) |
 
-Walk through an arch or use **Passage register → Walk to** your table. **WASD** and the touch arrows work inside. Walk around the felt yourself or select **Opposite chair** to take the aisle. **E** beside either chair seats you facing the dealer or the return door. Stand up after a hand and walk back through the arch, or choose **Return through portal** for a guided walk.
+Walk with **WASD** or the touch arrows. **Opposite chair** guides you around the table. **E** sits down. Stand after a hand and walk back into the promenade in any open direction. The server deals and settles each hand over the existing connection. [Walkthrough](proof/table-walk.gif) · [Browser check](../checks/table-worlds.mjs)
 
-Each model occupies its table’s actual floor coordinates. The opening frames a live view of the other side. The browser loads one table model on approach (190–206 kB compressed). The game server deals the hand and settles the play chips through the existing connection. Classic Doom serves the same walk, chairs and game on browsers without accelerated splats. [Model source](lantern/tables.py) · [Browser round-trip check](../checks/table-worlds.mjs)
+One graphics context serves the pavilions and both stair landings. The renderer keeps the three most recently visited places and draws the current place. The scene carver merges low-contrast patches of sky and water and preserves smaller splats along edges. On a 960 × 600 Chromium SwiftShader/WebGL2 run using identical models, median time to a verified painted frame on three return visits fell from 1,068 ms to 215 ms. [Scene carver](lantern/tables.py) · [Scenery atlas](lantern/table-vistas.webp)
+
+<details>
+<summary>Scenery art direction</summary>
+
+The built-in image generator painted a three-strip scenic atlas from this brief. An amber sandstone keep and aqueduct rise above the broad Mississippi at copper dusk. The waterfront signal yard catches coral lamps and indigo semaphore arms in wet cobbles. Beyond a moonlit Victorian glasshouse, a winter magnolia and stone fountain reflect pearl light against malachite leaves. The carver projects each landscape onto a curved bank and joins it to the return view of the river.
+
+</details>
+
+## The Build-engine Hellboat
+
+Walk up to the brass gauge board on the starboard side of the paddlewheel gallery. The passage register also has walking directions. JFBuild’s original sector renderer runs in WebAssembly. The native v7 board contains the 583 sectors of MAP01, linked walls, ceiling and floor heights, and the packet’s indexed materials. The promenade supplies passenger motion and live game objects in both views. The renderer loads on approach. Return from the register at any point.
+
+![The paddlewheel gallery in JFBuild](proof/build-gallery.jpg)
+
+Rebuild the renderer with Emscripten 3.1.6 and `doom/build-engine/build.sh`. Run `python3 doom/build-engine/convert.py` to pack the checked-in WAD and Freedoom materials into a Build group. The group contains the map, tile library and palette. The engine ships under Ken Silverman’s terms for free Internet distribution. [JFBuild source](https://github.com/jonof/jfbuild/tree/6400c341be24e227dfffd0fa6b32ddcf3c6f22ff) · [Build license](../web/build-engine/BUILDLIC.TXT) · [Map converter](build-engine/convert.py) · [Browser walkthrough](../checks/build-deck.mjs)
 
 ## The browser engine
 

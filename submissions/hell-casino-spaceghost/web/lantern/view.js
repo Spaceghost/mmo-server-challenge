@@ -1,67 +1,70 @@
-// Keep GPU sorting and shader compilation off the thread that services the game socket and input.
-function offscreen(canvas, gpu, initialPose, lost, place) {
-  return new Promise((resolve, reject) => {
-    const output = canvas.transferControlToOffscreen();
-    const worker = new Worker(new URL("./worker.js", import.meta.url), {
-      type: "module",
+// Compile shaders and sort splats off the socket and input thread when available.
+function initialPose(place) {
+  const stairs = place === "lantern";
+  return [0, stairs ? 3540 : -205, stairs ? 65 : 43, 0,
+    innerWidth, innerHeight, devicePixelRatio || 1];
+}
+
+async function offscreen(canvas, gpu, lost, place) {
+  const output = canvas.transferControlToOffscreen();
+  const worker = new Worker(new URL("./worker.js", import.meta.url), { type: "module" });
+  let resolveSelection, rejectSelection, busy = false, latest;
+  function dispose() {
+    worker.terminate();
+    canvas.remove();
+  }
+  function draw(...pose) {
+    if (resolveSelection) return;
+    if (busy) {
+      latest = pose;
+      return;
+    }
+    busy = true;
+    worker.postMessage({ pose });
+  }
+  function select(key, first = false) {
+    latest = null;
+    return new Promise((resolve, reject) => {
+      resolveSelection = resolve;
+      rejectSelection = reject;
+      const message = { place: key, pose: initialPose(key) };
+      if (first) Object.assign(message, { canvas: output, gpu });
+      worker.postMessage(message, first ? [output] : []);
     });
-    let ready = false,
-      busy = false,
-      latest;
-    function dispose() {
-      worker.terminate();
-      canvas.remove();
-    }
-    function fail(error) {
-      dispose();
-      if (ready) lost();
-      else reject(error);
-    }
-    function draw(...pose) {
-      if (busy) {
-        latest = pose;
-        return;
+  }
+  function fatal(error) {
+    rejectSelection?.(error);
+    lost();
+  }
+  worker.onerror = (e) => fatal(Error(e.message || "Renderer worker failed"));
+  worker.onmessage = ({ data }) => {
+    if (data.backend) {
+      resolveSelection(data.backend);
+      resolveSelection = rejectSelection = null;
+    } else if (data.painted) {
+      busy = false;
+      if (latest && !resolveSelection) {
+        const pose = latest;
+        latest = null;
+        draw(...pose);
       }
-      busy = true;
-      worker.postMessage({ pose });
-    }
-    worker.onerror = (event) =>
-      fail(Error(event.message || "Renderer worker could not start"));
-    worker.onmessage = ({ data }) => {
-      if (data.backend) {
-        ready = true;
-        resolve({ canvas, backend: data.backend, draw, dispose });
-      } else if (data.painted) {
-        busy = false;
-        if (latest) {
-          const pose = latest;
-          latest = null;
-          draw(...pose);
-        }
-      } else {
-        fail(Error(data.error || "Graphics context lost"));
-      }
-    };
-    worker.postMessage({ canvas: output, gpu, pose: initialPose, place }, [output]);
-  });
+    } else if (data.error && rejectSelection) {
+      rejectSelection(Error(data.error));
+      resolveSelection = rejectSelection = null;
+    } else fatal(Error(data.error || "Graphics context lost"));
+  };
+  try {
+    const backend = await select(place, true);
+    return { canvas, backend, draw, select, dispose };
+  } catch (error) {
+    dispose();
+    throw error;
+  }
 }
 
 export async function openLantern(lost, place = "lantern") {
-  const threaded =
-    !!HTMLCanvasElement.prototype.transferControlToOffscreen &&
-    typeof Worker !== "undefined";
-  const initialPose = [
-    0,
-    place === "lantern" ? 3540 : -205,
-    place === "lantern" ? 65 : 43,
-    0,
-    innerWidth,
-    innerHeight,
-    devicePixelRatio || 1,
-  ];
-  const nativeGPU = !!(
-    navigator.gpu && (await navigator.gpu.requestAdapter().catch(() => null))
-  );
+  const threaded = !!HTMLCanvasElement.prototype.transferControlToOffscreen && typeof Worker !== "undefined";
+  const nativeGPU = !!(navigator.gpu && (await navigator.gpu.requestAdapter().catch(() => null)));
   let failure;
   for (const inWorker of threaded ? [true, false] : [false]) {
     for (const gpu of nativeGPU ? [true, false] : [false]) {
@@ -69,22 +72,19 @@ export async function openLantern(lost, place = "lantern") {
       canvas.setAttribute("aria-hidden", "true");
       canvas.className = "lantern-glass";
       try {
-        if (inWorker) return await offscreen(canvas, gpu, initialPose, lost, place);
+        if (inWorker) return await offscreen(canvas, gpu, lost, place);
         const { landing } = await import("./paint.js");
-        const view = await landing(canvas, gpu, lost, place);
+        const view = await landing(canvas, gpu, lost);
+        const select = (key) => view.select(key, initialPose(key));
         try {
-          await view.prime(initialPose);
+          await select(place);
         } catch (error) {
           view.dispose();
           throw error;
         }
         return {
-          canvas,
-          ...view,
-          dispose() {
-            view.dispose();
-            canvas.remove();
-          },
+          canvas, backend: view.backend, draw: view.draw, select,
+          dispose() { view.dispose(); canvas.remove(); },
         };
       } catch (error) {
         failure = error;

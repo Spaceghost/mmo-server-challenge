@@ -1,4 +1,4 @@
-// Walk the real floor, buy a hand at each table, stand up and cross the return portal.
+// Walk the real floor, buy a hand at each table, stand up and return across the open floor.
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 const { chromium } = await import(
@@ -32,6 +32,7 @@ const sockets = [],
 page.on("websocket", (socket) => sockets.push(new URL(socket.url()).pathname));
 page.on("pageerror", (e) => faults.push(e.message));
 await page.addInitScript(() => {
+  document.addEventListener("world:heading", ({ detail }) => { window.tableYaw = detail.yaw; });
   document.addEventListener("world:floor", ({ detail }) => {
     if (!detail.self) return;
     const pos = detail.project(detail.self, detail.self);
@@ -92,6 +93,14 @@ try {
   );
   if (photos) await mkdir(photos, { recursive: true });
   const start = await page.evaluate(() => window.tablePose);
+  // The spawn faces north between the poker tables. Walk sideways through
+  // the open aisle, well away from the old south doorway, then walk back.
+  if (Math.abs(start.x) < 55 && Math.abs(start.y + 165) < 55) {
+    await cross("a", () => document.querySelector("#scene").dataset.tableWorld === "crown-keep");
+    assert(Math.abs((await page.evaluate(() => window.tablePose.y)) + 165) < 60);
+    await painted();
+    await cross("d", () => !document.querySelector("#scene").dataset.tableWorld);
+  }
   const rooms = [
     ["Hold’em Keep", "crown-keep"],
     ["Five-Card Front", "signal-yard"],
@@ -112,18 +121,6 @@ try {
       key,
     );
     await cross("a", (x) => window.tablePose.x <= x + 6, entrance.x);
-    if (key === "winter-garden") {
-      await page.keyboard.down("d");
-      try {
-        await page.waitForTimeout(700);
-      } finally {
-        await page.keyboard.up("d");
-      }
-      assert.equal(
-        await page.locator("#scene").getAttribute("data-table-world"),
-        key,
-      );
-    }
     if (await page.locator("#walkChair").isVisible())
       await page.locator("#walkChair").click();
     await page.locator("#sit:visible").waitFor();
@@ -168,8 +165,6 @@ try {
           !document.querySelector("#scene").dataset.tableWorld &&
           window.tablePose.y < -276,
       );
-      if (mode !== "classic")
-        await page.waitForFunction(() => document.querySelector(".lantern-glass:not([hidden])")?.style.clipPath.startsWith("polygon"));
       await cross(
         "w",
         (k) => document.querySelector("#scene").dataset.tableWorld === k,
@@ -178,19 +173,6 @@ try {
     }
     if (key === "signal-yard") {
       await page.locator("#doorMark:visible").waitFor();
-      if (mode !== "classic") {
-        // The model leaves the arch open so the stock Doom frame shows through.
-        await page.waitForFunction(() => {
-          const c = document.querySelector(".lantern-glass:not([hidden])");
-          if (!c) return false;
-          const ctx = new OffscreenCanvas(64,40).getContext("2d");
-          ctx.drawImage(c,0,0,64,40);
-          const rgba = ctx.getImageData(12,12,40,12).data;
-          let open = 0;
-          for (let i=3; i<rgba.length; i+=4) if (rgba[i]<96) open++;
-          return open >= 3 && open < 360;
-        }, null, { polling: 150, timeout: 12000 });
-      }
       await photograph("return-portal");
       await page.locator("#doorMark").click();
     } else await page.locator("#returnPortal").click();

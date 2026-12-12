@@ -92,7 +92,7 @@
         >
           <h2 id="guideTitle">Read This!</h2>
           <p>
-            Walk with <kbd>WASD</kbd> or the arrows. Drag to look, or turn with
+            Walk with <kbd>WASD</kbd> or the arrows. Click the scene for mouse look, press Escape to release, or drag on touch. Turn with
             <kbd>Q</kbd> and <kbd>X</kbd>.
           </p>
           <p>
@@ -153,6 +153,7 @@
         </button>
         <button class="pin door-pin" id="nextDoor">Next salon</button
         ><button class="pin door-pin" id="mirrorDoor">Mirror passage</button>
+        <button class="pin door-pin" id="buildMark">Build-engine Hellboat</button>
         <button class="pin door-pin" id="doorMark" hidden>Promenade ↗</button>
         <button class="pin table-pin" id="chairMark" hidden>Opposite chair</button>
         <button id="bell" class="pin bell-pin" aria-label="Ring the comp bell">
@@ -168,7 +169,7 @@
       </div>
       <nav id="tableDoors" aria-label="Table world" hidden>
         <button id="walkChair" type="button">Walk to the chair</button>
-        <button id="returnPortal" type="button">Return through portal</button>
+        <button id="returnPortal" type="button">Walk back to promenade</button>
       </nav>
       <div class="notices" aria-live="polite">
         <p id="feedback"></p>
@@ -279,7 +280,8 @@
         <p id="revueInvitation">Four acts call a packet boat that sank before you were born. Visit in any order. Trade tips with a partner at a stop to play a duet.</p>
         <div id="revueRoutes" class="destinations"></div>
         <h3>On this deck</h3>
-        <div class="destinations"><button type="button" id="lanternRoute">Walk to the Lantern Glass</button></div>
+        <div class="destinations"><button type="button" id="lanternRoute">Walk to the Lantern Glass</button>
+          <button type="button" id="buildRoute">Walk to the Build-engine Hellboat</button></div>
         <div id="deckRoutes" class="destinations"></div>
         <div class="destinations">
           <button type="button" id="cartRoute" hidden>Walk to the chip cart</button>
@@ -350,11 +352,12 @@
         </div>
         <p>
           Walk the promenade with WASD, the arrow keys, or the on-screen arrows.
-          Turn with Q and X or drag. Welcome aboard, darlin’. The steward keeps
-          your room after sunrise. A table sign guides you through its arch.
+          Click the scene for mouse look and press Escape to release. On touch, drag to turn.
+          Q and X also turn. Approach any game table to enter its world.
           Walk around the felt, press E beside a chair to sit, and stand up to
-          explore again. Walk back under the arch or choose Return through portal.
-          Hold’em and stud cost 25 play chips.
+          explore again. Walk away in any open direction to return to the promenade.
+          Hold’em and stud cost 25 play chips. Approach the starboard gauge board in the paddlewheel gallery to explore
+          the Hellboat in the Build engine. The passage register can guide you there or switch you back.
         </p>
         <h3>The Widow’s Twenty-One</h3>
         <p>

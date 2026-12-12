@@ -29,7 +29,7 @@ async function openBackend(canvas, gpu, lost) {
   }
 }
 
-export async function landing(canvas, gpu, lost, place) {
+export async function landing(canvas, gpu, lost) {
   let software = false;
   if (gpu) {
     const adapter = await navigator.gpu?.requestAdapter();
@@ -53,10 +53,12 @@ export async function landing(canvas, gpu, lost, place) {
     0.03,
     60,
   );
-  const clouds = [];
+  const sets = new Map();
+  let active, stairs;
   let painter;
   function dispose() {
-    for (const cloud of clouds) cloud.dispose();
+    for (const clouds of sets.values()) for (const cloud of clouds) cloud.dispose();
+    sets.clear();
     painter?.dispose();
     renderer.dispose();
   }
@@ -70,18 +72,6 @@ export async function landing(canvas, gpu, lost, place) {
       },
     });
     scene.add(painter);
-    const stairs = place === "lantern";
-    for (const name of stairs ? ["gilt-stair.spz", "moon-deck.spz"] : [place + ".spz"]) {
-      const mesh = new SplatMesh({
-        url: new URL(name, import.meta.url).href,
-        editable: false,
-        raycastable: false,
-        maxSh: 0,
-      });
-      scene.add(mesh);
-      clouds.push(mesh);
-    }
-    await Promise.all(clouds.map((mesh) => mesh.initialized));
     let priorWidth = 0,
       priorHeight = 0;
     let oldX, oldY, oldEye, oldYaw;
@@ -148,9 +138,49 @@ export async function landing(canvas, gpu, lost, place) {
       }
       throw Error("The landing renderer produced an empty frame");
     }
+    async function select(place, pose) {
+      if (place === active) return;
+      let clouds = sets.get(place);
+      if (!clouds) {
+        const files = place === "lantern" ? ["gilt-stair", "moon-deck"] : [place];
+        clouds = files.map((name) => new SplatMesh({
+          url: new URL(name + ".spz", import.meta.url).href,
+          editable: false, raycastable: false, maxSh: 0,
+        }));
+        try {
+          await Promise.all(clouds.map((mesh) => mesh.initialized));
+        } catch (error) {
+          for (const mesh of clouds) mesh.dispose();
+          throw error;
+        }
+      }
+      sets.delete(place);
+      sets.set(place, clouds);
+      if (active) scene.remove(...sets.get(active));
+      painter.clearSplats();
+      scene.add(...clouds);
+      active = place;
+      stairs = place === "lantern";
+      dirty = true;
+      try {
+        await prime(pose);
+      } catch (error) {
+        scene.remove(...clouds);
+        for (const mesh of clouds) mesh.dispose();
+        sets.delete(place);
+        active = null;
+        throw error;
+      }
+      // Keep the three most recently visited places. Only the current set is drawn.
+      if (sets.size > 3) {
+        const oldest = sets.keys().next().value;
+        for (const mesh of sets.get(oldest)) mesh.dispose();
+        sets.delete(oldest);
+      }
+    }
     return {
       draw,
-      prime,
+      select,
       dispose,
       backend: renderer.backend?.isWebGPUBackend ? "webgpu" : "webgl2",
     };

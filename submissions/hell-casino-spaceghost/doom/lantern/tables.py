@@ -2,7 +2,7 @@
 import math
 import subprocess
 
-from carve import Cloud, HERE, OUT, GILT, CREAM, blend, curve, lamp, shade
+from carve import Cloud, HERE, GILT, CREAM, blend, curve, lamp, panorama, shade
 
 
 ROOMS = [
@@ -18,31 +18,28 @@ def ring(c, x, h, z, rx, rz, thickness, color):
               for i in range(81)], thickness, color)
 
 
-def mural(c, path, width, height, bottom, z):
-    w, h = 208, 94
-    rgb = subprocess.check_output(["magick", str(path), "-resize", f"{w}x{h}^",
-                                   "-gravity", "center", "-extent", f"{w}x{h}", "-depth", "8", "rgb:-"])
-    for j in range(h):
-        for i in range(w):
-            p = 3 * (j*w+i)
-            c.dot(((i+.5-w/2)*width/w, bottom+(h-j-.5)*height/h, z),
-                  (.85*width/w, .85*height/h, .8), rgb[p:p+3])
-
-
-def doorway(c, width, panel, metal):
-    for side in (-1, 1):
-        x = -width if side < 0 else 54
-        c.tile((x, 0, SOUTH), (width-54, 0, 0), (0, CEILING, 0), 6, panel)
-        c.rod((54*side, 0, SOUTH), (54*side, 70, SOUTH), 3, metal)
-        for h in (7, 15, 61, 112):
-            c.rod((side*58, h, SOUTH+2), (side*(width-2), h, SOUTH+2), 1.4, metal)
-        lamp(c, side*69, 60, SOUTH+7, False)
-    for x in range(-54, 54, 3):
-        ceiling = 70 + 31*math.sqrt(max(0, 1-((x+1.5)/54)**2))
-        c.tile((x, ceiling, SOUTH), (3, 0, 0), (0, CEILING-ceiling, 0), 4, panel)
-    curve(c, [(54*math.cos(i*math.pi/48), 70+31*math.sin(i*math.pi/48), SOUTH)
-              for i in range(49)], 3, metal)
-    c.rod((-54, 1, SOUTH), (54, 1, SOUTH), 1.8, metal)
+def vista(c, kind):
+    # Three separately painted landscapes share one source atlas. The distant
+    # cyclorama moves behind the freestanding tracery, plants and lanterns.
+    w, h = 432, 144
+    rgb = subprocess.check_output(["magick", str(HERE/"table-vistas.webp"),
+        "-crop", f"1152x384+0+{kind*384}", "+repage", "-resize", f"{w}x{h}!",
+        "-depth", "8", "rgb:-"])
+    panorama(c, rgb, w, h, 550, 180, 0, 87, 3.1)
+    # Looking back from the other chair, the packet is moored on the Mississippi.
+    # Match the riverbank to the near landscape at the two side windows.
+    bw, bh = w//2, h//2
+    bank = bytearray(subprocess.check_output(["magick", str(HERE/"river.webp"),
+        "-resize", f"{bw}x{bh}!", "-depth", "8", "rgb:-"]))
+    tint = ((1.06,.84,.67),(.84,.86,1.03),(.80,1.02,.91))[kind]
+    for j in range(bh):
+        for i in range(bw):
+            k = 3*(j*bw+i)
+            edge = min(1, min(i,bw-1-i)/14)
+            fore = 3*(j*2*w+(w-1 if i < bw//2 else 0))
+            for n in range(3):
+                bank[k+n] = min(255,round(rgb[fore+n]*(1-edge)+bank[k+n]*tint[n]*edge))
+    panorama(c, bank, bw, bh, 550, 180, 0, 87, 6.2, math.pi)
 
 
 def hall(c, kind, width, felt, panel, metal):
@@ -54,54 +51,38 @@ def hall(c, kind, width, felt, panel, metal):
             field = (82, 69, 64) if iz%2 else (98, 79, 68)
         else:
             field = (104, 126, 112) if (ix+iz)%2 else (68, 88, 84)
-        return shade(field, c.rng.uniform(.86, 1.1))
+        # Contact shadows keep the rail, chairs and columns grounded as the eye moves.
+        rx, rz = (100, 66) if kind == 2 else (161, 88)
+        shade_factor = 1 - .39*math.exp(-((x/rx)**4 + (z/rz)**4))
+        shade_factor -= .20*math.exp(-(x/22)**2) * math.exp(-((abs(z)-138)/17)**2)
+        return shade(field, shade_factor*c.rng.uniform(.93, 1.04))
     c.tile((-width, 0, SOUTH), (width*2, 0, 0), (0, 0, NORTH-SOUTH), 6, pavement)
     for x in (-48, 48):
         c.rod((x, 1, SOUTH), (x, 1, -150), 1.1, metal)
     c.tile((-width, CEILING, SOUTH), (width*2, 0, 0), (0, 0, NORTH-SOUTH), 9,
            lambda x,h,z: shade(panel, .75+.25*math.cos(x*.031)*math.sin(z*.057)))
-    c.tile((-width, 0, NORTH), (width*2, 0, 0), (0, CEILING, 0), 4,
-           lambda x,h,z: shade(panel, .85+.09*math.sin(x*.35+math.sin(h*.11))
-                               +.12*math.cos(h*.045)+c.rng.uniform(-.07,.07)))
-    for h, thickness in ((9,1.4),(17,1.1),(35,2.4),(143,2.5),(150,1.1)):
-        c.rod((-width,h,NORTH-2),(width,h,NORTH-2),thickness,metal)
-    # A recessed, gilt-framed painting spans the gallery behind the dealer.
-    frame = (111,151,98)[kind]
-    for side in (-1,1):
-        for rim, radius, color in ((2,2.7,shade(panel,.55)),(5,1.7,metal),(8,.8,CREAM)):
-            x=side*(frame+rim)
-            c.rod((x,35-rim/3,NORTH-4), (x,141+rim/3,NORTH-4),radius,color)
-    for h in (36,141):
-        c.rod((-frame-5,h,NORTH-4),(frame+5,h,NORTH-4),2.2,metal)
-    for x in range(-width+14,width-12,22):
-        c.rod((x,17,NORTH-4),(x+11,27,NORTH-4),.9,metal)
-        c.rod((x+11,27,NORTH-4),(x+22,17,NORTH-4),.9,metal)
-    doorway(c, width, panel, metal)
+    vista(c, kind)
+    # A freestanding pavilion reads as part of the gaming floor from every aisle.
+    # Leave its perimeter open at eye level for the approach and retreat on foot.
     for side in (-1, 1):
-        x = side*width
-        def wall(x, h, z):
-            if h < 42:
-                return shade(panel, c.rng.uniform(.64, 1.0))
-            if kind == 2:
-                return blend((36, 70, 66), (101, 150, 133), .4+.3*math.cos(z*.058-h*.033))
-            if kind == 0:
-                joint = int((z+int(h/18)%2*15)/32)
-                return shade(panel, .90+.14*math.sin(joint*7+int(h/18)*2))
-            return shade(panel, 1+.17*math.sin(z*.21))
-        c.tile((x, 0, SOUTH), (0, 0, NORTH-SOUTH), (0, CEILING, 0), 6, wall)
-        for h in (6, 40, 46, 122):
-            c.rod((x-side*2, h, SOUTH), (x-side*2, h, NORTH), 1.7, metal)
-        for z in range(-224, 210, 74):
-            x0 = side*(width-4)
-            c.rod((x0, 0, z), (x0, 139, z), 4.6 if kind==0 else 2.6, metal)
-            c.rod((x0, 136, z), (side*(width-45), 159, z), 2.6, metal)
-            if kind == 2:
-                c.rod((x0, 48, z), (x0, 117, z+68), 1.1, metal)
-                c.rod((x0, 117, z), (x0, 48, z+68), 1.1, metal)
-            if kind == 0:
-                c.dot((x0, 133, z), (9, 3, 8), metal)
-            if z % 148 == 72:
-                lamp(c, side*(width-13), 65, z, kind==2)
+        x = side*(width-4)
+        for z in (-220, -77, 74, 205):
+            c.rod((x, 1, z), (x, 143, z), 3.4, shade(panel, .78))
+            for dx in (-3, 3):
+                c.rod((x+dx, 9, z), (x+dx, 136, z), .85, metal)
+            for h, r in ((3,7), (10,5), (132,6), (142,8)):
+                c.dot((x,h,z),(r,1.4,r),metal)
+            curve(c, [(x,122,z), (x-side*5,136,z), (x-side*19,145,z),
+                      (x-side*32,149,z)], 1.4, metal)
+            if z in (-77, 205):
+                lamp(c, x-side*7, 111, z, kind==2)
+        c.rod((x, 144, SOUTH), (x, 144, NORTH), 2, metal)
+    # The pietra-dura compass marks the promenade side of the floor.
+    for side in (-1,1):
+        for i in range(5):
+            z = SOUTH+18+i*13
+            curve(c, [(side*10,1.7,z), (side*15,1.7,z+5),
+                      (side*10,1.7,z+9)], .62, metal)
     for x in (-width+10, -width/2, 0, width/2, width-10):
         c.rod((x, 157, SOUTH), (x, 157, NORTH), 2.7, metal)
     for z in (-200,-78,56,170):
@@ -119,10 +100,20 @@ def chairs_and_felt(c, kind, felt, metal):
         for x in range(-rx, rx+1, 2):
             r = (x/rx)**2+(z/rz)**2
             if r <= 1:
-                color = wood if r > .9 else shade(felt, c.rng.uniform(.85, 1.13))
-                c.dot((x, 26, z), (1.65, 1.4, 1.65), color)
-    for h in (21, 24, 27):
-        ring(c, 0, h, 0, rx, rz, 2.5, wood if h==24 else metal)
+                light = .88 + .20*math.exp(-((x+rx*.32)/(rx*.6))**2 - ((z+12)/rz)**2)
+                color = wood if r > .9 else shade(felt, light*c.rng.uniform(.94, 1.05))
+                c.dot((x, 26, z), (1.42, .46, 1.42), color)
+    # Dark walnut between the bright beads gives the near rail a defined lip.
+    for i in range(224):
+        a = i*math.tau/224
+        x, z = rx*math.cos(a), rz*math.sin(a)
+        for h in (19,21,23,25):
+            grain = .9 + .14*math.sin(i*.27+h*.8) + .12*math.cos(a+.7)
+            c.dot((x,h,z),(2.2,1.3,2.2),shade(wood,grain))
+        if i%8 == 0:
+            c.dot((x*1.015,22,z*1.015),(1.1,1.3,1.1),metal)
+    for h, radius, color in ((18,1.1,metal),(24,1.3,wood),(26.5,1.15,metal)):
+        ring(c, 0, h, 0, rx, rz, radius, color)
     ring(c, 0, 27, 0, rx*.86, rz*.86, .8, metal)
     for side in (-1,1):
         for x in range(-rx+19,rx-18,11):
@@ -169,8 +160,7 @@ def chairs_and_felt(c, kind, felt, metal):
 
 
 def crown(c, metal):
-    # Twin crenellated towers frame the original riverboat painting.
-    mural(c, OUT.parent/"art/river-packet.webp", 221, 101, 40, NORTH-2)
+    # Twin crenellated towers rise in front of the river bluff.
     for x in (-145,145):
         for z in (85, 196):
             for h in range(3, 100, 6):
@@ -178,7 +168,9 @@ def crown(c, metal):
                     a=(i+(h//6%2)*.5)*math.tau/26
                     c.dot((x+15*math.cos(a), h, z+15*math.sin(a)), (2.4,3.9,2.4),
                           shade((153,124+h//7,90), .85+.23*math.cos(a-.5)+c.rng.uniform(-.08,.08)))
-            ring(c, x, 102, z, 18, 18, 3.8, metal)
+            for h in (9, 37, 73, 99):
+                ring(c, x, h, z, 15.5, 15.5, .8, shade(metal, .72))
+            ring(c, x, 102, z, 18, 18, 2.1, metal)
             c.tile((x-2.5,54,z-15.4),(5,0,0),(0,20,0),1.6,(43,38,35))
             for i in range(8):
                 a = i*math.tau/8
@@ -191,7 +183,6 @@ def crown(c, metal):
 
 
 def signals(c, metal):
-    mural(c, HERE/"river.webp", 301, 104, 38, NORTH-2)
     for x in (-155, 155):
         for dx in (-9, 9):
             c.rod((x+dx, 0, 190), (x+dx, 151, 190), 3, metal)
@@ -213,9 +204,11 @@ def signals(c, metal):
 
 
 def garden(c, metal):
-    mural(c, OUT.parent/"art/widows-table.webp", 195, 99, 38, NORTH-2)
-    for x in (-103, 103):
-        c.rod((x,33,NORTH-5), (x,142,NORTH-5), 2.5, metal)
+    for side in (-1, 1):
+        # Fine greenhouse ribs catch the moon above the open magnolia walk.
+        for z in (-95,60,184):
+            curve(c,[(side*(183-96*math.sin(i*math.pi/40)),97+60*math.sin(i*math.pi/40),z)
+                     for i in range(21)],1.2,metal)
     for side in (-1,1):
         for z in (-150,-30,91,177):
             x = side*(146+c.rng.uniform(-7,7))

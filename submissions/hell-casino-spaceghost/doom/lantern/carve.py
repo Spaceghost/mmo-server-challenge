@@ -91,7 +91,10 @@ def stair(cloud, north):
         def parquet(x, h, s):
             board = math.floor((x + (int(abs(s)/32) % 2)*32) / 64)
             grain = .92 + .12*math.cos(x*.12 + s*.017) + .06*math.sin(board*13 + d)
-            return shade(wood, grain * cloud.rng.uniform(.88, 1.1))
+            # Warm chandelier pools and blue window light follow the actual fixtures.
+            light = .77 + .25*math.exp(-((abs(x)-110)/80)**2)
+            light += .18*math.cos((abs(s)-144)*math.tau/192) if north else .16*abs(x)/224
+            return shade(wood, grain * light * cloud.rng.uniform(.93, 1.05))
         cloud.tile((-224, y, z), (448, 0, 0), (0, 0, sign*32), 9, parquet)
         def damask(x, h, s):
             thread = min((x+s)%36, (x-s)%36)
@@ -233,6 +236,26 @@ def warm_landing():
     c.write("gilt-stair")
 
 
+def panorama(c, rgb, width, height, radius, arc, center_z, horizon, pitch, yaw=0):
+    """Spend small Gaussians on edges. Quiet 2x2 areas share a single ellipse."""
+    angle_step = math.radians(arc) / width
+    def sample(i, j, span, color):
+        a = yaw + (i + span/2 - width/2) * angle_step
+        c.dot((radius*math.sin(a), horizon + (height*.54-j-span/2)*pitch,
+               center_z + radius*math.cos(a)),
+              (radius*angle_step*.76*span, pitch*.76*span, .75), color,
+              quat=(0, -math.sin(a/2), 0))
+    for j in range(0, height, 2):
+        for i in range(0, width, 2):
+            offsets = [3*((j+dy)*width+i+dx) for dy in (0,1) for dx in (0,1)]
+            pixels = [rgb[o:o+3] for o in offsets]
+            if all(max(channel)-min(channel) <= 13 for channel in zip(*pixels)):
+                sample(i, j, 2, [sum(channel)/4 for channel in zip(*pixels)])
+            else:
+                for n, color in enumerate(pixels):
+                    sample(i+n%2, j+n//2, 1, color)
+
+
 def moon_landing():
     c = Cloud(1891)
     stair(c, False)
@@ -255,23 +278,14 @@ def moon_landing():
     width, height, radius = 608, 228, 1040
     rgb = subprocess.check_output(["magick", str(HERE/"river.webp"), "-resize", f"{width}x{height}!",
                                    "-depth", "8", "rgb:-"])
-    for i in range(width):
+    panorama(c, rgb, width, height, radius, 178, 150, 69.5, 3)
+    for i in range(0, width, 3):
         a = (i+.5-width/2) * math.radians(178) / width
-        sine, cosine = math.sin(a), math.cos(a)
-        # Rotate each tangential ellipse to follow the bank.
-        q = (0, -math.sin(a/2), 0)
-        for j in range(height):
-            offset = 3*(j*width+i)
-            c.dot((radius*sine, 68+(height*.54-j)*3., 150+radius*cosine),
-                  (4.3,2.4,.75), rgb[offset:offset+3], quat=q)
-        # Carry the sky to the zenith above the painted horizon. The native
-        # landing has a solid ceiling behind this view into the other salon.
-        if i % 3 == 0:
-            top = rgb[3*i:3*i+3]
-            for row in range(31):
-                h = 68+height*.54*3+row*32
-                c.dot((radius*sine,h,150+radius*cosine), (13,26,1.4),
-                      blend(top, (20,28,47), min(1, row/19)), quat=q)
+        top = rgb[3*i:3*i+3]
+        for row in range(31):
+            h = 68+height*.54*3+row*32
+            c.dot((radius*math.sin(a),h,150+radius*math.cos(a)), (13,26,1.4),
+                  blend(top, (20,28,47), min(1, row/19)), quat=(0,-math.sin(a/2),0))
     for _ in range(850):
         x = c.rng.uniform(-960,960)
         z = c.rng.uniform(300,1100)
