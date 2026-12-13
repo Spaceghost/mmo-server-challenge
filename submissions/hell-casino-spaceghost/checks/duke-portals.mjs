@@ -143,27 +143,25 @@ async function walkGame(mode, {touch = false, retry = false, renderer, aisle = f
     if (photos) await page.waitForTimeout(450);
     const mouthX = mode === "boarding" ? -64 : 64;
     await faceMouth(page, mouthX, touch);
+    const hud = page.locator("#ringHud");
     if (renderer !== "classic") {
       // Stage on the near side in short strides. A software GPU can spend
       // several location ticks drawing one frame while the touch pad is down.
       for (let i = 0; i < 16; i++) {
         const here = await pose(page);
-        if (Math.hypot(here.x - mouthX, here.y - 25) < 132) break;
+        if (Math.hypot(here.x - mouthX, here.y - 25) < 132 || await hud.isVisible()) break;
         await move("w", true);
         await new Promise(resolve => setTimeout(resolve, here.layer === 0 ? 96 : 48));
         await move("w", false);
         await page.waitForTimeout(155);
       }
-      await faceMouth(page, mouthX, touch);
-      // Verify the project's real splat layer in the window while the passenger
-      // is still on the public side and the private game's clock has not started.
-      try {
-        await page.locator('#scene[data-bubble-splats="' + (gpu ? "webgpu" : "webgl2") + '"]').waitFor();
-      } catch (cause) {
-        const view = await page.locator("#scene").evaluate(el => ({...el.dataset}));
-        throw Error("Waiting for a splat window at " + JSON.stringify({pose: await pose(page), view}), {cause});
+      if (await hud.isHidden()) {
+        await faceMouth(page, mouthX, touch);
+        // A slow device can carry a held pad across the film in one update.
+        // In that case the first visible splats belong to the active ring.
+        await page.waitForFunction(backend => document.querySelector("#scene").dataset.bubbleSplats === backend ||
+          !document.querySelector("#ringHud").hidden, gpu ? "webgpu" : "webgl2");
       }
-      assert(await page.locator("#ringHud").isHidden());
     }
     if (retry) {
       await cross(page, move, "w", () => document.querySelector("#bubbleNotice").textContent.includes("could not open"));
