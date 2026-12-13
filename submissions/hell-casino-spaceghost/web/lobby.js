@@ -668,8 +668,8 @@ function follow(to, kind, face, after) {
   autoDir = [0, 0];
   navigate();
 }
-export function walkOnDeck(x, z, face) {
-  follow({ x: x * deck.units, y: -z * deck.units }, undefined, face);
+export function walkOnDeck(x, z, face, after) {
+  follow({ x: x * deck.units, y: -z * deck.units }, undefined, face, after);
 }
 export function returnToPromenade(after) {
   if (tableRoom) follow(tableRoom.outside, undefined, Math.PI, after);
@@ -845,6 +845,7 @@ function draw() {
     if (!separate && active && self) writeAddress();
     emit("floorroom", roomInfo);
   }
+  const guided = !!target;
   if (active) navigate();
   const onCasinoFloor = active && !seated && !separate;
   const hideCart = !onCasinoFloor || !cart;
@@ -865,6 +866,7 @@ function draw() {
         " · " + routeSeconds + " s";
   if (progress.textContent !== routeLabel) progress.textContent = routeLabel;
   emit("world:floor", {
+    guided,
     own,
     people,
     self,

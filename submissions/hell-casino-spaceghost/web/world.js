@@ -7,7 +7,7 @@ import { revueScenery } from "./revue-world.js";
 import { separate, tableRoom } from "./lobby.js";
 import { tableRooms, tableSouth, tableNorth, tableDepth, nearestTable, closestChair } from "./table-rooms.js";
 import { hasStair } from "./rooms.js";
-import { buildBoard } from "./layout.js";
+import { buildBoard, dukePortals } from "./layout.js";
 
 const scale = deck.units,
   toRad = Math.PI / 180;
@@ -81,14 +81,20 @@ export async function createWorld(canvas, interact, revue, arena) {
     free = [];
   let duet = null;
   const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
-  const pins = marks
-    .map(([id, tag, h]) => ({
+  const doorPins = dukePortals.map((where) => ({
+    where, h: 100, el: document.querySelector('.duke-pin[data-duke="' + where.portal + '"]'),
+  }));
+  const pins = [
+    ...doorPins,
+    ...marks.map(([id, tag, h]) => ({
       el: document.getElementById(id),
       where: mapPosition(deck.anchors.get(tag)),
       table: tag >= 101 && tag <= 103,
       h,
-    }))
-    .concat({ el: document.getElementById("buildMark"), where: buildBoard, h: 65 }, revue.pins);
+    })),
+    { el: document.getElementById("buildMark"), where: buildBoard, h: 65 },
+    ...revue.pins,
+  ];
   const scenery = revueScenery(deck, revue, point);
   function heading() {
     document.dispatchEvent(
@@ -169,6 +175,12 @@ export async function createWorld(canvas, interact, revue, arena) {
       document.getElementById("feedback").textContent = "JFBuild could not open. The Doom view is available.";
       console.warn("Ring renderer:", error.message);
     });
+  }
+  async function requireBuildRing(ring, spawn) {
+    const native = await loadBuild();
+    const x = ring.x + spawn.x, y = ring.y + spawn.y;
+    const eye = deck.sectorAt(x / scale, -y / scale).floorHeight + 41;
+    if (!native.draw(x, y, eye, 0)) throw Error("JFBuild could not draw this ring.");
   }
   function visitBuild() {
     if (loadingBuild) return;
@@ -436,6 +448,16 @@ export async function createWorld(canvas, interact, revue, arena) {
       return;
     }
     if (seated) return;
+    if (!arena.busy() && !tableRoom) {
+      for (const gate of dukePortals) {
+        const top = point(gate, 104), foot = point(gate, 0);
+        if (top && top.depth < 980 && Math.abs(fx - top.x) < 18 / top.depth &&
+            fy >= top.y && fy <= foot.y && deck.nav.visible(position, gate, false)) {
+          interact("duke", gate.portal);
+          return;
+        }
+      }
+    }
     if (!arena.busy() && scenery.use(fx * 640, fy * 400)) return;
     if (!seated && pointerType === "mouse" && !locked && canvas.requestPointerLock) {
       canvas.requestPointerLock()?.catch(() => {
@@ -719,6 +741,7 @@ export async function createWorld(canvas, interact, revue, arena) {
     const occupied = [];
     for (const pin of pins) {
       const p = point(pin.where, pin.h);
+      const isDoor = !!pin.where.portal;
       const visible =
         !seated &&
         !inMap &&
@@ -731,20 +754,22 @@ export async function createWorld(canvas, interact, revue, arena) {
           { x: pin.where.x, y: pin.where.y - (pin.table ? 132 : 0) },
           false,
         ) &&
-        p.x > 0.09 &&
-        p.x < 0.9 &&
+        p.x > (isDoor ? .03 : .09) &&
+        p.x < (isDoor ? .97 : .9) &&
         p.y > 0.12 &&
         p.y < 0.75 &&
         !occupied.some(
           (q) =>
-            Math.abs(p.x - q.x) * viewWidth < 103 &&
+            Math.abs(p.x - q.x) * viewWidth < (isDoor ? 80 : 103) &&
             Math.abs(p.y - q.y) * viewHeight < 27,
         );
       pin.el.style.visibility = visible ? "visible" : "hidden";
       if (visible) {
         occupied.push(p);
-        pin.el.style.left = p.x * 100 + "%";
-        pin.el.style.top = p.y * 100 + "%";
+        const left = p.x * 100 + "%";
+        pin.el.style.left = isDoor ? "clamp(3.1rem," + left + ",calc(100% - 3.1rem))" : left;
+        const top = p.y * 100 + "%";
+        pin.el.style.top = isDoor ? "max(var(--portal-label-clearance)," + top + ")" : top;
       }
     }
   }
@@ -752,7 +777,7 @@ export async function createWorld(canvas, interact, revue, arena) {
   heading();
   requestAnimationFrame(frame);
   return {
-    prepareRing, get aboardBuild() { return aboardBuild; },
+    prepareRing, requireBuildRing, get aboardBuild() { return aboardBuild; },
     warmLantern,
     buildPassage,
     sync,

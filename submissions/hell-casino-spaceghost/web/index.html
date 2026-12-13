@@ -155,7 +155,7 @@
         <p id="ringTerms" role="status"></p>
         <div id="ringGear"><label class="ring-wide" id="ringEventChoice">Event<select id="ringEvent"><option value="duel">Rival duel</option><option value="boarding">Solo · Boarding Party</option><option value="lantern">Solo · Last Lantern</option></select></label>
           <label>Character<select id="ringSkin"><option>Freedoom Marine</option><option>Packet Marshal</option></select></label>
-          <label>Engine view<select id="ringEngine"><option value="doom">Doom</option><option value="build">JFBuild</option></select></label>
+          <label id="ringEngineChoice">Engine view<select id="ringEngine"><option value="doom">Doom</option><option value="build">JFBuild</option></select></label>
           <label class="ring-wide">Weapon<select id="ringLoadout"></select></label>
           <label class="ring-wide" id="ringBuyIn">Each player puts in<select id="ringStake"><option value="0">Practice · 0 chips</option><option value="1">5 play chips</option><option value="2">25 play chips</option></select></label></div>
         <details hidden id="ringArt"><summary>Use your own monster art</summary>
@@ -190,7 +190,9 @@
         </button>
         <button class="pin door-pin" id="nextDoor">Next salon</button
         ><button class="pin door-pin" id="mirrorDoor">Mirror passage</button>
-        <button class="pin door-pin" id="buildMark">Build-engine Hellboat</button>
+        <button class="pin duke-pin" id="boardingDoor" data-duke="boarding" aria-label="Duke Nukem 3D · Boarding Party"><small>Duke Nukem 3D</small>Boarding Party</button>
+        <button class="pin duke-pin" id="lanternDoor" data-duke="lantern" aria-label="Duke Nukem 3D · Last Lantern"><small>Duke Nukem 3D</small>Last Lantern</button>
+        <button class="pin door-pin" id="buildMark">Duke 3D · Explore the Hellboat</button>
         <button class="pin door-pin" id="doorMark" hidden>Promenade ↗</button>
         <button class="pin table-pin" id="chairMark" hidden>Opposite chair</button>
         <button id="bell" class="pin bell-pin" aria-label="Ring the comp bell">
@@ -198,6 +200,7 @@
         </button>
       </div>
       <div class="top-tools">
+        <button id="dukeShortcut" aria-label="Duke Nukem 3D portals" aria-haspopup="dialog">Duke 3D portals</button>
         <button id="directory" aria-haspopup="dialog">
           <span aria-hidden="true">♧</span> Passage register
           <b id="roomNo" class="sr">1</b></button>
@@ -308,6 +311,14 @@
           <h2>The passage register</h2>
           <button class="close" aria-label="Close directory">×</button>
         </div>
+        <section id="dukeRoutes" aria-labelledby="dukeHeading">
+          <h3 id="dukeHeading">Duke Nukem 3D portals</h3>
+          <div class="duke-routes">
+            <button data-duke="boarding"><span class="portal-print" aria-hidden="true"></span><b>Boarding Party</b><small>Boiler Ring · Three waves</small></button>
+            <button data-duke="lantern"><span class="portal-print" aria-hidden="true"></span><b>Last Lantern</b><small>Moonwake Ring · Survive 60 seconds</small></button>
+          </div>
+        </section>
+        <button type="button" id="buildRoute">Walk to the Build-engine Hellboat</button>
         <div
           id="tableRoutes"
           class="destinations"
@@ -317,8 +328,7 @@
         <p id="revueInvitation">Four acts call a packet boat that sank before you were born. Visit in any order. Trade tips with a partner at a stop to play a duet.</p>
         <div id="revueRoutes" class="destinations"></div>
         <h3>On this deck</h3>
-        <div class="destinations"><button type="button" id="lanternRoute">Walk to the Lantern Glass</button>
-          <button type="button" id="buildRoute">Walk to the Build-engine Hellboat</button></div>
+        <div class="destinations"><button type="button" id="lanternRoute">Walk to the Lantern Glass</button></div>
         <h3>Fighting rings</h3>
         <div class="destinations"><button id="boilerRoute">Walk to the Boiler Ring</button>
           <button id="moonwakeRoute">Walk to the Moonwake Ring</button></div>
@@ -404,6 +414,8 @@
         </p>
         <h3>Meet the crew</h3>
         <p>Press H or tap Talk near a host. You can ask about their berth or use Meet the crew in the passage register for a guided walk. Nell and Ida can take you to a fight card.</p>
+        <h3>Duke Nukem 3D portals</h3>
+        <p>Walk toward a lit arch at boarding or choose Duke 3D portals on the deck. The copper door opens Boarding Party in the Boiler Ring. The blue door opens Last Lantern at Moonwake. Start the solo game from its card. Leaving the game brings you back to your doorway.</p>
         <h3>The fighting rings</h3>
         <p>Walk to either ring through the passage register, or approach it on foot. Two players in the same salon choose the same ring and stake. Each chooses a character, weapon and engine view independently. The winner collects the pot. Ties and unmatched rounds return each stake. Leaving a paired round forfeits. Practice costs zero chips. Either ring also offers two free solo drills with a mixed Doom and Duke cast. Change engine views during a drill, or pause it from the round menu.</p>
         <h3>The Widow’s Twenty-One</h3>

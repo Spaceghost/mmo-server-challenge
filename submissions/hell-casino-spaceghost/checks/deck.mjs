@@ -49,6 +49,15 @@ for (const name of ["HCNAV", "HCPLACES", "HCSTAFF"]) {
 assert.equal(deck.map.name, "MAP01");
 assert(deck.map.subsectors.length > 1);
 assert.equal(deck.sectorAt(deck.spawn.x, deck.spawn.z).tag, 1);
+for (const [mode, type, sprite] of [["boarding", 26, "POL6"], ["lantern", 29, "POL3"]]) {
+  const gate = deck.places.find((p) => p.portal === mode);
+  assert(gate && deck.nav.visible({ x: 0, y: -165 }, gate, false), mode + " visible from boarding");
+  assert(deck.map.things.some((t) => t.type === type && t.x === gate.x && t.y === gate.y), mode);
+  for (const frame of ["A0", "B0"]) {
+    const data = full.getLumpData(full.getLumpByName(sprite + frame));
+    assert.deepEqual([data.getUint16(0, true), data.getUint16(2, true)], [72, 104]);
+  }
+}
 for (const tag of [101, 102, 103, 201, 202, 203]) {
   const p = deck.anchors.get(tag);
   assert(p);

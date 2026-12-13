@@ -4,12 +4,14 @@ import { drills } from "./cast.js";
 import { inPillar } from "./geometry.js";
 import { guns } from "./roster.js";
 import { cue } from "../saloon-sound.js";
+import { deck, dukePortals } from "../layout.js";
 export const rings = [
   { name: "Boiler Ring", key: "boiler-ring", x: -432, y: -2368 },
   { name: "Moonwake Ring", key: "moonwake-ring", x: 1952, y: 2500 },
 ];
 const stakes = [0, 5, 25],
   tau = 2 * Math.PI;
+const doorRadius = 54, doorExitRadius = 70;
 const $ = (id) => document.getElementById(id);
 const bindings = {
   KeyW: 1,
@@ -56,7 +58,7 @@ function readState(b) {
     })),
   };
 }
-export function fightingRings({ send, eligible, floor, hosted, isBuild, prepare, changed }) {
+export function fightingRings({ send, eligible, floor, hosted, isBuild, prepare, requireBuild, walkToPortal, changed }) {
   const bill = $("ringBill"),
     gear = $("ringGear"),
     sign = $("ringSign"),
@@ -90,6 +92,7 @@ export function fightingRings({ send, eligible, floor, hosted, isBuild, prepare,
     action,
     firstFrame = false;
   const held = new Map();
+  let portal = null, lastDoor = null, doorRoom, previousEvent, offer = 0;
   const active = () => phase === 2,
     busy = () => phase === -1 || phase === 1 || active();
 
@@ -107,20 +110,58 @@ export function fightingRings({ send, eligible, floor, hosted, isBuild, prepare,
     if (!bill.open) bill.showModal();
   }
   function card(title, text, enter, leave) {
-    $("ringBillPlace").textContent = rings[site]?.name || "Hellboat";
+    const portalEntry = !!portal && action === "join";
+    $("ringBillPlace").textContent = (portalEntry ? "Duke Nukem 3D · " : "") + (rings[site]?.name || "Hellboat");
     $("ringTitle").textContent = title;
     $("ringTerms").textContent = text;
     $("ringEnter").textContent = enter || "";
     $("ringEnter").hidden = !enter;
+    $("ringEnter").disabled = false;
     $("ringLeave").textContent = leave || "";
     $("ringLeave").hidden = !leave;
     gear.hidden = action !== "join" && action !== "pause";
     $("ringBuyIn").hidden = action !== "join" || $("ringEvent").value !== "duel";
-    $("ringEventChoice").hidden = action !== "join";
+    $("ringEventChoice").hidden = action !== "join" || portalEntry;
+    $("ringEngineChoice").hidden = portalEntry;
     $("ringArt").hidden = action !== "join" || $("ringEvent").value === "duel";
     $("ringControls").hidden = action !== "join" && action !== "pause";
     $("ringClose").hidden = phase === -1;
     showCard();
+  }
+  function doorDistance(gate, point) {
+    return Math.hypot(gate.x - point.x * deck.units, gate.y + point.z * deck.units);
+  }
+  function availableFloor() {
+    const f = floor();
+    return eligible() && f?.active && f.self && !$("voyage").hidden ? f : null;
+  }
+  function leavePortal() {
+    if (!portal) return;
+    portal = null;
+    $("ringEvent").value = previousEvent;
+  }
+  function enterDoor(gate) {
+    const f = availableFloor();
+    if (!f || busy() || document.querySelector("dialog[open]") ||
+        doorDistance(gate, f.project(f.self, f.self)) > doorRadius) return;
+    lastDoor = portal = gate;
+    site = gate.ring;
+    offer++;
+    action = "join";
+    previousEvent = $("ringEvent").value;
+    $("ringEvent").value = gate.portal;
+    $("ringEngine").value = "build";
+    prepare(rings[site]);
+    chooseEvent();
+    changed();
+  }
+  function approachDoor(mode) {
+    const gate = dukePortals.find((g) => g.portal === mode);
+    const f = availableFloor();
+    if (!gate || !f || busy()) return;
+    if ($("register").open) $("register").close();
+    if (doorDistance(gate, f.project(f.self, f.self)) <= doorRadius) enterDoor(gate);
+    else walkToPortal(gate, () => queueMicrotask(() => enterDoor(gate)));
   }
   function scan() {
     if (busy()) {
@@ -128,14 +169,38 @@ export function fightingRings({ send, eligible, floor, hosted, isBuild, prepare,
       return;
     }
     const f = floor();
+    const p = f?.self && eligible() ? f.project(f.self, f.self) : null;
+    if (portal && bill.open && action === "join") {
+      sign.hidden = true;
+      if (!p || doorDistance(portal, p) > doorExitRadius) closeCard();
+      return;
+    }
     let next = -1;
-    if (f?.self && eligible()) {
-      const p = f.project(f.self, f.self);
+    if (p) {
+      if (f.room !== doorRoom) {
+        lastDoor = null;
+        doorRoom = f.room;
+      }
+      if (lastDoor && doorDistance(lastDoor, p) > doorExitRadius) lastDoor = null;
+      if (f.active && !$("voyage").hidden) {
+        const gate = dukePortals.find((g) => doorDistance(g, p) <= doorRadius);
+        if (gate && gate !== lastDoor) {
+          lastDoor = gate;
+          if (!f.guided && !bill.open) enterDoor(gate);
+          if (portal) {
+            sign.hidden = true;
+            return;
+          }
+        }
+      }
       next = rings.findIndex((r) => Math.abs(r.x - p.x * 50) < 160 && Math.abs(r.y + p.z * 50) < 122);
     }
     if (next !== leavingSite) leavingSite = -1;
     if (next === leavingSite) next = -1;
-    if (next < 0 && bill.open && action === "join") bill.close();
+    if (next < 0 && bill.open && action === "join") {
+      offer++;
+      bill.close();
+    }
     if (!bill.open) site = next;
     const hide = next < 0 || bill.open;
     if (sign.hidden !== hide) sign.hidden = hide;
@@ -152,6 +217,7 @@ export function fightingRings({ send, eligible, floor, hosted, isBuild, prepare,
   function enroll() {
     scan();
     if (site < 0 || !eligible() || busy()) return;
+    offer++;
     action = "join";
     $("ringEngine").value = isBuild() ? "build" : "doom";
     prepare(rings[site], $("ringEngine").value);
@@ -164,7 +230,7 @@ export function fightingRings({ send, eligible, floor, hosted, isBuild, prepare,
       drill
         ? drill.brief + " Free entry. Your drill pauses when you open the round menu."
         : "Two players, 45 seconds. The winner takes both stakes. Ties return both. Leaving a paired round forfeits your stake.",
-      drill ? "Start solo drill" : "Join round",
+      portal ? "Play in Duke 3D" : drill ? "Start solo drill" : "Join round",
       "",
     );
     if (drill) warmMobs();
@@ -284,7 +350,11 @@ export function fightingRings({ send, eligible, floor, hosted, isBuild, prepare,
       command(2);
       return;
     }
+    offer++;
+    const atDoor = !!portal && !active();
+    if (atDoor) leavePortal();
     bill.close();
+    if (atDoor) changed();
     if (active()) {
       clockAt = performance.now();
       canvas.focus();
@@ -319,13 +389,19 @@ export function fightingRings({ send, eligible, floor, hosted, isBuild, prepare,
       return;
     }
     gun = +$("ringLoadout").value;
-    engine = $("ringEngine").value;
-    const mode = $("ringEvent").value;
+    engine = portal ? "build" : $("ringEngine").value;
+    const mode = portal?.portal || $("ringEvent").value;
     if (Object.hasOwn(drills, mode)) {
-      const selected = site;
+      const selected = site, entry = portal, ticket = offer;
+      const enter = $("ringEnter");
+      enter.disabled = true;
+      if (entry) enter.textContent = "Opening Duke 3D…";
       try {
         const mod = await (soloModule ||= import("./solo.js"));
+        const drill = mod.createDrill(mode);
+        if (entry) await requireBuild(rings[selected], drill);
         if (
+          ticket !== offer ||
           action !== "join" ||
           !bill.open ||
           !eligible() ||
@@ -334,15 +410,22 @@ export function fightingRings({ send, eligible, floor, hosted, isBuild, prepare,
           $("ringEvent").value !== mode
         )
           return;
-        solo = mod.createDrill(mode);
+        solo = drill;
         soloStep = mod.stepDrill;
         clockAt = performance.now();
         remainder = 0;
         present(soloFrame());
       } catch {
         soloModule = null;
-        solo = null;
-        $("ringTerms").textContent = "The drill could not load. Open the fight card to try again.";
+        if (ticket === offer && bill.open)
+          $("ringTerms").textContent = entry
+            ? "The Duke 3D engine or map could not load. Select Play in Duke 3D to retry."
+            : "The drill could not load. Select Start solo drill to retry.";
+      } finally {
+        if (ticket === offer) {
+          enter.disabled = false;
+          if (entry && bill.open && action === "join") enter.textContent = "Play in Duke 3D";
+        }
       }
       return;
     }
@@ -428,6 +511,8 @@ export function fightingRings({ send, eligible, floor, hosted, isBuild, prepare,
     { passive: false },
   );
   function reset() {
+    offer++;
+    leavePortal();
     clearInterval(timer);
     solo = null;
     soloStep = null;
@@ -472,6 +557,12 @@ export function fightingRings({ send, eligible, floor, hosted, isBuild, prepare,
   function finishDrill(title) {
     const { mode, kills, tick } = solo;
     const place = site;
+    const f = floor();
+    if (portal && f?.self) {
+      const p = f.project(f.self, f.self);
+      const yaw = Math.atan2(p.x * deck.units - portal.x, -p.z * deck.units - portal.y);
+      document.dispatchEvent(new CustomEvent("world:face", { detail: yaw }));
+    }
     reset();
     site = place;
     changed();
@@ -689,6 +780,8 @@ export function fightingRings({ send, eligible, floor, hosted, isBuild, prepare,
     active,
     busy,
     scan,
+    approachDoor,
+    portalOpen: () => !!portal && bill.open && action === "join",
     requestCard(index) {
       requestedSite = index;
       requestUntil = performance.now() + 12000;

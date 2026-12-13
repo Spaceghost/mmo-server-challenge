@@ -321,13 +321,20 @@ def tip_art():
     return result
 
 
-def indexed_picture(file, width, height, frame=0):
+def indexed_picture(file, width, height, frame=0, left=0, top=0):
     pixels = Path(__file__).with_name(file).read_bytes()
     p = Picture(width, height)
     for y in range(height):
         k = (frame * height + y) * width
         p.rows[y] = [None if v == 255 else v for v in pixels[k : k + width]]
-    return p.patch()
+    return p.patch(left, top)
+
+
+def portals():
+    for index, sprite in enumerate(("POL6", "POL3")):
+        patch = indexed_picture("duke-portals.idx", 72, 104, index, 36, 103)
+        for frame in "AB":
+            yield sprite + frame + "0", patch
 
 
 def passengers():

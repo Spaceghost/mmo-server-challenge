@@ -359,3 +359,112 @@ body.in-ring #crewSign {
   white-space: nowrap;
   pointer-events: none;
 }
+
+.top-tools #dukeShortcut {
+  background: #14352fee;
+  color: #ffdfa4;
+  border: 1px solid #d2a258;
+  border-radius: 3px;
+  font-weight: 650;
+}
+.duke-pin {
+  --portal-label-clearance: max(160px, calc(env(safe-area-inset-top) + 150px));
+  font:
+    600 clamp(12px, 1.3vw, 17px) / 1.15 "STIX Two Text",
+    Georgia,
+    serif;
+  padding: 0.32em 0.65em 0.4em;
+  border: 1px solid #e7ad6f;
+  background: linear-gradient(#53322afa, #2b1b18f7);
+  color: #fff1d7;
+  border-radius: 3px;
+}
+.duke-pin small {
+  display: block;
+  font:
+    650 0.59rem/1.35 system-ui,
+    sans-serif;
+  letter-spacing: 0.05em;
+  color: #f7cb97;
+}
+@media (max-height: 530px) {
+  .duke-pin {
+    --portal-label-clearance: 126px;
+  }
+}
+.duke-pin[data-duke="lantern"] {
+  border-color: #91d4ce;
+  background: linear-gradient(#1b4547fa, #122729f7);
+}
+.duke-pin[data-duke="lantern"] small {
+  color: #a6ece0;
+}
+#dukeRoutes {
+  border-bottom: 1px solid #ac8c5c;
+  padding-bottom: 0.75rem;
+  margin-bottom: 0.75rem;
+}
+#dukeRoutes h3 {
+  margin: 0.8rem 0 0.45rem;
+}
+.duke-routes {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.6rem;
+}
+#dukeRoutes .duke-routes button {
+  display: grid;
+  grid-template-columns: clamp(32px, 8vw, 47px) 1fr;
+  column-gap: 0.4rem;
+  align-items: center;
+  padding: 0.45rem;
+  text-align: left;
+  border: 1px solid #c3925c;
+  border-radius: 3px;
+  background: linear-gradient(110deg, #4d2d20, #2e2520);
+  color: #ffead0;
+}
+#dukeRoutes .duke-routes [data-duke="lantern"] {
+  background: linear-gradient(110deg, #204749, #172e30);
+  border-color: #6bada4;
+}
+.portal-print {
+  grid-row: span 2;
+  aspect-ratio: 2/3;
+  background: url(../art/duke-portals.webp) no-repeat 0 50% / 200% 100%;
+}
+[data-duke="lantern"] .portal-print {
+  background-position: 100% 50%;
+}
+.duke-routes b {
+  align-self: end;
+  font:
+    600 1rem/1.15 Georgia,
+    serif;
+}
+.duke-routes small {
+  align-self: start;
+  color: #efdbb7;
+  line-height: 1.25;
+  margin-top: 0.23em;
+}
+#buildRoute {
+  margin-top: 0.5rem;
+}
+@media (max-width: 540px) {
+  .top-tools:has(#dukeShortcut:not([hidden])) {
+    max-width: calc(100% - 14px);
+    gap: 4px;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  .duke-routes {
+    gap: 0.32rem;
+  }
+  .duke-routes b {
+    font-size: 0.9rem;
+  }
+  .duke-pin small {
+    font-size: 0.51rem;
+  }
+}

@@ -87,6 +87,7 @@ function interact(action, a, b) {
   if (arena.busy()) return;
   if (action === "table") select(a);
   if (action === "walk" && !table) walkOnDeck(a, b);
+  if (action === "duke") arena.approachDoor(a);
   if (action === "tip") tryTip(a);
   if (action === "lane") {
     lane = a;
@@ -146,7 +147,13 @@ const revue = midnightRevue(openRegister);
 const arena = fightingRings({
   send, eligible: () => online && rackReady && !table && !queued && !finalist && !previewSeat && !supper.showing && !tableRoom,
   floor: () => lastFloor, hosted: separate, isBuild: () => world?.aboardBuild,
-  prepare: (ring,engine) => world?.prepareRing(ring,engine), changed: render,
+  prepare: (ring,engine) => world?.prepareRing(ring,engine),
+  requireBuild: (ring, spawn) => world.requireBuildRing(ring, spawn),
+  walkToPortal: (gate, after) => {
+    // Land on the boarding side of the arch, within reach of the door.
+    walkOnDeck(gate.x / deck.units, -(gate.y - 24) / deck.units, 0, after);
+  },
+  changed: render,
 });
 const crew = crewVisits({
   deck,
@@ -226,6 +233,15 @@ function openRegister() {
   $("register").showModal();
 }
 $("directory").onclick = openRegister;
+$("dukeShortcut").onclick = () => {
+  openRegister();
+  if ($("register").open) {
+    $("register").scrollTop = 0;
+    $("dukeRoutes").querySelector("[data-duke]").focus({ preventScroll: true });
+  }
+};
+for (const button of document.querySelectorAll("[data-duke]"))
+  button.onclick = () => arena.approachDoor(button.dataset.duke);
 $("buildRoute").onclick = () => {
   if (!lastFloor?.self || !world) return;
   $("register").close();
@@ -464,9 +480,11 @@ function render() {
     playing = !!t && t.phase !== 3,
     atTable = online && near === choice;
   const inChair = !!(previewSeat || supper.showing || t || queued || finalist);
-  setSeated(arena.busy() || $("crewTalk").open || playing || finalist || previewSeat || supper.showing || (!!tableRoom && inChair));
+  setSeated(arena.busy() || arena.portalOpen() || $("crewTalk").open || playing || finalist || previewSeat || supper.showing || (!!tableRoom && inChair));
   chat.context(arena.busy() || !online || supper.showing || finalist || (previewSeat && !playing) ? null : playing ? 1 : 0);
   const offPromenade = arena.busy() || !!tableRoom || playing || queued || finalist || previewSeat || supper.showing;
+  $("dukeShortcut").hidden = !online || offPromenade;
+  $("dukeRoutes").hidden = offPromenade;
   passage.seated(offPromenade);
   revue.seated(offPromenade);
   let chair = null;

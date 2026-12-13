@@ -6,3 +6,5 @@ export const deck = deckLayout(new WadParser(await response.arrayBuffer()));
 
 // The brass gauge board in the starboard aisle of the paddlewheel gallery.
 export const buildBoard = { x: 496, y: -2368 };
+
+export const dukePortals = deck.places.filter((place) => place.portal);

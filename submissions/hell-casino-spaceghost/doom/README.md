@@ -47,6 +47,8 @@ The built-in image generator painted a three-strip scenic atlas from this brief.
 
 ## The Build-engine Hellboat
 
+Boarding has two walk-up entrances to the private JFBuild games. The copper arch leads to Boarding Party and the moon arch to Last Lantern. MAP01 draws both as wall-clipped native decorations. Their entries in `HCPLACES` supply both the sign positions and the walking destinations. The browser draws the first frame of the selected ring in JFBuild before starting its clock. The public passenger stays at the arch throughout the drill. With Pillow installed, `python3 doom/portal_art.py` converts the illustrated register cards into the two indexed doorway sprites. [Entrance walkthrough](proof/duke-portals.gif) · [Browser check](../checks/duke-portals.mjs)
+
 Walk up to the brass gauge board on the starboard side of the paddlewheel gallery. The passage register also has walking directions. JFBuild’s original sector renderer runs in WebAssembly. The native v7 board contains the 583 sectors of MAP01, linked walls, ceiling and floor heights, and the packet’s indexed materials. The promenade supplies passenger motion and live game objects in both views. The renderer loads on approach. Return from the register at any point.
 
 ![The paddlewheel gallery in JFBuild](proof/build-gallery.jpg)
