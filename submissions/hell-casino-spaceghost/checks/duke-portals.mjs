@@ -178,7 +178,8 @@ async function walkGame(mode, {touch = false, retry = false, renderer, aisle = f
     if (renderer !== "classic") await page.locator('#scene[data-ring-splats="' + (gpu ? "webgpu" : "webgl2") + '"]').waitFor();
     await page.waitForFunction(() => parseInt(document.querySelector("#theirHP").textContent) > 0);
     assert.equal(await page.locator("#ringPot").textContent(), mode === "boarding" ? "Boarding Party" : "Last Lantern");
-    if (!touch) {
+    const turnToExit = !touch && !gpu;
+    if (turnToExit) {
       await page.keyboard.down("f");
       await page.waitForTimeout(460);
       await page.keyboard.up("f");
@@ -187,7 +188,9 @@ async function walkGame(mode, {touch = false, retry = false, renderer, aisle = f
       await page.locator('#scene[data-bubbles="promenade"]').waitFor();
       if (photos) await page.waitForTimeout(400);
     }
-    await cross(page, move, touch ? "s" : "w", () => document.querySelector("#ringHud").hidden);
+    // Also exercise walking back along the arrival stride. Software WebGPU
+    // can skip a centered crosshair frame while the simulation keeps running.
+    await cross(page, move, turnToExit ? "w" : "s", () => document.querySelector("#ringHud").hidden);
     await page.locator("#scene:not([data-ring-key])").waitFor();
     await page.getByText(/Back on the promenade ·/).waitFor();
     // A held key continues moving after return. Sample the actual crossing,
