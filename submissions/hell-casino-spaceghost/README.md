@@ -12,7 +12,7 @@ Walk up to a table from any open aisle. The floor opens onto Crown Keep’s sand
 
 ### Duke Nukem 3D portals
 
-From boarding, walk through the **copper bubble on the left** for Boarding Party, three waves in the Boiler Ring. The **blue bubble on the right** leads to Last Lantern, a one-minute stand at Moonwake. You can see each ring through its arch before you cross. Use **WASD**, the arrow keys or the touch pad. Turn around and walk through the bubble to return to the same promenade with your chips. Both games are original Hellboat levels running in JFBuild, a port of the engine used by Duke Nukem 3D.
+Press **Enter** on **New Game** to board with the keyboard. Walk through the **copper bubble on the left** for Boarding Party, three waves in the Boiler Ring. The **blue bubble on the right** leads to Last Lantern, a one-minute stand at Moonwake. You can see each ring through its arch before you cross. Use **WASD**, the arrow keys or the touch pad. Turn around and walk through the bubble to return to the same promenade with your chips. Both games are original Hellboat levels running in JFBuild, a port of the engine used by Duke Nukem 3D.
 
 ![Walking through the copper and blue bubbles into the Hellboat games and back](doom/proof/duke-portals.gif)
 

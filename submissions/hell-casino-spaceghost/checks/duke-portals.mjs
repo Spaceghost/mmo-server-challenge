@@ -35,6 +35,7 @@ async function board({ touch = false, renderer, blockMap = false, mapRequest } =
   });
   await page.addInitScript(() => {
     window.openedCard = false;
+    document.addEventListener("world:heading", e => { window.deckYaw = e.detail.yaw; });
     new MutationObserver(ms => {
       if (ms.some(m => m.target.id === "ringBill" && m.attributeName === "open")) window.openedCard = true;
       if (ms.some(m => m.target.id === "ringHud" && m.attributeName === "hidden") &&
@@ -73,19 +74,28 @@ async function movement(page, touch) {
   };
 }
 const pose = page => page.evaluate(() => window.deckPose);
-async function align(page, move, x) {
-  // A core tick can strafe 28 Doom units. Release a short real key/pad
-  // press before inspecting the next server pose, even on a slow renderer.
-  for (let i = 0; i < 22; i++) {
-    const dx = x - (await pose(page)).x;
-    if (Math.abs(dx) < 24) return;
-    const key = dx > 0 ? "d" : "a";
-    await move(key, true);
-    await new Promise(resolve => setTimeout(resolve, Math.abs(dx) > 80 ? 90 : 40));
-    await move(key, false);
-    await page.waitForTimeout(155);
+async function faceMouth(page, x, touch = false) {
+  const {deckPose: p, deckYaw: yaw} = await page.evaluate(() => ({deckPose: window.deckPose, deckYaw: window.deckYaw}));
+  const angle = Math.atan2(x - p.x, 25 - p.y) - yaw;
+  const turn = Math.atan2(Math.sin(angle), Math.cos(angle));
+  if (Math.abs(turn) < (touch ? .08 : .12)) return;
+  if (!touch) {
+    const taps = Math.round(turn / .24);
+    for (let i = 0; i < Math.abs(taps); i++) await page.keyboard.press(taps < 0 ? "q" : "x");
+    return;
   }
-  throw Error("Could not align with bubble at " + x + " from " + JSON.stringify(await pose(page)));
+  // Drag the view toward the destination and keep movement on the touch pad.
+  const device = await page.context().newCDPSession(page);
+  const scene = await page.locator("#scene").boundingBox();
+  const start = {x: scene.x + scene.width / 2, y: scene.y + scene.height * .53};
+  const swipes = Math.max(1, Math.ceil(Math.abs(turn / .008) / (scene.width * .3)));
+  const end = {x: start.x + turn / (.008 * swipes), y: start.y};
+  for (let i = 0; i < swipes; i++) {
+    await device.send("Input.dispatchTouchEvent", {type: "touchStart", touchPoints: [start]});
+    await device.send("Input.dispatchTouchEvent", {type: "touchMove", touchPoints: [end]});
+    await device.send("Input.dispatchTouchEvent", {type: "touchEnd", touchPoints: []});
+  }
+  await device.detach();
 }
 async function cross(page, move, key, until, linger = 0) {
   await move(key, true);
@@ -124,23 +134,27 @@ async function walkGame(mode, {touch = false, retry = false, renderer, aisle = f
       return [ctx.isPointInPath(outline.path, 60, 200), ctx.isPointInPath(outline.path, 580, 200)];
     });
     assert.deepEqual(projected, [true, false]);
-    await align(page, move, 0);
+    await faceMouth(page, 0);
     await cross(page, move, "w", () => window.deckPose.y > 75);
     await cross(page, move, "s", () => window.deckPose.y < -110);
     assert(await page.locator("#ringHud").isHidden(), "the aisle between entrances stays public");
   }
   await cameraRoll(page, async () => {
     if (photos) await page.waitForTimeout(450);
-    await align(page, move, mode === "boarding" ? -64 : 64);
+    const mouthX = mode === "boarding" ? -64 : 64;
+    await faceMouth(page, mouthX, touch);
     if (renderer !== "classic") {
       // Stage on the near side in short strides. A software GPU can spend
       // several location ticks drawing one frame while the touch pad is down.
-      for (let i = 0; i < 20 && (await pose(page)).y < -105; i++) {
+      for (let i = 0; i < 16; i++) {
+        const here = await pose(page);
+        if (Math.hypot(here.x - mouthX, here.y - 25) < 132) break;
         await move("w", true);
-        await new Promise(resolve => setTimeout(resolve, 45));
+        await new Promise(resolve => setTimeout(resolve, here.layer === 0 ? 96 : 48));
         await move("w", false);
-        await page.waitForTimeout(140);
+        await page.waitForTimeout(155);
       }
+      await faceMouth(page, mouthX, touch);
       // Verify the project's real splat layer in the window while the passenger
       // is still on the public side and the private game's clock has not started.
       try {
@@ -202,7 +216,7 @@ try {
       await route.continue();
     }});
     const move = await movement(waiting, false);
-    await align(waiting, move, -64);
+    await faceMouth(waiting, -64);
     await cross(waiting, move, "w", () => document.querySelector("#bubbleNotice").textContent.startsWith("Opening"));
     await cross(waiting, move, "s", () => document.querySelector("#bubbleNotice").textContent === "Back on the promenade." && window.deckPose.y < -95);
     releaseMap();
