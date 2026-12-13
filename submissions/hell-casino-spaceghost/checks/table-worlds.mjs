@@ -89,7 +89,8 @@ try {
   await page.goto(url.href);
   await page.locator("#boardPacket").click();
   await page.waitForFunction(
-    () => window.tablePose && !document.querySelector("#pop").disabled,
+    () => !document.querySelector("#voyage").hidden && Number(document.querySelector("#scene").dataset.frames) > 0 &&
+      window.tablePose && !document.querySelector("#pop").disabled,
   );
   if (photos) await mkdir(photos, { recursive: true });
   const start = await page.evaluate(() => window.tablePose);

@@ -95,6 +95,7 @@ export function fightingRings({ send, ready, eligible, floor, hosted, isBuild, p
   const held = new Map();
   let portal = null, lastDoor = null, lastStep, doorRoom, doorLayer, waitingDoor, offer = 0;
   const strideKeys = new Map();
+  let entryNormal;
   let noticeTimer;
   const active = () => phase === 2,
     busy = () => phase === -2 || phase === -1 || phase === 1 || active();
@@ -145,6 +146,7 @@ export function fightingRings({ send, ready, eligible, floor, hosted, isBuild, p
     lastDoor = portal = gate;
     site = gate.ring;
     phase = -2;
+    entryNormal = { x: contact.x - gate.x, y: contact.y - gate.y };
     const facing = heading();
     const entry = floor();
     const exit = throughFilm(contact, gate, ringMouth);
@@ -154,7 +156,7 @@ export function fightingRings({ send, ready, eligible, floor, hosted, isBuild, p
     const landing = inPillar(x, y) ? exit : { x, y };
     changed();
     prepare(rings[site]);
-    notice("Opening " + gate.name + "…", 0);
+    notice("Opening " + gate.name + "… Step back to stay on the promenade.", 0);
     try {
       const mod = await (soloModule ||= import("./solo.js"));
       const drill = mod.createDrill(gate.portal);
@@ -487,10 +489,24 @@ export function fightingRings({ send, ready, eligible, floor, hosted, isBuild, p
     setView(engine === "doom" ? "build" : "doom");
     canvas.focus();
   };
+  function cancelCrossing() {
+    reset();
+    changed();
+    notice("Back on the promenade.");
+    resumeStride();
+  }
+  function walkingOutOfOpening(bit) {
+    if (phase !== -2 || !bit || bit >= 16) return false;
+    const angle = heading() + ({ 1: 0, 2: Math.PI, 4: -Math.PI / 2, 8: Math.PI / 2 })[bit];
+    return Math.sin(angle) * entryNormal.x + Math.cos(angle) * entryNormal.y > 1;
+  }
   function press(el, key, bit) {
     const event = (e, down) => {
       if (bit < 16 && e.button <= 0) {
-        if (down) strideKeys.set(key + e.pointerId, bit);
+        if (down) {
+          strideKeys.set(key + e.pointerId, bit);
+          if (walkingOutOfOpening(bit)) cancelCrossing();
+        }
         else strideKeys.delete(key + e.pointerId);
       }
       if (!active() || e.button > 0) return;
@@ -513,11 +529,8 @@ export function fightingRings({ send, ready, eligible, floor, hosted, isBuild, p
       else if (!$("voyage").hidden && !bill.open && !e.metaKey && !e.altKey && !e.ctrlKey &&
                !["INPUT", "TEXTAREA", "SELECT"].includes(e.target.tagName)) strideKeys.set(e.code, stride);
     }
-    if (phase === -2 && down && e.code === "Escape") {
-      reset();
-      changed();
-      notice("Back on the promenade.");
-      resumeStride();
+    if (phase === -2 && down && !e.repeat && (e.code === "Escape" || walkingOutOfOpening(stride))) {
+      cancelCrossing();
       e.preventDefault();
       e.stopImmediatePropagation();
       return;
@@ -567,7 +580,7 @@ export function fightingRings({ send, ready, eligible, floor, hosted, isBuild, p
   function reset() {
     offer++;
     clearWaitingDoor();
-    portal = lastStep = null;
+    portal = lastStep = entryNormal = null;
     notice("");
     clearInterval(timer);
     solo = null;

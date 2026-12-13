@@ -15,7 +15,7 @@ const browser = await chromium.launch({
 const errors = [], arenaPackets = [];
 let frames = 0;
 
-async function board({ touch = false, renderer, blockMap = false } = {}) {
+async function board({ touch = false, renderer, blockMap = false, mapRequest } = {}) {
   const page = await browser.newPage({ hasTouch: touch, isMobile: touch,
     viewport: touch ? { width: 390, height: 780 } : { width: 960, height: 600 } });
   page.setDefaultTimeout(gpu ? 35000 : 20000);
@@ -36,8 +36,10 @@ async function board({ touch = false, renderer, blockMap = false } = {}) {
   await page.addInitScript(() => {
     window.openedCard = false;
     new MutationObserver(ms => {
-      if (ms.some(m => m.target.id === "ringBill")) window.openedCard = true;
-    }).observe(document, {subtree: true, attributes: true, attributeFilter: ["open"]});
+      if (ms.some(m => m.target.id === "ringBill" && m.attributeName === "open")) window.openedCard = true;
+      if (ms.some(m => m.target.id === "ringHud" && m.attributeName === "hidden") &&
+          document.querySelector("#ringHud").hidden) window.returnPose = window.deckPose;
+    }).observe(document, {subtree: true, attributes: true, attributeFilter: ["open", "hidden"]});
     document.addEventListener("world:floor", ({detail: d}) => {
       if (!d.self) return;
       const p = d.project(d.self, d.self);
@@ -47,6 +49,7 @@ async function board({ touch = false, renderer, blockMap = false } = {}) {
   const url = new URL(base);
   url.searchParams.set("room", "salon-" + (1000000 + Math.floor(Math.random() * 8000000)));
   if (renderer) url.searchParams.set("renderer", renderer);
+  if (mapRequest) await page.route("**/build-engine/hellboat.grp.gz", mapRequest);
   if (blockMap) await page.route("**/build-engine/hellboat.grp.gz", r => r.abort());
   await page.goto(url.href);
   if (touch) await page.locator("#boardPacket").tap();
@@ -161,10 +164,12 @@ async function walkGame(mode, {touch = false, retry = false, renderer, aisle = f
     await cross(page, move, touch ? "s" : "w", () => document.querySelector("#ringHud").hidden);
     await page.locator("#scene:not([data-ring-key])").waitFor();
     await page.getByText(/Back on the promenade ·/).waitFor();
-    const end = await pose(page);
+    // A held key continues moving after return. Sample the actual crossing,
+    // before a slow browser can deliver the test driver's keyup/touchend.
+    const end = await page.evaluate(() => window.returnPose);
     assert.equal(end.room, start.room);
     assert.equal(end.layer, start.layer);
-    assert(Math.hypot(end.x - entry.x, end.y - entry.y) < 185, "back at the same physical entrance");
+    assert(Math.hypot(end.x - entry.x, end.y - entry.y) < 45, "back at the held public position " + JSON.stringify({entry, end}));
     assert.equal(await page.locator("#bank").textContent(), "100");
     assert.equal(await page.evaluate(() => window.openedCard), false, "a crossing never opened a dialog");
     if (photos) await page.waitForTimeout(480);
@@ -178,6 +183,20 @@ try {
   if (!photos) {
     await walkGame("lantern", {touch: true});
     await walkGame("boarding", {renderer: "classic", retry: true});
+    let releaseMap;
+    const pending = new Promise(resolve => { releaseMap = resolve; });
+    const waiting = await board({renderer: "classic", mapRequest: async route => {
+      await pending;
+      await route.continue();
+    }});
+    const move = await movement(waiting, false);
+    await align(waiting, move, -64);
+    await cross(waiting, move, "w", () => document.querySelector("#bubbleNotice").textContent.startsWith("Opening"));
+    await cross(waiting, move, "s", () => document.querySelector("#bubbleNotice").textContent === "Back on the promenade." && window.deckPose.y < -95);
+    releaseMap();
+    await cross(waiting, move, "w", () => !document.querySelector("#ringHud").hidden);
+    await waiting.locator('#scene[data-level="HELLBOAT.MAP"][data-ring-key="boiler-ring"]').waitFor();
+    await waiting.close();
     // The optional directory walks the same floor and crosses the actual shell.
     const guided = await board({renderer: "classic"});
     await guided.locator("#dukeShortcut").click();
