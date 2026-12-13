@@ -69,6 +69,10 @@ replace('r_main.c','    R_SetupFrame (player);', """    R_SetupFrame (player);
             yslope[row] = FixedDiv((viewwidth<<detailshift)/2*FRACUNIT, dy);
         }
     }""")
+# The virtual camera can look through the back of an entry sprite. Negative
+# view modes hide only that Doom thing type, leaving passengers and staff in view.
 replace('r_things.c', '    for (thing = sec->thinglist', """    extern int casino_private_view(void);
-    if (casino_private_view()) return;
+    int view = casino_private_view();
+    if (view > 0) return;
     for (thing = sec->thinglist""")
+replace('r_things.c', 'R_ProjectSprite (thing);', 'if (!view || thing->spawnpoint.type != -view) R_ProjectSprite (thing);')

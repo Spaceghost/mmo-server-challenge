@@ -87,6 +87,9 @@ export async function createWorld(canvas, interact, revue, arena) {
   const doorPins = dukePortals.map((where) => ({
     where, h: 100, el: document.querySelector('.duke-pin[data-duke="' + where.portal + '"]'),
   }));
+  const portalSprite = new Map(dukePortals.map(gate => [
+    gate, deck.map.things.find(t => t.x === gate.x && t.y === gate.y)?.type,
+  ]));
   const pins = [
     ...doorPins,
     ...marks.map(([id, tag, h]) => ({
@@ -570,13 +573,11 @@ export async function createWorld(canvas, interact, revue, arena) {
         yaw: camera.yaw, horizon: camera.horizon, gate, native, glass: previewGlass });
       let frame;
       if (native === doom) {
-        // This is a view within the ring. Keep the first-person gun and hand out of the window.
-        doom._casino_ring(0, 0);
-        doom._casino_table(1);
+        // Hide the return arch's own billboard when the virtual eye is behind it.
+        doom._casino_ring(-(portalSprite.get(gate) || 0), camera.horizon);
         doom._casino_pose(lens.x, lens.y, 90 - camera.yaw / toRad);
         const address = doom._casino_frame(0);
         frame = new Uint32Array(doom.HEAPU8.buffer, address, 640 * 400);
-        doom._casino_table(0);
         doom._casino_ring(1, camera.horizon);
         lastRingPose.x = undefined;
       } else if (native) {

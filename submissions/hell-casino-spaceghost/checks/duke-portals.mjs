@@ -133,10 +133,22 @@ async function walkGame(mode, {touch = false, retry = false, renderer, aisle = f
     if (photos) await page.waitForTimeout(450);
     await align(page, move, mode === "boarding" ? -64 : 64);
     if (renderer !== "classic") {
-      if ((await pose(page)).y < -108) await cross(page, move, "w", () => window.deckPose.y >= -108);
+      // Stage on the near side in short strides. A software GPU can spend
+      // several location ticks drawing one frame while the touch pad is down.
+      for (let i = 0; i < 20 && (await pose(page)).y < -105; i++) {
+        await move("w", true);
+        await new Promise(resolve => setTimeout(resolve, 45));
+        await move("w", false);
+        await page.waitForTimeout(140);
+      }
       // Verify the project's real splat layer in the window while the passenger
       // is still on the public side and the private game's clock has not started.
-      await page.locator('#scene[data-bubble-splats="' + (gpu ? "webgpu" : "webgl2") + '"]').waitFor();
+      try {
+        await page.locator('#scene[data-bubble-splats="' + (gpu ? "webgpu" : "webgl2") + '"]').waitFor();
+      } catch (cause) {
+        const view = await page.locator("#scene").evaluate(el => ({...el.dataset}));
+        throw Error("Waiting for a splat window at " + JSON.stringify({pose: await pose(page), view}), {cause});
+      }
       assert(await page.locator("#ringHud").isHidden());
     }
     if (retry) {
