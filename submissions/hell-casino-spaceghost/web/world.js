@@ -548,6 +548,7 @@ export async function createWorld(canvas, interact, revue, arena) {
       wasInRing = true;
       if (inMap) toggleMap();
       canvas.dataset.ringKey = p.ring.key;
+      warmLantern(p.ring.key);
       drawVistas ||= ringVistas();
       drawRing ||= ringPainter(document.getElementById("ringInk"));
       rendererName();
@@ -640,7 +641,7 @@ export async function createWorld(canvas, interact, revue, arena) {
     const along = Math.abs(position.y);
     const room = tableRoom;
     const nearby = room || nearestTable(position);
-    if (floor?.self && !inMap && tableDepth(nearby, position) > -72) warmLantern(nearby.key);
+    if (floor?.self && !inMap && !arena.portalOpen() && tableDepth(nearby, position) > -72) warmLantern(nearby.key);
     else if (passageOpen && !seated && !inMap && Math.abs(position.x) < 560 && along > 2850)
       warmLantern();
     const visibleLanding = !!(lantern && glassKey === "lantern" && passageOpen && !inMap && !seated &&

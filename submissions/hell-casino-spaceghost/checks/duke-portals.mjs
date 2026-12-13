@@ -72,6 +72,7 @@ async function playing(page, key) {
       '#scene[data-level="HELLBOAT.MAP"][data-renderer="jfbuild-software"][data-ring-key="' + key + '"]',
     )
     .waitFor();
+  await page.locator('#scene[data-ring-splats="webgl2"]').waitFor();
   await page.waitForFunction(() => Number.parseInt(document.querySelector("#theirHP").textContent) > 0);
   assert.equal(await page.locator("#bank").textContent(), "100");
   assert(!(await page.locator("#dukeShortcut").isVisible()));
@@ -166,9 +167,33 @@ try {
   await playing(walker, "boiler-ring");
   await back(walker, buildEntry);
   assert.equal(await walker.locator("#scene").getAttribute("data-renderer"), "jfbuild-software");
+  await walker.close();
+
+  const joining = await browser.newPage({ viewport: { width: 960, height: 600 } });
+  joining.setDefaultTimeout(30000);
+  joining.on("pageerror", (e) => errors.push(e.message));
+  const heldFrames = [];
+  let release;
+  await joining.routeWebSocket("**/ws", (client) => {
+    const server = client.connectToServer();
+    let held = true;
+    server.onMessage((message) => (held ? heldFrames.push(message) : client.send(message)));
+    release = () => {
+      held = false;
+      for (const frame of heldFrames) client.send(frame);
+    };
+  });
+  await joining.goto(base);
+  await joining.locator("#boardPacket").click();
+  await joining.locator("#lanternDoor").click();
+  assert.equal(await joining.locator("#lanternDoor").getAttribute("aria-busy"), "true");
+  assert(!(await joining.locator("#ringBill").isVisible()));
+  release();
+  await joining.getByRole("button", { name: "Play in Duke 3D" }).waitFor();
+  assert.equal(await joining.locator("#ringEvent").inputValue(), "lantern");
   assert.deepEqual(errors, []);
   console.log(
-    "Both visible boarding doors, a walk-in, touch on the painted arch, register routes, native-map retry, combat and same-deck returns passed.",
+    "Both boarding doors, walk-up and touch entry, an early click during connection, native-map retry, WebGL2 ring splats, combat and same-deck returns passed.",
   );
 } finally {
   await browser.close();

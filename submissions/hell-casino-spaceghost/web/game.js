@@ -144,8 +144,10 @@ const passage = midnightPassage((rev, stop, pick) =>
   }),
 );
 const revue = midnightRevue(openRegister);
+const rackAvailable = () => online && rackReady;
 const arena = fightingRings({
-  send, eligible: () => online && rackReady && !table && !queued && !finalist && !previewSeat && !supper.showing && !tableRoom,
+  send, ready: rackAvailable,
+  eligible: () => rackAvailable() && !table && !queued && !finalist && !previewSeat && !supper.showing && !tableRoom,
   floor: () => lastFloor, hosted: separate, isBuild: () => world?.aboardBuild,
   prepare: (ring,engine) => world?.prepareRing(ring,engine),
   requireBuild: (ring, spawn) => world.requireBuildRing(ring, spawn),

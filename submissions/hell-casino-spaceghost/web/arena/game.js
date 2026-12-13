@@ -58,7 +58,7 @@ function readState(b) {
     })),
   };
 }
-export function fightingRings({ send, eligible, floor, hosted, isBuild, prepare, requireBuild, walkToPortal, changed }) {
+export function fightingRings({ send, ready, eligible, floor, hosted, isBuild, prepare, requireBuild, walkToPortal, changed }) {
   const bill = $("ringBill"),
     gear = $("ringGear"),
     sign = $("ringSign"),
@@ -92,7 +92,7 @@ export function fightingRings({ send, eligible, floor, hosted, isBuild, prepare,
     action,
     firstFrame = false;
   const held = new Map();
-  let portal = null, lastDoor = null, doorRoom, previousEvent, offer = 0;
+  let portal = null, lastDoor = null, doorRoom, waitingDoor, previousEvent, offer = 0;
   const active = () => phase === 2,
     busy = () => phase === -1 || phase === 1 || active();
 
@@ -157,11 +157,22 @@ export function fightingRings({ send, eligible, floor, hosted, isBuild, prepare,
   }
   function approachDoor(mode) {
     const gate = dukePortals.find((g) => g.portal === mode);
-    const f = availableFloor();
-    if (!gate || !f || busy()) return;
+    if (!gate || busy() || $("voyage").hidden) return;
     if ($("register").open) $("register").close();
+    clearWaitingDoor();
+    if (!ready() || !floor()?.self) {
+      waitingDoor = document.querySelector('.duke-pin[data-duke="' + mode + '"]');
+      waitingDoor.setAttribute("aria-busy", "true");
+      return;
+    }
+    const f = availableFloor();
+    if (!f) return;
     if (doorDistance(gate, f.project(f.self, f.self)) <= doorRadius) enterDoor(gate);
     else walkToPortal(gate, () => queueMicrotask(() => enterDoor(gate)));
+  }
+  function clearWaitingDoor() {
+    waitingDoor?.removeAttribute("aria-busy");
+    waitingDoor = null;
   }
   function scan() {
     if (busy()) {
@@ -169,6 +180,11 @@ export function fightingRings({ send, eligible, floor, hosted, isBuild, prepare,
       return;
     }
     const f = floor();
+    if (waitingDoor && ready() && f?.self) {
+      const mode = waitingDoor.dataset.duke;
+      clearWaitingDoor();
+      if (!f.guided && !document.querySelector("dialog[open]")) approachDoor(mode);
+    }
     const p = f?.self && eligible() ? f.project(f.self, f.self) : null;
     if (portal && bill.open && action === "join") {
       sign.hidden = true;
@@ -512,6 +528,7 @@ export function fightingRings({ send, eligible, floor, hosted, isBuild, prepare,
   );
   function reset() {
     offer++;
+    clearWaitingDoor();
     leavePortal();
     clearInterval(timer);
     solo = null;

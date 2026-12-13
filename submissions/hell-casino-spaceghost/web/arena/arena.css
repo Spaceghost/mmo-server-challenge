@@ -387,6 +387,9 @@ body.in-ring #crewSign {
   letter-spacing: 0.05em;
   color: #f7cb97;
 }
+.duke-pin[aria-busy="true"] small::after {
+  content: " · Boarding…";
+}
 @media (max-height: 530px) {
   .duke-pin {
     --portal-label-clearance: 126px;
