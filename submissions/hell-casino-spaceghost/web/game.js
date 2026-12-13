@@ -25,6 +25,7 @@ import { deck, buildBoard } from "./layout.js";
 import { cardName, cardFan } from "./cards.js";
 import { supperTable } from "./widow.js";
 import { passengerChat } from "./chat.js";
+import { crewVisits } from "./crew.js";
 import { fightingRings, rings } from "./arena/game.js";
 import { cue } from "./saloon-sound.js";
 
@@ -147,6 +148,22 @@ const arena = fightingRings({
   floor: () => lastFloor, hosted: separate, isBuild: () => world?.aboardBuild,
   prepare: (ring,engine) => world?.prepareRing(ring,engine), changed: render,
 });
+const crew = crewVisits({
+  deck,
+  walk: walkOnDeck,
+  tableKind: () => tableRoom?.kind,
+  available: () =>
+    online && rackReady && !arena.busy() && !table && !queued && !finalist && !previewSeat && !supper.showing,
+  pauseWalk: render,
+  fightCard: (area) => {
+    const index = rings.findIndex((r) => r.name === area);
+    if (index < 0 || arena.busy()) return;
+    const ring = rings[index];
+    arena.departing(index);
+    walkOnDeck(ring.x / deck.units, -ring.y / deck.units, 0);
+    arena.requestCard(index);
+  },
+});
 for (const [i,id] of ["boilerRoute","moonwakeRoute"].entries()) {
   $(id).onclick=()=>{
     if (!lastFloor?.self || arena.busy()) return;
@@ -160,6 +177,7 @@ document.addEventListener("world:floor", (e) => {
   lastFloor = e.detail;
   world?.sync(e.detail);
   arena.scan();
+  crew.scan(e.detail);
   passage.floor(e.detail);
   revue.floor(e.detail);
 });
@@ -287,7 +305,7 @@ document.addEventListener("keydown", (e) => {
     }
     return;
   }
-  if ($("guidebook").open || $("encounter").open || supper.showing) return;
+  if ($("guidebook").open || $("encounter").open || $("crewTalk").open || supper.showing) return;
   if (e.key.toLowerCase() === "r") {
     e.preventDefault();
     openRegister();
@@ -440,12 +458,13 @@ function paintLanes(t, previous) {
   }
 }
 function render() {
+  crew.scan(lastFloor);
   const t = table,
     kind = t?.kind ?? choice,
     playing = !!t && t.phase !== 3,
     atTable = online && near === choice;
   const inChair = !!(previewSeat || supper.showing || t || queued || finalist);
-  setSeated(arena.busy() || playing || finalist || previewSeat || supper.showing || (!!tableRoom && inChair));
+  setSeated(arena.busy() || $("crewTalk").open || playing || finalist || previewSeat || supper.showing || (!!tableRoom && inChair));
   chat.context(arena.busy() || !online || supper.showing || finalist || (previewSeat && !playing) ? null : playing ? 1 : 0);
   const offPromenade = arena.busy() || !!tableRoom || playing || queued || finalist || previewSeat || supper.showing;
   passage.seated(offPromenade);

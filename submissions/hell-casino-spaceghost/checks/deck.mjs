@@ -80,6 +80,26 @@ for (const [i, p] of deck.staff.entries()) {
   assert.equal(positions.readInt16LE(4 * i), p.x);
   assert.equal(positions.readInt16LE(4 * i + 2), p.y);
 }
+// Every named stop has someone within a short walk. Every host has an
+// approachable sprite and an individually written conversation in both map views.
+const registerBytes=await readFile(new URL("../web/maps/register.wad",import.meta.url));
+const registerWad=new WadParser(registerBytes.buffer.slice(registerBytes.byteOffset,registerBytes.byteOffset+registerBytes.byteLength));
+const crewLump=registerWad.getLumpData(registerWad.getLumpByName("HCSTAFF"));
+assert.deepEqual(JSON.parse(new TextDecoder().decode(crewLump)),deck.staff);
+for(const stop of deck.places){
+  assert(deck.staff.some(m=>Math.hypot(m.x-stop.x,m.y-stop.y)<=9*deck.nav.step),stop.name);
+}
+assert.equal(new Set(deck.staff.map(m=>m.area)).size,deck.staff.length);
+for (const m of deck.staff) {
+  for(const key of ["area","name","greeting","question","answer"]) assert(m[key]?.length,m.area+" "+key);
+  assert(Number.isInteger(m.portrait) && m.portrait>=0 && m.portrait<12);
+  assert(deck.map.things.some(t=>t.x===m.x && t.y===m.y),m.name);
+  assert([[0,-72],[0,72],[72,0],[-72,0]].some(([dx,dy])=>{
+    const stand={x:m.x+dx,y:m.y+dy};
+    return deck.nav.canWalk(stand.x,stand.y) && deck.nav.visible(stand,m,false) &&
+           deck.nav.path({x:0,y:-165},stand).length;
+  }),m.name+" accessible");
+}
 for (const stop of deck.places.filter((p) => p.tag >= 203)) {
   const route = deck.nav.path({ x: 0, y: -165 }, stop);
   assert(route.length > 0, stop.name);

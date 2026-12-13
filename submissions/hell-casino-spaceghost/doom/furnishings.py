@@ -292,6 +292,13 @@ def staff():
             k = (i * 108 + y) * 64
             p.rows[y] = [None if v == 255 else v for v in pixels[k : k + 64]]
         out.append((slot, p.patch(32, 107)))
+    crew = Path(__file__).with_name("packet-crew.idx").read_bytes()
+    for i, slot in enumerate(("POL5A0", "POL1A0", "POL4A0", "POL2A0", "COL6A0", "ELECA0", "TRE1A0", "SMITA0")):
+        p = Picture(64, 100)
+        for y in range(p.h):
+            offset = (i * p.h + y) * p.w
+            p.rows[y] = [None if v == 255 else v for v in crew[offset:offset + p.w]]
+        out.append((slot, p.patch(32, 99)))
     return out
 
 

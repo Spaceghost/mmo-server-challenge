@@ -1,4 +1,7 @@
 // Only private round sprites are composited over the two native sector renderers.
+import { mobTile } from "./cast-art.js";
+import { cast, mobHeight } from "./cast.js";
+import { slabDistance } from "./geometry.js";
 import { guns } from "./roster.js";
 let sheets;
 export function loadCast() {
@@ -51,28 +54,11 @@ function spark(c, x, y, r, color) {
   c.fillStyle = glow;
   c.fillRect(x - r, y - r, r * 2, r * 2);
 }
-function slabDistance(x, y, dx, dy, center) {
-  let near = 0,
-    far = Infinity;
-  for (const [p, v, lo, hi] of [
-    [x, dx, center - 12, center + 12],
-    [y, dy, -15, 15],
-  ]) {
-    if (Math.abs(v) < 0.00001) {
-      if (p < lo || p > hi) return Infinity;
-      continue;
-    }
-    let a = (lo - p) / v,
-      b = (hi - p) / v;
-    near = Math.max(near, Math.min(a, b));
-    far = Math.min(far, Math.max(a, b));
-    if (near > far) return Infinity;
-  }
-  return near;
-}
 export function ringPainter(canvas) {
   const c = canvas.getContext("2d");
+  const targetLabel = document.getElementById("ringTarget");
   let vignette;
+  const depths = new Float32Array(640);
   function scene(p, now, glass, quiet) {
     loadCast();
     c.clearRect(0, 0, 640, 400);
@@ -133,6 +119,7 @@ export function ringPainter(canvas) {
         }
       }
     }
+    depths.fill(-1);
     function behindCover(pt, width, paint) {
       // Restrict billboards to unobstructed columns even when only one shoulder is visible.
       c.save();
@@ -141,12 +128,13 @@ export function ringPainter(canvas) {
         hi = Math.min(640, Math.ceil(pt.x + width / 2));
       let start = lo;
       for (let u = lo; u <= hi; u++) {
-        const slope = (u + 0.5 - 320) / 320,
-          dx = sn + cs * slope,
-          dy = cs - sn * slope;
-        const blocked =
-          u === hi ||
-          Math.min(slabDistance(p.x, p.y, dx, dy, -78), slabDistance(p.x, p.y, dx, dy, 78)) < pt.depth;
+        if (u < hi && depths[u] < 0) {
+          const slope = (u + 0.5 - 320) / 320,
+            dx = sn + cs * slope,
+            dy = cs - sn * slope;
+          depths[u] = Math.min(slabDistance(p.x, p.y, dx, dy, -78), slabDistance(p.x, p.y, dx, dy, 78));
+        }
+        const blocked = u === hi || depths[u] < pt.depth;
         if (blocked) {
           if (u > start) c.rect(start, 0, u - start, 400);
           start = u + 1;
@@ -156,7 +144,7 @@ export function ringPainter(canvas) {
       paint();
       c.restore();
     }
-    const rival = project(p.ex, p.ey, 0);
+    const rival = !p.mobs && project(p.ex, p.ey, 0);
     if (rival && rival.x > -320 && rival.x < 960) {
       const short = !!(p.rivalFlags & 2),
         size = Math.min(850, ((short ? 25 : p.rivalFlags & 4 ? 67 : 54) * 320) / rival.depth);
@@ -186,13 +174,69 @@ export function ringPainter(canvas) {
           spark(c, rival.x + size * 0.09, rival.y - size * 0.54, size * 0.17, tint(p.rivalGun));
       });
     }
-    for (const shot of p.projectiles)
-      if (shot.gun >= 0) {
-        const pt = project(shot.x, shot.y, shot.z);
-        if (!pt) continue;
-        const radius = Math.max(4, Math.min(65, 2300 / pt.depth));
-        behindCover(pt, radius * 2, () => spark(c, pt.x, pt.y, radius, tint(shot.gun)));
+    function drawShot(shot, pt) {
+      const radius = Math.max(4, Math.min(65, (shot.owner ? 1850 : 2300) / pt.depth));
+      behindCover(pt, radius * 2, () => spark(c, pt.x, pt.y, radius, shot.color || tint(shot.gun)));
+    }
+    let targetName = "";
+    if (p.mobs) {
+      const actors = [];
+      for (const m of p.mobs) {
+        const pt = project(m.x, m.y, 0);
+        if (pt && pt.x > -550 && pt.x < 1190) actors.push({ pt, m });
       }
+      for (const shot of p.projectiles) {
+        const pt = project(shot.x, shot.y, shot.z);
+        if (pt) actors.push({ pt, shot });
+      }
+      actors.sort((a, b) => b.pt.depth - a.pt.depth);
+      for (const { pt, m, shot } of actors) {
+        if (shot) {
+          drawShot(shot, pt);
+          continue;
+        }
+        const actor = cast[m.kind],
+          scale = 320 / pt.depth;
+        const size = Math.min(850, mobHeight(m) * scale);
+        const bob = actor.float && !quiet ? 1.8 * Math.sin(now * 0.004 + m.id) : 0;
+        const foot = pt.y - ((actor.float || 0) + bob) * scale;
+        if (
+          m.hp &&
+          Math.abs(pt.x - 320) < size * 0.27 &&
+          foot >= 200 &&
+          foot - size <= 200 &&
+          Math.min(slabDistance(p.x, p.y, sn, cs, -78), slabDistance(p.x, p.y, sn, cs, 78)) >= pt.depth
+        )
+          targetName = actor.name;
+        const frame = m.hurt ? 3 : m.tell ? 2 : !quiet && Math.floor(m.stride / 10) % 2 ? 1 : 0;
+        behindCover(pt, size, () => {
+          c.fillStyle = "#0b121999";
+          c.beginPath();
+          c.ellipse(pt.x, pt.y, size * 0.28, Math.max(1, size * 0.05), 0, 0, Math.PI * 2);
+          c.fill();
+          if (m.chilled) spark(c, pt.x, foot - size * 0.45, size * 0.47, "#9bdfff");
+          if (!m.hp) c.globalAlpha = Math.min(1, m.hurt / 5);
+          mobTile(c, m.kind, frame, pt.x, foot, size);
+          if (m.tell)
+            spark(
+              c,
+              pt.x,
+              foot - size * 0.49,
+              size * (quiet ? 0.07 : 0.08 + 0.07 * (1 - m.tell / actor.tell)),
+              actor.color,
+            );
+        });
+      }
+    } else
+      for (const shot of p.projectiles) {
+        if (shot.gun < 0) continue;
+        const pt = project(shot.x, shot.y, shot.z);
+        if (pt) drawShot(shot, pt);
+      }
+    if (targetLabel.textContent !== targetName) {
+      targetLabel.textContent = targetName;
+      targetLabel.hidden = !targetName;
+    }
     if (!vignette) {
       vignette = c.createRadialGradient(320, 188, 115, 320, 195, 390);
       vignette.addColorStop(0, "#071c1b00");

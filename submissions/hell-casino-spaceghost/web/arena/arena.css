@@ -175,7 +175,7 @@ body.in-ring
 }
 .ring-life {
   display: grid;
-  grid-template-columns: auto minmax(50px, 8vw) 3ch;
+  grid-template-columns: auto minmax(50px, 8vw) max-content;
   gap: 0.15em 0.5em;
   align-items: center;
   font-size: 0.78rem;
@@ -228,4 +228,134 @@ body.in-ring
   #ringHud strong {
     font-size: 1em;
   }
+}
+
+#crewSign {
+  position: absolute;
+  bottom: 9.8rem;
+  right: clamp(8px, 2vw, 28px);
+  z-index: 6;
+  color: #fff0d3;
+  background: #1a302bec;
+  border: 1px solid #b29462;
+  border-radius: 3px;
+  padding: 0.57rem 0.85rem;
+  font: inherit;
+  box-shadow: 0 2px 12px #08161280;
+}
+body.in-ring #crewSign {
+  display: none;
+}
+#crewTalk {
+  width: min(35rem, 92vw);
+  padding: 0;
+  overflow: auto;
+  max-height: 90dvh;
+  background: linear-gradient(115deg, #162e2b, #263531 58%, #242326);
+  border: 1px solid #b89a68;
+  color: #ffefd1;
+  border-radius: 3px;
+  box-shadow: 0 15px 65px #060f10bb;
+}
+#crewTalk[open] {
+  display: grid;
+  grid-template-columns: clamp(88px, 19vw, 148px) 1fr;
+  align-items: center;
+}
+#crewTalk::backdrop {
+  background: #09150fb0;
+}
+.crew-face {
+  aspect-ratio: 1;
+  background: url(../art/packet-crew.webp) no-repeat;
+  background-size: 400% 300%;
+  margin: 0 -0.5rem 0 0.1rem;
+}
+.crew-lines {
+  padding: clamp(0.9rem, 3vw, 1.6rem);
+}
+.crew-lines small {
+  color: #dfba78;
+  text-transform: uppercase;
+  letter-spacing: 0.13em;
+}
+.crew-lines h2 {
+  font:
+    normal clamp(1.45rem, 4vw, 2rem) / 1.1 Georgia,
+    serif;
+  margin: 0.3em 0;
+}
+.crew-lines p {
+  font:
+    1.08rem/1.45 Georgia,
+    serif;
+  color: #f5e3c5;
+}
+.crew-lines button,
+#crewRoute {
+  border: 1px solid #a58f67;
+  background: #263c35;
+  color: #fff0d2;
+  padding: 0.45em 0.65em;
+  border-radius: 2px;
+  margin: 0.15rem 0.2rem 0.15rem 0;
+}
+#crewBye {
+  background: transparent;
+  color: #dbc9aa;
+}
+#crewDirectory {
+  margin: 1rem 0;
+}
+#crewDirectory summary {
+  cursor: pointer;
+  color: #e8ce9f;
+}
+#crewDirectory label {
+  display: block;
+  margin: 0.6rem 0 0.3rem;
+}
+#crewDestination {
+  max-width: 100%;
+  padding: 0.4rem;
+  background: #152921;
+  color: #fff0d2;
+}
+@media (max-width: 600px) {
+  #crewSign {
+    bottom: clamp(6.8rem, 26vh, 8.3rem);
+    font-size: 0.82rem;
+  }
+}
+#ringArt {
+  margin-top: 0.65rem;
+  color: #dec9a7;
+  font-size: 0.85rem;
+}
+#ringArt summary {
+  cursor: pointer;
+}
+#ringArt label,
+#ringArt input,
+#monsterArtState {
+  display: block;
+  margin-top: 0.45rem;
+  max-width: 100%;
+}
+
+#ringTarget {
+  position: absolute;
+  top: calc(50% + 1.25rem);
+  left: 50%;
+  transform: translateX(-50%);
+  font:
+    600 0.74rem/1.4 system-ui,
+    sans-serif;
+  letter-spacing: 0.03em;
+  color: #fff1ca;
+  background: #122023d9;
+  padding: 0.12rem 0.5rem;
+  border-bottom: 2px solid #bb9967;
+  white-space: nowrap;
+  pointer-events: none;
 }

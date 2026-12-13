@@ -20,10 +20,23 @@ Take the **Passage register → Fighting rings** to the Boiler Ring or Moonwake 
 
 Practice is free. For a wager, both players put in **5 or 25 play chips**. A knockout wins the pot. At 45 seconds the higher remaining health wins. A draw, cancellation before pairing, or an empty fight card after one minute returns each stake. Leaving after pairing forfeits to the other player. Shots, health and stakes belong to the two fighters. Table guests can keep playing their hands. [Arena mechanics and artwork](doom/README.md#the-fighting-rings)
 
+### Solo boarding drills
+
+Nell keeps the Boiler Ring and Ida keeps Moonwake. Choose **Solo · Boarding Party** on either fight card to repel three waves, or **Solo · Last Lantern** to survive a minute of reinforcements. Imps and Assault Troopers board together. Demons rush the rail, Pig Cops fire a spread, and Cacodemons and Octabrains attack from above. Watch for the wind-up, use the pillars for cover, and switch between Doom and JFBuild whenever you like. Both drills are free and pause from the round menu.
+
+![Nell welcomes a solo player before mixed boarding waves in the Boiler and Moonwake rings](doom/proof/boarding-party.gif)
+
+The default cast uses Freedoom monster sprites and original Hellboat designs for the Duke enemies. **Use your own monster art** reads matching sprites from a Doom IWAD or `DUKE3D.GRP` on your device. Available monsters appear in either renderer for the life of the tab. Solo AI, damage and projectiles run locally. [Solo simulation](web/arena/solo.js) · [Browser check](checks/solo.mjs)
+
+### Meet the crew
+
+Twenty hosts work the boat. Press **H** or tap **Talk** near a host to hear their greeting and ask about their berth. The passage register’s **Meet the crew** list guides you to each one. Ada can orient you at boarding, Odette has a part for you at the piano, Vera knows the portraits, and either ring host can take you to a fight card.
+
 ## Controls
 
 | Control | Action |
 | --- | --- |
+| **H** or **Talk** near a host | Speak with the crew member at this berth. |
 | ↑ / ↓, Enter, Esc | Choose a menu item, enter it, or go back. During mouse look, Esc releases the pointer. In the promenade, Esc opens the main menu and **Resume Game** returns to the same session. |
 | T or Chat | Speak to nearby passengers on your landing. During a poker hand, speak privately to your opponent. Enter sends and Esc returns to play. |
 | G at a revue instrument | Play the act. Tap the instrument or use 1, 2 and 3. Choose **Tip a partner** to invite a passenger standing at the same stop. The **Revue** playbill gives walking directions. |
@@ -123,6 +136,8 @@ node checks/cashiers.mjs http://127.0.0.1:8090/
 With Playwright Core and Chromium installed, the optional two-browser check takes one or more game URLs. Set `CHROME_BIN` if Chromium is installed separately. It checks two-way tipping, UTF-8 chat and keyboard focus, privacy at the table, and a real hand. In WebRTC mode it also checks room travel, play through a gateway interruption, and return to the same salon on reload.
 
 ```sh
+node checks/solo-simulation.mjs
+node checks/solo.mjs http://127.0.0.1:8090/
 node checks/menu.mjs http://127.0.0.1:8090/
 node checks/promenade.mjs http://127.0.0.1:8090/
 node checks/doom-multiplayer.mjs http://127.0.0.1:8090/ /tmp/hellcasino-proof

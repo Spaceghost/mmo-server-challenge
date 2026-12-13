@@ -1,4 +1,7 @@
-// Both native renderers consume the same two-player round on the game connection.
+// Both native renderers share a fight card, controls and presentation.
+import { warmMobs, setMobArt } from "./cast-art.js";
+import { drills } from "./cast.js";
+import { inPillar } from "./geometry.js";
 import { guns } from "./roster.js";
 import { cue } from "../saloon-sound.js";
 export const rings = [
@@ -65,6 +68,10 @@ export function fightingRings({ send, eligible, floor, hosted, isBuild, prepare,
     pendingCancel = false,
     engine = "doom",
     gun = 2;
+  let solo = null,
+    soloModule,
+    clockAt = 0,
+    remainder = 0;
   let cameraX = 0,
     cameraY = 0;
   let yaw = 0,
@@ -74,7 +81,9 @@ export function fightingRings({ send, eligible, floor, hosted, isBuild, prepare,
     fired = -1000,
     rivalFired = -1000,
     struck = -1000;
-  let leavingSite = -1;
+  let leavingSite = -1,
+    requestedSite = -1,
+    requestUntil = 0;
   let timer,
     previousInput = "",
     resultLine = "",
@@ -106,7 +115,9 @@ export function fightingRings({ send, eligible, floor, hosted, isBuild, prepare,
     $("ringLeave").textContent = leave || "";
     $("ringLeave").hidden = !leave;
     gear.hidden = action !== "join" && action !== "pause";
-    $("ringBuyIn").hidden = action === "pause";
+    $("ringBuyIn").hidden = action !== "join" || $("ringEvent").value !== "duel";
+    $("ringEventChoice").hidden = action !== "join";
+    $("ringArt").hidden = action !== "join" || $("ringEvent").value === "duel";
     $("ringControls").hidden = action !== "join" && action !== "pause";
     $("ringClose").hidden = phase === -1;
     showCard();
@@ -132,6 +143,11 @@ export function fightingRings({ send, eligible, floor, hosted, isBuild, prepare,
       sign.dataset.site = String(next);
       sign.textContent = rings[next].name + " · Fight card";
     }
+    if (requestedSite >= 0 && performance.now() > requestUntil) requestedSite = -1;
+    if (next >= 0 && next === requestedSite && !document.querySelector("dialog[open]")) {
+      requestedSite = -1;
+      enroll();
+    }
   }
   function enroll() {
     scan();
@@ -139,13 +155,51 @@ export function fightingRings({ send, eligible, floor, hosted, isBuild, prepare,
     action = "join";
     $("ringEngine").value = isBuild() ? "build" : "doom";
     prepare(rings[site], $("ringEngine").value);
+    chooseEvent();
+  }
+  function chooseEvent() {
+    const drill = drills[$("ringEvent").value];
     card(
-      "Fight card",
-      "Two players, 45 seconds. The winner takes both stakes. Ties return both. Leaving a paired round forfeits your stake.",
-      "Join round",
+      drill?.name || "Fight card",
+      drill
+        ? drill.brief + " Free entry. Your drill pauses when you open the round menu."
+        : "Two players, 45 seconds. The winner takes both stakes. Ties return both. Leaving a paired round forfeits your stake.",
+      drill ? "Start solo drill" : "Join round",
       "",
     );
+    if (drill) warmMobs();
   }
+  $("ringEvent").onchange = chooseEvent;
+  const artFiles = $("monsterFiles"),
+    families = new Map();
+  artFiles.onchange = async () => {
+    const files = Array.from(artFiles.files);
+    artFiles.disabled = true;
+    const errors = [];
+    try {
+      for (const file of files) {
+        try {
+          const { readMobArt } = await import("./mob-art.js");
+          const { family, sheet, rows } = await readMobArt(file);
+          setMobArt(family, sheet, rows);
+          const count = rows.filter(Boolean).length;
+          families.set(
+            family,
+            (family ? "Duke 3D" : "Doom") + (count < 3 ? " (" + count + " of 3 monsters)" : ""),
+          );
+        } catch {
+          errors.push("Could not read the monster frames in " + file.name + ".");
+        }
+      }
+      const loaded = [...families.values()].join(" and ");
+      $("monsterArtState").textContent = [loaded ? loaded + " art aboard for this tab." : "", ...errors]
+        .filter(Boolean)
+        .join(" ");
+    } finally {
+      artFiles.value = "";
+      artFiles.disabled = false;
+    }
+  };
   sign.onclick = enroll;
   $("ringEngine").onchange = () => {
     if (active()) setView($("ringEngine").value);
@@ -157,9 +211,13 @@ export function fightingRings({ send, eligible, floor, hosted, isBuild, prepare,
   $("ringLoadout").onchange = () => {
     if (active()) equip(+$("ringLoadout").value - gun);
   };
-  function command(verb) {
+  function buttonsHeld() {
     let buttons = 0;
     for (const bit of held.values()) buttons |= bit;
+    return buttons;
+  }
+  function command(verb) {
+    const buttons = buttonsHeld();
     const turn = Math.round((yaw / tau) * 65536) & 65535,
       pitch = Math.round(horizon / 2);
     const place = verb === 0 ? floor() : null;
@@ -182,7 +240,7 @@ export function fightingRings({ send, eligible, floor, hosted, isBuild, prepare,
     });
   }
   function input() {
-    if (!active()) return;
+    if (!active() || solo) return;
     const signature = [
       Math.round(yaw * 10000),
       Math.round(horizon / 2),
@@ -227,26 +285,31 @@ export function fightingRings({ send, eligible, floor, hosted, isBuild, prepare,
       return;
     }
     bill.close();
-    if (active()) canvas.focus();
-    else scan();
+    if (active()) {
+      clockAt = performance.now();
+      canvas.focus();
+    } else scan();
   }
   function pause() {
     if (!active()) return;
     clear();
     action = "pause";
     card(
-      "At the rail",
-      "The clock keeps running. Leaving awards the round to your rival.",
+      solo ? "Drill paused" : "At the rail",
+      solo
+        ? "Take your time. Your drill resumes when you return to the ring."
+        : "The clock keeps running. Leaving awards the round to your rival.",
       "Keep playing",
-      "Forfeit round",
+      solo ? "End drill" : "Forfeit round",
     );
   }
   $("ringBreak").onclick = pause;
   $("ringClose").onclick = closeCard;
   $("ringLeave").onclick = () => {
-    if (current && busy()) command(2);
+    if (solo) finishDrill("Returned to deck");
+    else if (current && busy()) command(2);
   };
-  $("ringEnter").onclick = () => {
+  $("ringEnter").onclick = async () => {
     if (action !== "join") {
       closeCard();
       return;
@@ -257,6 +320,32 @@ export function fightingRings({ send, eligible, floor, hosted, isBuild, prepare,
     }
     gun = +$("ringLoadout").value;
     engine = $("ringEngine").value;
+    const mode = $("ringEvent").value;
+    if (Object.hasOwn(drills, mode)) {
+      const selected = site;
+      try {
+        const mod = await (soloModule ||= import("./solo.js"));
+        if (
+          action !== "join" ||
+          !bill.open ||
+          !eligible() ||
+          busy() ||
+          site !== selected ||
+          $("ringEvent").value !== mode
+        )
+          return;
+        solo = mod.createDrill(mode);
+        soloStep = mod.stepDrill;
+        clockAt = performance.now();
+        remainder = 0;
+        present(soloFrame());
+      } catch {
+        soloModule = null;
+        solo = null;
+        $("ringTerms").textContent = "The drill could not load. Open the fight card to try again.";
+      }
+      return;
+    }
     if (!command(0)) {
       closeCard();
       return;
@@ -314,7 +403,10 @@ export function fightingRings({ send, eligible, floor, hosted, isBuild, prepare,
   window.addEventListener("keyup", (e) => key(e, false), true);
   window.addEventListener("blur", clear);
   document.addEventListener("visibilitychange", () => {
-    if (document.hidden) clear();
+    if (document.hidden) {
+      clear();
+      if (solo && active() && !bill.open) pause();
+    }
   });
   document.addEventListener("pointerlockchange", () => {
     if (!document.pointerLockElement) clear();
@@ -337,7 +429,10 @@ export function fightingRings({ send, eligible, floor, hosted, isBuild, prepare,
   );
   function reset() {
     clearInterval(timer);
+    solo = null;
+    soloStep = null;
     phase = 0;
+    requestedSite = -1;
     current = previous = null;
     held.clear();
     pendingCancel = false;
@@ -349,10 +444,78 @@ export function fightingRings({ send, eligible, floor, hosted, isBuild, prepare,
     if (bill.open) bill.close();
     sign.hidden = true;
   }
+  let soloStep;
+  function soloFrame() {
+    const mobs = solo.mobs.map((m) => ({ ...m }));
+    return {
+      phase: 2,
+      site,
+      skin: $("ringSkin").selectedIndex,
+      gun,
+      x: solo.x,
+      y: solo.y,
+      hp: solo.hp,
+      shots: solo.shots,
+      ticks: solo.ticks,
+      flags: 0,
+      mobs,
+      projectiles: solo.shotsInAir.map((p) => ({ ...p })),
+      wave: solo.wave,
+      breather: !!solo.nextWave,
+      kills: solo.kills,
+      rivalShots: 0,
+      rivalHP: 0,
+      ex: 0,
+      ey: 0,
+    };
+  }
+  function finishDrill(title) {
+    const { mode, kills, tick } = solo;
+    const place = site;
+    reset();
+    site = place;
+    changed();
+    action = "result";
+    if (document.pointerLockElement === canvas) document.exitPointerLock();
+    card(
+      title,
+      drills[mode].name +
+        " · " +
+        kills +
+        (kills === 1 ? " boarder" : " boarders") +
+        " repelled in " +
+        Math.floor(tick / 20) +
+        " seconds.",
+      "Back to deck",
+      "",
+    );
+    if (title === drills[mode].win || title === "Overrun") cue(title === "Overrun" ? "loss" : "win");
+  }
+  function advanceSolo() {
+    const now = performance.now();
+    if (bill.open || document.hidden) {
+      clockAt = now;
+      remainder = 0;
+      return;
+    }
+    remainder += Math.min(200, now - clockAt);
+    clockAt = now;
+    if (remainder < 50) return;
+    const controls = { buttons: buttonsHeld(), yaw, horizon, gun };
+    while (remainder >= 50 && !solo.result) {
+      soloStep(solo, controls);
+      remainder -= 50;
+    }
+    if (solo.result) finishDrill(solo.result);
+    else present(soloFrame());
+  }
   function snapshot(b) {
-    if (b.byteLength !== 48 || !busy()) return;
+    if (solo || b.byteLength !== 48 || !busy()) return;
     const n = readState(b);
     if ((phase === 1 || active()) && current.token !== n.token) return;
+    present(n);
+  }
+  function present(n) {
     const was = phase,
       now = performance.now();
     if (!n.phase) n.site = site;
@@ -392,11 +555,16 @@ export function fightingRings({ send, eligible, floor, hosted, isBuild, prepare,
         $("ringInk").hidden = false;
         document.body.classList.add("in-ring");
         $("ringVenue").textContent = rings[site].name;
-        $("ringPot").textContent = n.stake ? 2 * n.stake + " chip purse" : "Practice";
+        $("ringPot").textContent = solo
+          ? drills[solo.mode].name
+          : n.stake
+            ? 2 * n.stake + " chip purse"
+            : "Practice";
         $("ringView").textContent = engine === "doom" ? "View · Doom" : "View · JFBuild";
         $("ringGun").textContent = guns[gun][0];
         $("rivalName").textContent = n.rivalSkin ? "Marshal" : "Marine";
-        timer = setInterval(input, 90);
+        $("theirLife").max = solo ? 3 : 100;
+        timer = solo ? setInterval(advanceSolo, 25) : setInterval(input, 90);
         canvas.focus();
         changed();
         if (pendingCancel) command(2);
@@ -410,10 +578,19 @@ export function fightingRings({ send, eligible, floor, hosted, isBuild, prepare,
       if (previous.rivalShots !== n.rivalShots) rivalFired = now;
       if (previous.hp > n.hp) struck = now;
       $("yourLife").value = n.hp;
-      $("theirLife").value = n.rivalHP;
+      const aboard = solo ? n.mobs.filter((m) => m.hp).length : n.rivalHP;
+      if (solo) {
+        const label = n.breather
+          ? "Catch your breath"
+          : (solo.mode === "boarding" ? "Wave " : "Watch ") + n.wave + " / 3";
+        if ($("rivalName").textContent !== label) $("rivalName").textContent = label;
+      }
+      $("theirLife").value = aboard;
       $("yourHP").textContent = n.hp;
-      $("theirHP").textContent = n.rivalHP;
-      $("ringClock").textContent = "0:" + String(Math.ceil(n.ticks / 20)).padStart(2, "0");
+      $("theirHP").textContent = solo ? aboard + " aboard" : aboard;
+      const seconds = Math.ceil(n.ticks / 20);
+      $("ringClock").textContent =
+        Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
     } else {
       const prize = n.stake * 2,
         result = n.result;
@@ -453,7 +630,8 @@ export function fightingRings({ send, eligible, floor, hosted, isBuild, prepare,
     horizon = Math.max(-144, Math.min(144, horizon - dy));
   }
   function sample(now) {
-    const t = Math.max(0, Math.min(1, (now - received) / 100));
+    const interval = solo ? 50 : 100;
+    const t = Math.max(0, Math.min(1, (now - received) / interval));
     const dt = Math.min(0.08, (now - lastRender) / 1000);
     lastRender = now;
     look(
@@ -473,13 +651,19 @@ export function fightingRings({ send, eligible, floor, hosted, isBuild, prepare,
     };
     for (const field of ["ex", "ey"])
       p[field] = previous[field] + (current[field] - previous[field]) * t;
+    if (solo) {
+      p.mobs = current.mobs.map((m) => {
+        const old = previous.mobs?.find((other) => other.id === m.id);
+        return old ? { ...m, x: old.x + (m.x - old.x) * t, y: old.y + (m.y - old.y) * t } : m;
+      });
+    }
     // Present local footwork between snapshots. The next authoritative pose
     // corrects it, and only the server decides hits, cover and the payout.
-    let buttons = 0;
-    for (const bit of held.values()) buttons |= bit;
+    const buttons = buttonsHeld();
     const forward = Number(!!(buttons & 1)) - Number(!!(buttons & 2));
     const side = Number(!!(buttons & 8)) - Number(!!(buttons & 4));
-    const stride = t * 0.1 * (p.flags & 1 ? 55 : 140) * (forward && side ? Math.SQRT1_2 : 1);
+    const stride =
+      t * (interval / 1000) * (p.flags & 1 ? 55 : 140) * (forward && side ? Math.SQRT1_2 : 1);
     const targetX = Math.max(
       -138,
       Math.min(138, current.x + stride * (Math.sin(yaw) * forward + Math.cos(yaw) * side)),
@@ -489,11 +673,10 @@ export function fightingRings({ send, eligible, floor, hosted, isBuild, prepare,
       Math.min(98, current.y + stride * (Math.cos(yaw) * forward - Math.sin(yaw) * side)),
     );
     const blend = 1 - Math.exp(-dt / 0.026);
-    const cover = (x, y) => Math.abs(Math.abs(x) - 78) < 19 && Math.abs(y) < 22;
     const x = cameraX + (targetX - cameraX) * blend,
       y = cameraY + (targetY - cameraY) * blend;
-    cameraX = cover(x, cameraY) ? current.x : x;
-    cameraY = cover(cameraX, y) ? current.y : y;
+    cameraX = inPillar(x, cameraY) ? current.x : x;
+    cameraY = inPillar(cameraX, y) ? current.y : y;
     p.x = cameraX;
     p.y = cameraY;
     p.moving = Math.hypot(current.ex - previous.ex, current.ey - previous.ey) > 1;
@@ -506,7 +689,13 @@ export function fightingRings({ send, eligible, floor, hosted, isBuild, prepare,
     active,
     busy,
     scan,
+    requestCard(index) {
+      requestedSite = index;
+      requestUntil = performance.now() + 12000;
+      scan();
+    },
     departing(target) {
+      requestedSite = -1;
       if (site !== target) leavingSite = site;
       scan();
     },

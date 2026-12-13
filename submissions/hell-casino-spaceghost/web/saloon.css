@@ -1,4 +1,4 @@
-dialog:not(#widowTable) {
+dialog:not(#widowTable,#crewTalk,#ringBill) {
   border-radius: 3px 9px 9px 3px;
   border: 1px solid #a6824f;
   border-left: 6px solid #56362d;
@@ -16,21 +16,21 @@ dialog:not(#widowTable) {
     inset 0 0 0 5px #987a4f,
     0 18px 60px #080f0ab3;
 }
-dialog:not(#widowTable)[open] {
+dialog:not(#widowTable,#crewTalk,#ringBill)[open] {
   transform-origin: 30% 80%;
   animation: openBook 0.25s ease-out;
 }
-dialog:not(#widowTable)::backdrop {
+dialog:not(#widowTable,#crewTalk,#ringBill)::backdrop {
   background: #101711a8;
 }
-dialog:not(#widowTable) .dialoghead {
+dialog:not(#widowTable,#crewTalk,#ringBill) .dialoghead {
   padding-bottom: 11px;
   border-bottom: 3px double #a78b65;
 }
-dialog:not(#widowTable) .dialoghead h2 {
+dialog:not(#widowTable,#crewTalk,#ringBill) .dialoghead h2 {
   font-style: italic;
 }
-dialog:not(#widowTable) button {
+dialog:not(#widowTable,#crewTalk,#ringBill) button {
   color: #f4e6c4;
   background: #263b30;
 }
@@ -852,7 +852,7 @@ body.at-table #tip:not(:empty) {
     transform: translate(-6px, -1px) rotate(-2deg);
   }
 }
-dialog:not(#widowTable)[open] .dialoghead::before {
+dialog:not(#widowTable,#crewTalk,#ringBill)[open] .dialoghead::before {
   animation: sealLight 4.5s ease-in-out infinite;
 }
 @keyframes sealLight {

@@ -25,7 +25,7 @@ for (let offset = 1; offset <= 103; ++offset) {
     assert.deepEqual(tips.pop(), direction ? [peer, self, tick] : [self, peer, tick]);
   }
 }
-for (let staff = 0; staff < 13; ++staff) {
+for (let staff = 0; staff < 15; ++staff) {
   finish(0x70 + staff);
   assert.deepEqual(tips.pop(), [self, 0xffff0000 + staff, tick]);
 }
@@ -39,6 +39,12 @@ for (const direction of [0, 128]) {
   reader.read(0xa5, peer, self, show);
   finish(0x7f | direction);
   assert.deepEqual(tips.pop(), direction ? [0xfffe0042, self, tick] : [self, 0xfffe0042, tick]);
+}
+for(let index=15;index<20;index++){
+  const target=(0xffff0000+index)>>>0;
+  peer.setUint32(0,(self^target)>>>0,true);
+  reader.read(0xa5,peer,self,show);finish(0x7f);
+  assert.deepEqual(tips.pop(),[self,target,tick]);
 }
 for (const patch of [0x81, 0xf145, 0x70125a]) {
   const n = Math.ceil((32 - Math.clz32(patch)) / 8);
