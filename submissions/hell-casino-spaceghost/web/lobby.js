@@ -645,7 +645,7 @@ export function walkToOtherChair() {
   const north = mapHere(p).y < tableRoom.y;
   follow(tableRoom.chairs[north ? 1 : 0], tableRoom.kind, north ? Math.PI : 0);
 }
-function follow(to, kind, face, after) {
+function follow(to, kind, face, after, gate) {
   const p = position();
   if (!active || seated || !p) return;
   const start = mapHere(p), next = tableRooms[kind];
@@ -660,16 +660,32 @@ function follow(to, kind, face, after) {
       if (!path.length) return;
       points.push(...path);
     }
+  } else if (gate) {
+    // Line up on the boarding side and actually walk across the film. The
+    // waypoint tolerance can stop a walk aimed only at the surface too early.
+    const approach = { x: gate.x, y: gate.y - 94 };
+    const first = deck.nav.path(start, approach), last = deck.nav.path(approach, to);
+    if (!first.length || !last.length) return;
+    points.push(...first, ...last);
   } else points.push(...deck.nav.path(start, to));
   if (!points.length) return;
   stepDown();
   keys.clear();
-  target = { points, step: 0, kind, face, after, chair: next && to };
+  target = { points, step: 0, kind, face, after, portal: gate?.portal, chair: next && to };
   autoDir = [0, 0];
   navigate();
 }
 export function walkOnDeck(x, z, face, after) {
   follow({ x: x * deck.units, y: -z * deck.units }, undefined, face, after);
+}
+export function walkThroughPortal(gate) {
+  follow({ x: gate.x, y: gate.y + 80 }, undefined, 0, undefined, gate);
+}
+export function resumeWalk(names) {
+  if (!active || seated) return;
+  keys.clear();
+  for (const name of names) if (name) keys.add(name);
+  sendDirection();
 }
 export function returnToPromenade(after) {
   if (tableRoom) follow(tableRoom.outside, undefined, Math.PI, after);
@@ -846,6 +862,7 @@ function draw() {
     emit("floorroom", roomInfo);
   }
   const guided = !!target;
+  const guidedPortal = target?.portal;
   if (active) navigate();
   const onCasinoFloor = active && !seated && !separate;
   const hideCart = !onCasinoFloor || !cart;
@@ -867,6 +884,7 @@ function draw() {
   if (progress.textContent !== routeLabel) progress.textContent = routeLabel;
   emit("world:floor", {
     guided,
+    guidedPortal,
     own,
     people,
     self,

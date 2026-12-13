@@ -1,200 +1,192 @@
-// Board through the public entrance and use both doors with ordinary player controls.
+// Walk through both bubbles using the public player's real keyboard or touch pad.
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || "playwright-core");
 const [base, photos] = process.argv.slice(2);
 if (!base) throw Error("Supply the game URL and an optional screenshot directory.");
 if (photos) await mkdir(photos, { recursive: true });
+const gpu = process.env.PORTAL_WEBGPU === "1";
 const browser = await chromium.launch({
   executablePath: process.env.CHROME_BIN,
-  args: ["--no-proxy-server", "--disable-webgpu", "--enable-unsafe-swiftshader", "--disable-gpu-watchdog"],
+  args: ["--no-proxy-server", "--enable-unsafe-swiftshader", "--disable-gpu-watchdog", ...(gpu
+    ? ["--enable-unsafe-webgpu", "--use-angle=swiftshader", "--use-vulkan=swiftshader", "--enable-features=Vulkan"]
+    : ["--disable-webgpu"])],
 });
-const errors = [];
-let frame = 0;
-async function record(page, count) {
-  if (!photos) return;
-  for (let i = 0; i < count; i++) {
-    await page.screenshot({ path: photos + "/" + String(frame++).padStart(3, "0") + ".jpg", quality: 90 });
-    await page.waitForTimeout(80);
-  }
-}
-async function board(touch = false, renderer) {
-  const page = await browser.newPage({
-    viewport: touch ? { width: 390, height: 780 } : { width: 960, height: renderer ? 390 : 600 },
-    hasTouch: touch,
+const errors = [], arenaPackets = [];
+let frames = 0;
+
+async function board({ touch = false, renderer, blockMap = false } = {}) {
+  const page = await browser.newPage({ hasTouch: touch, isMobile: touch,
+    viewport: touch ? { width: 390, height: 780 } : { width: 960, height: 600 } });
+  page.setDefaultTimeout(gpu ? 35000 : 20000);
+  page.on("pageerror", e => errors.push(e.message));
+  page.on("websocket", ws => {
+    if (new URL(ws.url()).pathname !== "/ws") return;
+    let rest = Buffer.alloc(0);
+    ws.on("framesent", ({payload}) => {
+      rest = Buffer.concat([rest, Buffer.from(payload)]);
+      while (rest.length >= 3) {
+        const size = rest.readUInt16LE(0) + 2;
+        if (rest.length < size) break;
+        if (rest[2] === 0xac) arenaPackets.push(rest[2]);
+        rest = rest.subarray(size);
+      }
+    });
   });
-  page.setDefaultTimeout(30000);
-  page.on("pageerror", (e) => errors.push(e.message));
   await page.addInitScript(() => {
-    document.addEventListener("world:floor", ({ detail: d }) => {
+    window.openedCard = false;
+    new MutationObserver(ms => {
+      if (ms.some(m => m.target.id === "ringBill")) window.openedCard = true;
+    }).observe(document, {subtree: true, attributes: true, attributeFilter: ["open"]});
+    document.addEventListener("world:floor", ({detail: d}) => {
       if (!d.self) return;
       const p = d.project(d.self, d.self);
-      window.deckPose = { x: p.x * 50, y: -p.z * 50, room: d.room.key, layer: d.layer };
+      window.deckPose = {x: p.x * 50, y: -p.z * 50, room: d.room.key, layer: d.layer};
     });
   });
   const url = new URL(base);
-  if (renderer) url.searchParams.set("renderer", renderer);
   url.searchParams.set("room", "salon-" + (1000000 + Math.floor(Math.random() * 8000000)));
+  if (renderer) url.searchParams.set("renderer", renderer);
+  if (blockMap) await page.route("**/build-engine/hellboat.grp.gz", r => r.abort());
   await page.goto(url.href);
-  await page.locator("#boardPacket").click();
-  await page.waitForFunction(
-    () => window.deckPose && document.querySelector("#bank").textContent === "100",
-  );
-  for (const id of ["boardingDoor", "lanternDoor", "dukeShortcut"]) {
-    const el = page.locator("#" + id);
-    await el.waitFor({ state: "visible" });
-    const r = await el.boundingBox();
-    assert(r.x >= 0 && r.x + r.width <= page.viewportSize().width + 1, id + " fits at boarding");
-    await page.waitForFunction((id) => {
-      const button = document.getElementById(id),
-        rect = button.getBoundingClientRect();
-      return button.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
-    }, id);
+  if (touch) await page.locator("#boardPacket").tap();
+  else {
+    await page.locator("#boardPacket").waitFor();
+    await page.keyboard.press("Home");
+    await page.keyboard.press("Enter");
   }
+  await page.waitForFunction(() => window.deckPose && document.querySelector("#bank").textContent === "100");
+  await page.locator('#scene[data-bubbles~="boarding"][data-bubbles~="lantern"]').waitFor();
   return page;
 }
-const pose = (page) => page.evaluate(() => window.deckPose);
-async function offer(page, mode) {
-  await page.locator("#ringBill[open]").waitFor();
-  assert.equal(await page.locator("#ringEvent").inputValue(), mode);
-  assert.equal(await page.locator("#ringEngine").inputValue(), "build");
-  assert.match(await page.locator("#ringBillPlace").textContent(), /Duke Nukem 3D/);
-  assert.equal(await page.locator("#ringEnter").textContent(), "Play in Duke 3D");
-  for (const id of ["ringEventChoice", "ringEngineChoice", "ringBuyIn"])
-    assert(!(await page.locator("#" + id).isVisible()), id);
-  const p = await pose(page);
-  assert(Math.hypot(p.x - (mode === "boarding" ? -64 : 64), p.y - 25) <= 62);
-  return p;
+async function movement(page, touch) {
+  if (!touch) return (key, down) => down ? page.keyboard.down(key) : page.keyboard.up(key);
+  const device = await page.context().newCDPSession(page);
+  return async (key, down) => {
+    const r = await page.locator('#pad [data-key="' + key + '"]').boundingBox();
+    assert(r, "touch movement pad is visible");
+    await device.send("Input.dispatchTouchEvent", {type: down ? "touchStart" : "touchEnd",
+      touchPoints: down ? [{x: r.x + r.width / 2, y: r.y + r.height / 2}] : []});
+  };
 }
-async function playing(page, key) {
-  await page
-    .locator(
-      '#scene[data-level="HELLBOAT.MAP"][data-renderer="jfbuild-software"][data-ring-key="' + key + '"]',
-    )
-    .waitFor();
-  await page.locator('#scene[data-ring-splats="webgl2"]').waitFor();
-  await page.waitForFunction(() => Number.parseInt(document.querySelector("#theirHP").textContent) > 0);
-  assert.equal(await page.locator("#bank").textContent(), "100");
-  assert(!(await page.locator("#dukeShortcut").isVisible()));
+const pose = page => page.evaluate(() => window.deckPose);
+async function align(page, move, x) {
+  // A core tick can strafe 28 Doom units. Release a short real key/pad
+  // press before inspecting the next server pose, even on a slow renderer.
+  for (let i = 0; i < 22; i++) {
+    const dx = x - (await pose(page)).x;
+    if (Math.abs(dx) < 24) return;
+    const key = dx > 0 ? "d" : "a";
+    await move(key, true);
+    await new Promise(resolve => setTimeout(resolve, Math.abs(dx) > 80 ? 90 : 40));
+    await move(key, false);
+    await page.waitForTimeout(155);
+  }
+  throw Error("Could not align with bubble at " + x + " from " + JSON.stringify(await pose(page)));
 }
-async function back(page, entry) {
-  await page.locator("#ringBreak").click();
-  await page.getByRole("button", { name: "End drill", exact: true }).click();
-  await page.getByRole("button", { name: "Back to deck", exact: true }).click();
-  await page.locator("#scene:not([data-ring-key])").waitFor();
-  await page.waitForTimeout(350);
-  assert(!(await page.locator("#ringBill").isVisible()));
-  const p = await pose(page);
-  assert.equal(p.room, entry.room);
-  assert.equal(p.layer, entry.layer);
-  assert(Math.hypot(p.x - entry.x, p.y - entry.y) < 35);
-  assert.equal(await page.locator("#bank").textContent(), "100");
+async function cross(page, move, key, until, linger = 0) {
+  await move(key, true);
+  try {
+    await page.waitForFunction(until, null, {polling: 10});
+    if (linger) await page.waitForTimeout(linger);
+  } catch (cause) {
+    const state = await page.evaluate(() => ({deck: window.deckPose, view: {...document.querySelector("#scene").dataset},
+      target: document.querySelector("#ringTarget").textContent, notice: document.querySelector("#bubbleNotice").textContent}));
+    throw Error("Walking with " + key + " stopped at " + JSON.stringify(state), {cause});
+  } finally { await move(key, false); }
+}
+async function cameraRoll(page, work) {
+  if (!photos) return work();
+  let running = true;
+  const record = async () => {
+    while (running) {
+      await page.screenshot({ path: photos + "/" + String(frames++).padStart(3, "0") + ".jpg", quality: 90 });
+      await page.waitForTimeout(90);
+    }
+  };
+  const done = record();
+  try { await work(); } finally { running = false; await done; }
+}
+async function walkGame(mode, {touch = false, retry = false, renderer, aisle = false} = {}) {
+  const page = await board({touch, renderer, blockMap: retry});
+  const move = await movement(page, touch);
+  const start = await pose(page);
+  if (aisle) {
+    // On the surface the inward half of a sideways view still sees the destination.
+    const projected = await page.evaluate(async () => {
+      const {filmOutline, bubbleRadius, bubbleEye} = await import("/arena/bubbles.js");
+      const ctx = document.createElement("canvas").getContext("2d");
+      const camera = {x: 0, y: -bubbleRadius, h: bubbleEye, yaw: 1.6, horizon: 0};
+      const outline = filmOutline(camera, {x: 0, y: 0});
+      return [ctx.isPointInPath(outline.path, 60, 200), ctx.isPointInPath(outline.path, 580, 200)];
+    });
+    assert.deepEqual(projected, [true, false]);
+    await align(page, move, 0);
+    await cross(page, move, "w", () => window.deckPose.y > 75);
+    await cross(page, move, "s", () => window.deckPose.y < -110);
+    assert(await page.locator("#ringHud").isHidden(), "the aisle between entrances stays public");
+  }
+  await cameraRoll(page, async () => {
+    if (photos) await page.waitForTimeout(450);
+    await align(page, move, mode === "boarding" ? -64 : 64);
+    if (renderer !== "classic") {
+      if ((await pose(page)).y < -108) await cross(page, move, "w", () => window.deckPose.y >= -108);
+      // Verify the project's real splat layer in the window while the passenger
+      // is still on the public side and the private game's clock has not started.
+      await page.locator('#scene[data-bubble-splats="' + (gpu ? "webgpu" : "webgl2") + '"]').waitFor();
+      assert(await page.locator("#ringHud").isHidden());
+    }
+    if (retry) {
+      await cross(page, move, "w", () => document.querySelector("#bubbleNotice").textContent.includes("could not open"));
+      assert(await page.locator("#ringHud").isHidden());
+      await page.unroute("**/build-engine/hellboat.grp.gz");
+      await cross(page, move, "s", () => window.deckPose.y < -95);
+    }
+    await cross(page, move, "w", () => !document.querySelector("#ringHud").hidden, 320);
+    const entry = await pose(page);
+    const ring = mode === "boarding" ? "boiler-ring" : "moonwake-ring";
+    await page.locator('#scene[data-renderer="jfbuild-software"][data-level="HELLBOAT.MAP"][data-ring-key="' + ring + '"]').waitFor();
+    if (renderer !== "classic") await page.locator('#scene[data-ring-splats="' + (gpu ? "webgpu" : "webgl2") + '"]').waitFor();
+    await page.waitForFunction(() => parseInt(document.querySelector("#theirHP").textContent) > 0);
+    assert.equal(await page.locator("#ringPot").textContent(), mode === "boarding" ? "Boarding Party" : "Last Lantern");
+    if (!touch) {
+      await page.keyboard.down("f");
+      await page.waitForTimeout(460);
+      await page.keyboard.up("f");
+      // Turn until the return bubble is directly in the crosshair, then walk into the view.
+      await cross(page, move, "x", () => document.querySelector("#ringTarget").textContent === "Promenade");
+      await page.locator('#scene[data-bubbles="promenade"]').waitFor();
+      if (photos) await page.waitForTimeout(400);
+    }
+    await cross(page, move, touch ? "s" : "w", () => document.querySelector("#ringHud").hidden);
+    await page.locator("#scene:not([data-ring-key])").waitFor();
+    await page.getByText(/Back on the promenade ·/).waitFor();
+    const end = await pose(page);
+    assert.equal(end.room, start.room);
+    assert.equal(end.layer, start.layer);
+    assert(Math.hypot(end.x - entry.x, end.y - entry.y) < 185, "back at the same physical entrance");
+    assert.equal(await page.locator("#bank").textContent(), "100");
+    assert.equal(await page.evaluate(() => window.openedCard), false, "a crossing never opened a dialog");
+    if (photos) await page.waitForTimeout(480);
+  });
+  await page.close();
+  console.log(mode, touch ? "touch pad" : "keyboard", renderer || "auto", retry ? "with native-map retry" : "", "passed");
 }
 try {
-  const desktop = await board();
-  const calls = [];
-  desktop.on("request", (r) => calls.push(new URL(r.url()).pathname));
-  await record(desktop, 7);
-  await desktop.locator("#boardingDoor").click();
-  if (photos)
-    for (let i = 0; i < 12 && !(await desktop.locator("#ringBill").isVisible()); i++)
-      await record(desktop, 1);
-  const entry = await offer(desktop, "boarding");
-  await desktop.locator("#ringLoadout").selectOption("5");
-  await record(desktop, 5);
-  // A missing native map must keep the guest at the entrance and allow a retry.
-  await desktop.route("**/build-engine/hellboat.grp.gz", (route) => route.abort(), { times: 1 });
-  await desktop.locator("#ringEnter").click();
-  await desktop.getByText(/engine or map could not load/).waitFor();
-  assert(!(await desktop.locator("#ringHud").isVisible()));
-  await desktop.locator("#ringEnter").click();
-  await playing(desktop, "boiler-ring");
-  assert(calls.some((p) => p.endsWith("/build-engine/hellboat.grp.gz")));
-  assert(calls.some((p) => p.endsWith("/build-engine/engine.wasm")));
-  await record(desktop, 6);
-  await desktop.keyboard.down("Space");
-  await desktop.waitForFunction(() => document.querySelector("#theirHP").textContent === "1 aboard");
-  await desktop.keyboard.up("Space");
-  await record(desktop, 6);
-  await back(desktop, entry);
-  await desktop.getByRole("button", { name: "Duke Nukem 3D portals" }).click();
-  await record(desktop, 6);
-  await desktop.locator('#dukeRoutes [data-duke="lantern"]').click();
-  const second = await offer(desktop, "lantern");
-  await desktop.locator("#ringEnter").click();
-  await playing(desktop, "moonwake-ring");
-  await record(desktop, 8);
-  await back(desktop, second);
-  await desktop.close();
-
-  const phone = await board(true);
-  // Tap the painted doorway itself below its nameplate.
-  const scene = await phone.locator("#scene").boundingBox();
-  const p = await pose(phone),
-    depth = 25 - p.y;
-  await phone.touchscreen.tap(
-    scene.x + scene.width * (0.5 + (64 - p.x) / (2 * depth)),
-    scene.y + scene.height * 0.5,
-  );
-  const mobileEntry = await offer(phone, "lantern");
-  await phone.locator("#ringEnter").tap();
-  await playing(phone, "moonwake-ring");
-  await back(phone, mobileEntry);
-  await phone.locator("#dukeShortcut").tap();
-  await phone.locator('#dukeRoutes [data-duke="lantern"]').tap();
-  await offer(phone, "lantern");
-  await phone.locator("#ringClose").tap();
-  await phone.close();
-
-  const walker = await board(false, "build");
-  await walker.locator('#scene[data-renderer="jfbuild-software"]').waitFor();
-  await walker.locator("#scene").focus();
-  if ((await pose(walker)).x > -47) {
-    await walker.keyboard.down("a");
-    await walker.waitForFunction(() => window.deckPose.x < -47);
-    await walker.keyboard.up("a");
+  await walkGame("boarding", {aisle: true, renderer: gpu ? "splat" : undefined});
+  await walkGame("lantern", {renderer: "build"});
+  if (!photos) {
+    await walkGame("lantern", {touch: true});
+    await walkGame("boarding", {renderer: "classic", retry: true});
+    // The optional directory walks the same floor and crosses the actual shell.
+    const guided = await board({renderer: "classic"});
+    await guided.locator("#dukeShortcut").click();
+    await guided.locator('#dukeRoutes button[data-duke="lantern"]').click();
+    await guided.locator('#scene[data-ring-key="moonwake-ring"][data-level="HELLBOAT.MAP"]').waitFor();
+    assert.equal(await guided.evaluate(() => window.openedCard), false);
+    await guided.close();
   }
-  await walker.keyboard.down("w");
-  await offer(walker, "boarding");
-  await walker.keyboard.up("w");
-  await walker.keyboard.press("Escape");
-  await walker.waitForTimeout(350);
-  assert(!(await walker.locator("#ringBill").isVisible()));
-  await walker.locator("#dukeShortcut").click();
-  await walker.locator('#dukeRoutes [data-duke="boarding"]').click();
-  const buildEntry = await offer(walker, "boarding");
-  await walker.locator("#ringEnter").click();
-  await playing(walker, "boiler-ring");
-  await back(walker, buildEntry);
-  assert.equal(await walker.locator("#scene").getAttribute("data-renderer"), "jfbuild-software");
-  await walker.close();
-
-  const joining = await browser.newPage({ viewport: { width: 960, height: 600 } });
-  joining.setDefaultTimeout(30000);
-  joining.on("pageerror", (e) => errors.push(e.message));
-  const heldFrames = [];
-  let release;
-  await joining.routeWebSocket("**/ws", (client) => {
-    const server = client.connectToServer();
-    let held = true;
-    server.onMessage((message) => (held ? heldFrames.push(message) : client.send(message)));
-    release = () => {
-      held = false;
-      for (const frame of heldFrames) client.send(frame);
-    };
-  });
-  await joining.goto(base);
-  await joining.locator("#boardPacket").click();
-  await joining.locator("#lanternDoor").click();
-  assert.equal(await joining.locator("#lanternDoor").getAttribute("aria-busy"), "true");
-  assert(!(await joining.locator("#ringBill").isVisible()));
-  release();
-  await joining.getByRole("button", { name: "Play in Duke 3D" }).waitFor();
-  assert.equal(await joining.locator("#ringEvent").inputValue(), "lantern");
   assert.deepEqual(errors, []);
-  console.log(
-    "Both boarding doors, walk-up and touch entry, an early click during connection, native-map retry, WebGL2 ring splats, combat and same-deck returns passed.",
-  );
-} finally {
-  await browser.close();
-}
+  assert.deepEqual(arenaPackets, []);
+  console.log("Walk-through bubbles, private combat and same-deck returns passed.");
+} finally { await browser.close(); }

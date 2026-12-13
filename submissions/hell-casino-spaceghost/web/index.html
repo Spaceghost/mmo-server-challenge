@@ -129,6 +129,7 @@
         aria-label="The Doom riverboat. Walk with WASD, select a table, or open the room directory."
       ></canvas>
       <canvas hidden id="ringInk" width="640" height="400" aria-hidden="true"></canvas>
+      <output id="bubbleNotice" role="status" hidden></output>
       <div class="edge" aria-hidden="true"></div>
       <button hidden id="crewSign" aria-haspopup="dialog"></button>
       <dialog id="crewTalk" aria-labelledby="crewName">
@@ -190,8 +191,8 @@
         </button>
         <button class="pin door-pin" id="nextDoor">Next salon</button
         ><button class="pin door-pin" id="mirrorDoor">Mirror passage</button>
-        <button class="pin duke-pin" id="boardingDoor" data-duke="boarding" aria-label="Duke Nukem 3D · Boarding Party"><small>Duke Nukem 3D</small>Boarding Party</button>
-        <button class="pin duke-pin" id="lanternDoor" data-duke="lantern" aria-label="Duke Nukem 3D · Last Lantern"><small>Duke Nukem 3D</small>Last Lantern</button>
+        <span class="pin duke-pin" id="boardingDoor" data-duke="boarding"><small>Walk through · Duke 3D</small>Boarding Party</span>
+        <span class="pin duke-pin" id="lanternDoor" data-duke="lantern"><small>Walk through · Duke 3D</small>Last Lantern</span>
         <button class="pin door-pin" id="buildMark">Duke 3D · Explore the Hellboat</button>
         <button class="pin door-pin" id="doorMark" hidden>Promenade ↗</button>
         <button class="pin table-pin" id="chairMark" hidden>Opposite chair</button>
@@ -415,7 +416,7 @@
         <h3>Meet the crew</h3>
         <p>Press H or tap Talk near a host. You can ask about their berth or use Meet the crew in the passage register for a guided walk. Nell and Ida can take you to a fight card.</p>
         <h3>Duke Nukem 3D portals</h3>
-        <p>Walk toward a lit arch at boarding or choose Duke 3D portals on the deck. The copper door opens Boarding Party in the Boiler Ring. The blue door opens Last Lantern at Moonwake. Start the solo game from its card. Leaving the game brings you back to your doorway.</p>
+        <p>Walk through either bubble ahead of boarding. The copper one leads to Boarding Party in the Boiler Ring. The blue one leads to Last Lantern at Moonwake. Turn around and walk back through the bubble to return to the promenade.</p>
         <h3>The fighting rings</h3>
         <p>Walk to either ring through the passage register, or approach it on foot. Two players in the same salon choose the same ring and stake. Each chooses a character, weapon and engine view independently. The winner collects the pot. Ties and unmatched rounds return each stake. Leaving a paired round forfeits. Practice costs zero chips. Either ring also offers two free solo drills with a mixed Doom and Duke cast. Change engine views during a drill, or pause it from the round menu.</p>
         <h3>The Widow’s Twenty-One</h3>

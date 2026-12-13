@@ -59,9 +59,10 @@ export function ringPainter(canvas) {
   const targetLabel = document.getElementById("ringTarget");
   let vignette;
   const depths = new Float32Array(640);
-  function scene(p, now, glass, quiet) {
+  function scene(p, now, glass, quiet, drawPortal) {
     loadCast();
     c.clearRect(0, 0, 640, 400);
+    const aimingAtExit = drawPortal?.(c, p, now);
     const sn = Math.sin(p.yaw),
       cs = Math.cos(p.yaw),
       eye = p.flags & 2 ? 20 : p.flags & 4 ? 49 : 41,
@@ -178,7 +179,7 @@ export function ringPainter(canvas) {
       const radius = Math.max(4, Math.min(65, (shot.owner ? 1850 : 2300) / pt.depth));
       behindCover(pt, radius * 2, () => spark(c, pt.x, pt.y, radius, shot.color || tint(shot.gun)));
     }
-    let targetName = "";
+    let targetName = aimingAtExit ? "Promenade" : "";
     if (p.mobs) {
       const actors = [];
       for (const m of p.mobs) {

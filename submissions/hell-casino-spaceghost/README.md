@@ -12,9 +12,9 @@ Walk up to a table from any open aisle. The floor opens onto Crown Keep’s sand
 
 ### Duke Nukem 3D portals
 
-Choose **New Game** and look straight ahead. The **copper arch on the left** leads to Boarding Party, three waves in the Boiler Ring. The **blue arch on the right** leads to Last Lantern, a one-minute stand at Moonwake. Walk up, click the sign, or tap the doorway, then choose **Play in Duke 3D**. Both original Hellboat games run in JFBuild, a port of the engine used by Duke Nukem 3D. **Round menu → End drill → Back to deck** returns you to your doorway with your chips. From elsewhere on the promenade, **Duke 3D portals** guides you to either arch.
+From boarding, walk through the **copper bubble on the left** for Boarding Party, three waves in the Boiler Ring. The **blue bubble on the right** leads to Last Lantern, a one-minute stand at Moonwake. You can see each ring through its arch before you cross. Use **WASD**, the arrow keys or the touch pad. Turn around and walk through the bubble to return to the same promenade with your chips. Both games are original Hellboat levels running in JFBuild, a port of the engine used by Duke Nukem 3D.
 
-![Boarding the Hellboat, entering the copper arch and playing both Duke 3D portal games](doom/proof/duke-portals.gif)
+![Walking through the copper and blue bubbles into the Hellboat games and back](doom/proof/duke-portals.gif)
 
 To tour the whole **Build-engine Hellboat**, use the same shortcut and choose **Walk to the Build-engine Hellboat**. The starboard gauge board in the paddlewheel gallery opens onto all 583 sectors of the packet. The chairs, games and splat scenery work there. Choose **Return to the original deck** in the register to switch back in place. [Build map and screenshot](doom/README.md#the-build-engine-hellboat)
 

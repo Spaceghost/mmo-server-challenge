@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { WadParser } from "../web/vendor/wad-parser.js";
 import { decodeDeck } from "../web/deck.js";
 import { blitSprite } from "../web/revue-world.js";
+import { bubbleEye, bubbleRadius, crossFilm, throughFilm, ringMouth } from "../web/arena/bubbles.js";
 import { doors } from "../web/rooms.js";
 const file = await readFile(
   new URL("../web/maps/hellcasino.wad", import.meta.url),
@@ -52,6 +53,17 @@ assert.equal(deck.sectorAt(deck.spawn.x, deck.spawn.z).tag, 1);
 for (const [mode, type, sprite] of [["boarding", 26, "POL6"], ["lantern", 29, "POL3"]]) {
   const gate = deck.places.find((p) => p.portal === mode);
   assert(gate && deck.nav.visible({ x: 0, y: -165 }, gate, false), mode + " visible from boarding");
+  const from = { x: gate.x, y: gate.y - 100 }, to = { x: gate.x, y: gate.y + 100 };
+  const contact = { x: gate.x, y: gate.y - bubbleRadius };
+  assert.deepEqual(crossFilm(from, to, gate), contact, "a stride across both faces must enter");
+  assert.deepEqual(crossFilm(from, contact, gate), contact, "a stride ending on the film must enter");
+  assert.equal(crossFilm(contact, from, gate), null, "walking away");
+  assert.equal(crossFilm(gate, to, gate), null, "walking out from inside");
+  assert.equal(crossFilm(from, from, gate), null, "standing still");
+  assert.equal(crossFilm({ ...from, x: from.x + bubbleRadius }, { ...to, x: to.x + bubbleRadius }, gate), null, "grazing the film");
+  const landing = throughFilm(contact, gate, ringMouth);
+  assert.deepEqual(landing, { x: ringMouth.x, y: ringMouth.y + bubbleRadius, h: bubbleEye });
+  assert.deepEqual(throughFilm(landing, ringMouth, gate), { ...contact, h: bubbleEye });
   assert(deck.map.things.some((t) => t.type === type && t.x === gate.x && t.y === gate.y), mode);
   for (const frame of ["A0", "B0"]) {
     const data = full.getLumpData(full.getLumpByName(sprite + frame));

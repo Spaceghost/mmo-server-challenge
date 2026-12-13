@@ -368,6 +368,7 @@ body.in-ring #crewSign {
   font-weight: 650;
 }
 .duke-pin {
+  pointer-events: none;
   --portal-label-clearance: max(160px, calc(env(safe-area-inset-top) + 150px));
   font:
     600 clamp(12px, 1.3vw, 17px) / 1.15 "STIX Two Text",
@@ -378,6 +379,21 @@ body.in-ring #crewSign {
   background: linear-gradient(#53322afa, #2b1b18f7);
   color: #fff1d7;
   border-radius: 3px;
+}
+#bubbleNotice {
+  position: absolute;
+  z-index: 8;
+  left: 50%;
+  bottom: 17%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: 85%;
+  padding: .5rem .85rem;
+  background: #192d2cf2;
+  color: #ffedc8;
+  border: 1px solid #b99b68;
+  text-align: center;
+  pointer-events: none;
 }
 .duke-pin small {
   display: block;

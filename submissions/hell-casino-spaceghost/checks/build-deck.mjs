@@ -23,7 +23,7 @@ try {
   await page.locator("#boardPacket").click();
   await page.waitForFunction(() => window.aboard && +document.querySelector("#scene").dataset.frames > 1);
   const initial = await page.evaluate(() => window.aboard);
-  assert(!requests.some(p => p.includes("/build-engine/")));
+  await page.locator('#scene[data-bubbles~="boarding"]').waitFor();
   const scene = page.locator("#scene");
   const here = { x: 410, y: 345 };
   await page.mouse.click(here.x, here.y);
@@ -41,8 +41,8 @@ try {
   const gallery = await page.evaluate(() => window.aboard);
   assert(Math.abs(gallery.y+2368) < 285 && Math.abs(gallery.x-496) < 250);
   if (photo) await page.screenshot({ path: photo, quality: 90 });
-  assert(requests.some(p => p.endsWith("/build-engine/engine.wasm")));
-  assert(requests.some(p => p.endsWith("/build-engine/hellboat.grp.gz")));
+  assert.equal(requests.filter(p => p.endsWith("/build-engine/engine.wasm")).length, 1);
+  assert.equal(requests.filter(p => p.endsWith("/build-engine/hellboat.grp.gz")).length, 1);
   await page.locator("#directory").click();
   await page.getByRole("button", { name: "Walk to Hold’em Keep", exact:true }).click();
   await page.locator('#scene[data-table-world="crown-keep"][data-renderer="gaussian-splat-webgl2"]').waitFor({timeout:60000});
