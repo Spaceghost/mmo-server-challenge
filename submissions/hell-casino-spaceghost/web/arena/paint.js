@@ -54,7 +54,7 @@ function spark(c, x, y, r, color) {
   c.fillStyle = glow;
   c.fillRect(x - r, y - r, r * 2, r * 2);
 }
-export function ringPainter(canvas) {
+export function ringPainter(canvas, preview = false) {
   const c = canvas.getContext("2d");
   const targetLabel = document.getElementById("ringTarget");
   let vignette;
@@ -234,6 +234,7 @@ export function ringPainter(canvas) {
         const pt = project(shot.x, shot.y, shot.z);
         if (pt) drawShot(shot, pt);
       }
+    if (preview) return;
     if (targetLabel.textContent !== targetName) {
       targetLabel.textContent = targetName;
       targetLabel.hidden = !targetName;

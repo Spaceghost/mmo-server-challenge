@@ -15,12 +15,12 @@ from furnishings import (
     lamps,
     gaslights,
     staff,
-    portals,
     tip_art,
     indexed_picture,
     passengers,
     native_gratuity,
 )
+from parlors import cabinet_patch, gaming_felt
 from palace import palace, geometry, navigation
 
 
@@ -95,6 +95,7 @@ def main():
             b'map MAP01 { levelname = "Hell Casino - The Palace Packet" next = "MAP01" }\n',
         ),
         ("HCNAV", nav),
+        ("HCGAMES", json.dumps(p.stations, separators=(",", ":")).encode()),
         ("HCSTAFF", json.dumps(p.staff, ensure_ascii=False).encode()),
         (
             "HCPLACES",
@@ -120,7 +121,10 @@ def main():
         "HCWATER",
     ]:
         lumps.append((key, flatwork(key)))
+    for key in ("HCWHEEL", "HCDICE", "HCCARDS"):
+        lumps.append((key, gaming_felt(key)))
     lumps.append(("F_END", b""))
+    lumps.extend([("RW31_1", cabinet_patch(False)), ("RW31_2", cabinet_patch(True))])
     lumps.extend(wall_lumps())
     lumps.extend(fittings())
     lumps.extend(
@@ -131,7 +135,6 @@ def main():
             ("TITLEPIC", indexed_picture("boarding-title.idx", 320, 200)),
             ("S_START", b""),
             *staff(),
-            *portals(),
             *passengers(),
             *gaslights(),
             *native_gratuity(),
@@ -162,7 +165,7 @@ def main():
     # The register and card tables need only the three navigation lumps on first boarding.
     write_wad(
         args.output.with_name("register.wad"),
-        [(key, data) for key, data in lumps if key in ("HCNAV", "HCSTAFF", "HCPLACES")],
+        [(key, data) for key, data in lumps if key in ("HCNAV", "HCSTAFF", "HCPLACES", "HCGAMES")],
     )
 
 

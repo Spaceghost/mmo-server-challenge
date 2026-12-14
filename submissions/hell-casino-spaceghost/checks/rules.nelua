@@ -188,3 +188,25 @@ end
 check_rounds(500, 500); check_rounds(9500, 9500)
 check_rounds(5000, 5000); check_rounds(4811.75, 1712.5)
 print('All reception desks visited once per round at the center and edges of the map.')
+
+-- Enumerate every equiprobable outcome of the four one-chip parlor games.
+local parlor = require 'parlor'
+local totals: [4]uint32 = {125,37,36,2652}
+local picks: [4]uint8 = {1,2,3,1}
+for kind:uint8=0,3 do
+  assert(not parlor.allowed(kind,picks[kind]))
+  for pick:uint8=0,picks[kind]-1 do
+    assert(parlor.allowed(kind,pick))
+    local returned:uint32=0
+    for roll:uint32=0,totals[kind]-1 do
+      local result=parlor.resolve(kind,pick,roll)
+      returned=returned+result.returned
+      if kind==3 then assert(result.a~=result.b and result.a<52 and result.b<52) end
+    end
+    if kind==0 then assert(returned==120)
+    elseif kind==1 then assert(returned==36)
+    elseif kind==2 then assert(returned==30)
+    else assert(returned==2652) end
+  end
+end
+print('All reel strips, wheel pockets, dice throws and two-card deals passed.')

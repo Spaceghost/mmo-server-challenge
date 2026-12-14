@@ -21,4 +21,4 @@ This product includes zlib-rs,
 (C) 2024 Trifecta Tech Foundation, licensed under the zlib License.
 See THIRD_PARTY_LICENSES.md for the complete license notice.
 Hell Casino adapts the model URL base to globalThis.location for use in a dedicated worker.
-Hell Casino adapts the Bubble Portals example’s eye mapping and swept crossing to its deck and ring coordinates.
+The Bubble Portals example inspired the paired viewpoints. The Hellboat uses planar doorways in its native sector maps.

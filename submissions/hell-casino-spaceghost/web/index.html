@@ -129,7 +129,7 @@
         aria-label="The Doom riverboat. Walk with WASD, select a table, or open the room directory."
       ></canvas>
       <canvas hidden id="ringInk" width="640" height="400" aria-hidden="true"></canvas>
-      <output id="bubbleNotice" role="status" hidden></output>
+      <output id="portalNotice" role="status" hidden></output>
       <div class="edge" aria-hidden="true"></div>
       <button hidden id="crewSign" aria-haspopup="dialog"></button>
       <dialog id="crewTalk" aria-labelledby="crewName">
@@ -137,6 +137,15 @@
         <div class="crew-lines"><small id="crewBerth"></small><h2 id="crewName"></h2>
           <p id="crewLine" aria-live="polite"></p><button id="crewAsk"></button>
           <button id="crewCard" hidden>Open the fight card</button><button id="crewBye">Back to the deck</button></div>
+      </dialog>
+      <button hidden id="parlorSign"></button>
+      <dialog id="parlorSeat" aria-labelledby="parlorTitle">
+        <header><div><small id="parlorPlace"></small><h2 id="parlorTitle"></h2></div>
+          <form method="dialog"><button aria-label="Stand up from the parlor">Stand up</button></form></header>
+        <p id="parlorTerms"></p>
+        <label>Bet <select id="parlorBet"></select></label>
+        <output id="parlorResult" aria-live="polite"></output>
+        <footer><span>Rack <b id="parlorRack"></b></span><button id="parlorPlay"></button></footer>
       </dialog>
       <button hidden id="ringSign" aria-haspopup="dialog"></button>
       <section hidden id="ringHud" aria-label="Fighting ring">
@@ -191,8 +200,8 @@
         </button>
         <button class="pin door-pin" id="nextDoor">Next salon</button
         ><button class="pin door-pin" id="mirrorDoor">Mirror passage</button>
-        <span class="pin duke-pin" id="boardingDoor" data-duke="boarding"><small>Walk through · Duke 3D</small>Boarding Party</span>
-        <span class="pin duke-pin" id="lanternDoor" data-duke="lantern"><small>Walk through · Duke 3D</small>Last Lantern</span>
+        <span class="pin duke-pin" id="boardingDoor" data-duke="boarding"><small>Doom · Furnace Club</small>Boarding Party</span>
+        <span class="pin duke-pin" id="lanternDoor" data-duke="lantern"><small>Duke 3D · Glasshouse</small>Last Lantern</span>
         <button class="pin door-pin" id="buildMark">Duke 3D · Explore the Hellboat</button>
         <button class="pin door-pin" id="doorMark" hidden>Promenade ↗</button>
         <button class="pin table-pin" id="chairMark" hidden>Opposite chair</button>
@@ -201,7 +210,7 @@
         </button>
       </div>
       <div class="top-tools">
-        <button id="dukeShortcut" aria-label="Duke Nukem 3D portals" aria-haspopup="dialog">Duke 3D portals</button>
+        <button id="dukeShortcut" aria-label="Engine doorways" aria-haspopup="dialog">Engine doorways</button>
         <button id="directory" aria-haspopup="dialog">
           <span aria-hidden="true">♧</span> Passage register
           <b id="roomNo" class="sr">1</b></button>
@@ -313,10 +322,10 @@
           <button class="close" aria-label="Close directory">×</button>
         </div>
         <section id="dukeRoutes" aria-labelledby="dukeHeading">
-          <h3 id="dukeHeading">Duke Nukem 3D portals</h3>
+          <h3 id="dukeHeading">Engine doorways</h3>
           <div class="duke-routes">
-            <button data-duke="boarding"><span class="portal-print" aria-hidden="true"></span><b>Boarding Party</b><small>Boiler Ring · Three waves</small></button>
-            <button data-duke="lantern"><span class="portal-print" aria-hidden="true"></span><b>Last Lantern</b><small>Moonwake Ring · Survive 60 seconds</small></button>
+            <button data-duke="boarding"><b>Boarding Party</b><small>Furnace Club · Doom</small></button>
+            <button data-duke="lantern"><b>Last Lantern</b><small>Glasshouse · Duke 3D</small></button>
           </div>
         </section>
         <button type="button" id="buildRoute">Walk to the Build-engine Hellboat</button>
@@ -325,6 +334,7 @@
           class="destinations"
           aria-label="Walk to a table"
         ></div>
+        <details id="parlorRoutes"><summary>Gambling parlors</summary></details>
         <h3 id="revueHeading">The Midnight Revue</h3>
         <p id="revueInvitation">Four acts call a packet boat that sank before you were born. Visit in any order. Trade tips with a partner at a stop to play a duet.</p>
         <div id="revueRoutes" class="destinations"></div>
@@ -350,7 +360,7 @@
         <div id="digits"></div>
         <div class="registerActions">
           <button id="goRoom">Take passage</button
-          ><button id="shareRoom">Copy this room’s link</button>
+          ><button id="shareRoom">Invite a friend</button>
         </div>
         <p id="registryStatus" role="status"></p>
       </dialog>
@@ -415,8 +425,10 @@
         </p>
         <h3>Meet the crew</h3>
         <p>Press H or tap Talk near a host. You can ask about their berth or use Meet the crew in the passage register for a guided walk. Nell and Ida can take you to a fight card.</p>
-        <h3>Duke Nukem 3D portals</h3>
-        <p>Choose New Game with Enter, then walk through either bubble ahead of you. The copper one leads to Boarding Party in the Boiler Ring. The blue one leads to Last Lantern at Moonwake. Turn around and walk back through the bubble to return to the promenade.</p>
+        <h3>Engine doorways</h3>
+        <p>The port-side Furnace Club lies aft of the gaming rotunda. Walk through its iron doorway into Doom’s Boiler Ring. The starboard Glasshouse lies forward. Its silver doorway opens onto Moonwake in JFBuild. Both show the game as you approach. Walk back through the doorway to return.</p>
+        <h3>Gambling parlors</h3>
+        <p>Play River Bells, single-zero roulette, Over and Under or High Card in either parlor. Walk up to a cabinet or felt and press E or take a seat. Each round costs one play chip. The passage register can guide you to a free machine or a table.</p>
         <h3>The fighting rings</h3>
         <p>Walk to either ring through the passage register, or approach it on foot. Two players in the same salon choose the same ring and stake. Each chooses a character, weapon and engine view independently. The winner collects the pot. Ties and unmatched rounds return each stake. Leaving a paired round forfeits. Practice costs zero chips. Either ring also offers two free solo drills with a mixed Doom and Duke cast. Change engine views during a drill, or pause it from the round menu.</p>
         <h3>The Widow’s Twenty-One</h3>

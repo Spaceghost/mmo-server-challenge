@@ -11,6 +11,8 @@ export function crewVisits({ deck, available, tableKind, walk, fightCard, pauseW
     lastY,
     lastTable;
   const tables = [0, 1, 12];
+  const ringForHost = new Map([["Boiler Ring","Boiler Ring"], ["Moonwake Ring","Moonwake Ring"],
+    ...deck.places.filter(p => p.portal).map(p => [p.parlor, p.ring === 0 ? "Boiler Ring" : "Moonwake Ring"])]);
   for (const [i, member] of deck.staff.entries()) {
     if (!member.greeting) continue;
     destination.add(new Option(member.area + " · " + member.name.split(",")[0], i));
@@ -23,7 +25,7 @@ export function crewVisits({ deck, available, tableKind, walk, fightCard, pauseW
     $("crewLine").textContent = speaking.greeting;
     $("crewAsk").textContent = speaking.question;
     $("crewAsk").hidden = false;
-    $("crewCard").hidden = !(speaking.area === "Boiler Ring" || speaking.area === "Moonwake Ring");
+    $("crewCard").hidden = !ringForHost.has(speaking.area);
     $("crewCard").textContent = $("ringSign").hidden ? "Walk to the fight card" : "Open the fight card";
     const face = dialog.querySelector(".crew-face");
     face.style.backgroundPosition =
@@ -78,7 +80,7 @@ export function crewVisits({ deck, available, tableKind, walk, fightCard, pauseW
     const area = speaking?.area;
     dialog.close();
     pauseWalk();
-    fightCard(area);
+    fightCard(ringForHost.get(area));
   };
   $("crewBye").onclick = () => dialog.close();
   dialog.addEventListener("close", () => {

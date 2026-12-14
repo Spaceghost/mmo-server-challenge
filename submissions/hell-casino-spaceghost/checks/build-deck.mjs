@@ -23,7 +23,7 @@ try {
   await page.locator("#boardPacket").click();
   await page.waitForFunction(() => window.aboard && +document.querySelector("#scene").dataset.frames > 1);
   const initial = await page.evaluate(() => window.aboard);
-  await page.locator('#scene[data-bubbles~="boarding"]').waitFor();
+  assert.equal(await page.locator("#scene").getAttribute("data-portals"), null, "boarding aisle is clear");
   const scene = page.locator("#scene");
   const here = { x: 410, y: 345 };
   await page.mouse.click(here.x, here.y);
@@ -36,7 +36,8 @@ try {
   await page.locator("#directory").click();
   await page.locator("#buildRoute").click();
   await page.locator('#scene[data-renderer="jfbuild-software"]').waitFor({timeout:60000});
-  assert.equal(await scene.getAttribute("data-build-sectors"), "583");
+  const sectors = await page.evaluate(async () => (await import("/map.js")).deck.map.sectors.length);
+  assert.equal(+(await scene.getAttribute("data-build-sectors")), sectors);
   assert.equal(await scene.getAttribute("data-level"), "HELLBOAT.MAP");
   const gallery = await page.evaluate(() => window.aboard);
   assert(Math.abs(gallery.y+2368) < 285 && Math.abs(gallery.x-496) < 250);
@@ -61,5 +62,5 @@ try {
   assert.equal(last.layer, initial.layer);
   assert.deepEqual(sockets, ["/ws"]);
   assert.deepEqual(errors, []);
-  console.log("Mouse look, 583 Build sectors, a splat poker hand, and return on the same game connection passed.");
+  console.log("Mouse look, matching native Build sectors, a splat poker hand, and return on the same game connection passed.");
 } finally { await browser.close(); }

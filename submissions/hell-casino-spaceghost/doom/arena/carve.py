@@ -2,7 +2,6 @@
 import math
 from pathlib import Path
 import sys
-from PIL import Image
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lantern"))
 from carve import Cloud, shade, BRASS, GILT, CREAM, IRON, PEWTER, curve
 
@@ -27,19 +26,25 @@ def carve(moon):
         return shade(wood,.85+.21*lightpool+.10*math.sin(.67*z+math.sin(x*.08))+
                      .06*math.cos(x*.055+row)-(.26 if seam else 0))
     c.tile((-146,-.6,-106),(292,0,0),(0,0,212),2.7,deck)
-    # The sharp cylindrical painting underneath carries distant detail. Pick out
-    # individual hot rivets, lanterns and their reflections as real nearby splats.
-    with Image.open(Path(__file__).resolve().parents[2]/"web/arena/vistas.webp") as atlas:
-        h=atlas.height//2
-        scene=atlas.crop((0,h*moon,atlas.width,h*(moon+1))).resize((320,108))
-        for row in range(108):
-            for i in range(320):
-                color=scene.getpixel((i,row))[:3]
-                if max(color)<160 or sum(color)<420 or (i+row)%3: continue
-                for turn in (0,math.pi):
-                    a=turn+math.radians(140)*((i+.5)/320-.5)
-                    c.dot((213*math.sin(a),139-144*(row+.5)/108,213*math.cos(a)),
-                          (.85,1.05,.8),color,.38)
+    # Lights, structural ribs and chimney pipes occupy different depths on the actual decks.
+    # Crossing the doorway changes their parallax just like the native masonry around them.
+    for z in (-169, 174):
+        if moon:
+            for x in (-136, -68, 68, 136):
+                c.rod((x,4,z),(x,92,z),2.2,PEWTER)
+                c.rod((x,84,z),(x*.75,105,z-12),1.2,PEWTER)
+                c.rod((x*.75,105,z-12),(x*.75,91,z-12),.7,IRON)
+                c.dot((x*.75,88,z-12),(3,5,3),CREAM)
+                c.dot((x*.75,88,z-12),(8,10,8),light,.16)
+        else:
+            for x in (-118,-100,98,125):
+                c.rod((x,0,z),(x,76,z),5,IRON)
+                for h in (12,41,69):
+                    c.rod((x,h-1,z),(x,h+1,z),6,BRASS)
+                c.rod((x,76,z),(x,88,z+8),4.5,IRON)
+                c.rod((x,88,z+8),(x,88,z+30),4.5,IRON)
+            for x in (-60,0,60):
+                c.rod((x-9,14,z),(x+9,14,z),1.6,light)
     # The illuminated boundary and a marquetry compass surround an open native floor.
     for x in (-146,146):
         for h,r,col in [(2,1.2,light),(11,1.3,BRASS),(19,1.1,GILT)]:

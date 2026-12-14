@@ -1,4 +1,4 @@
-// Walk through both bubbles using the public player's real keyboard or touch pad.
+// Walk through both parlor doorways using the public player's real keyboard or touch pad.
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || "playwright-core");
@@ -44,7 +44,7 @@ async function board({ touch = false, renderer, blockMap = false, mapRequest } =
     document.addEventListener("world:floor", ({detail: d}) => {
       if (!d.self) return;
       const p = d.project(d.self, d.self);
-      window.deckPose = {x: p.x * 50, y: -p.z * 50, room: d.room.key, layer: d.layer};
+      window.deckPose = {x: p.x * 50, y: -p.z * 50, room: d.room.key, layer: d.layer, guided: d.guided};
     });
   });
   const url = new URL(base);
@@ -60,7 +60,7 @@ async function board({ touch = false, renderer, blockMap = false, mapRequest } =
     await page.keyboard.press("Enter");
   }
   await page.waitForFunction(() => window.deckPose && document.querySelector("#bank").textContent === "100");
-  await page.locator('#scene[data-bubbles~="boarding"][data-bubbles~="lantern"]').waitFor();
+  await page.waitForFunction(() => +document.querySelector("#scene").dataset.frames > 0);
   return page;
 }
 async function movement(page, touch) {
@@ -74,9 +74,22 @@ async function movement(page, touch) {
   };
 }
 const pose = page => page.evaluate(() => window.deckPose);
-async function faceMouth(page, x, touch = false) {
+async function stage(page, mode, range = 195) {
+  const gate = await page.evaluate(async ({mode,range}) => {
+    const {enginePortals,deck} = await import("/layout.js"), {walkOnDeck} = await import("/lobby.js");
+    const gate = enginePortals.find(g => g.portal === mode);
+    walkOnDeck(gate.x/deck.units, -(gate.y-range)/deck.units, 0);
+    return gate;
+  },{mode,range});
+  await page.waitForFunction(({gate,range}) => {
+    const p=window.deckPose;
+    return !p.guided && Math.abs(p.x-gate.x)<72 && p.y<gate.y-24 && Math.abs(p.y-gate.y+range)<125;
+  },{gate,range},{timeout:45000});
+  return gate;
+}
+async function faceMouth(page, x, y, touch = false) {
   const {deckPose: p, deckYaw: yaw} = await page.evaluate(() => ({deckPose: window.deckPose, deckYaw: window.deckYaw}));
-  const angle = Math.atan2(x - p.x, 25 - p.y) - yaw;
+  const angle = Math.atan2(x - p.x, y - p.y) - yaw;
   const turn = Math.atan2(Math.sin(angle), Math.cos(angle));
   if (Math.abs(turn) < (touch ? .08 : .12)) return;
   if (!touch) {
@@ -104,7 +117,7 @@ async function cross(page, move, key, until, linger = 0) {
     if (linger) await page.waitForTimeout(linger);
   } catch (cause) {
     const state = await page.evaluate(() => ({deck: window.deckPose, view: {...document.querySelector("#scene").dataset},
-      target: document.querySelector("#ringTarget").textContent, notice: document.querySelector("#bubbleNotice").textContent}));
+      target: document.querySelector("#ringTarget").textContent, notice: document.querySelector("#portalNotice").textContent}));
     throw Error("Walking with " + key + " stopped at " + JSON.stringify(state), {cause});
   } finally { await move(key, false); }
 }
@@ -125,54 +138,54 @@ async function walkGame(mode, {touch = false, retry = false, renderer, aisle = f
   const move = await movement(page, touch);
   const start = await pose(page);
   if (aisle) {
-    // On the surface the inward half of a sideways view still sees the destination.
-    const projected = await page.evaluate(async () => {
-      const {filmOutline, bubbleRadius, bubbleEye} = await import("/arena/bubbles.js");
-      const ctx = document.createElement("canvas").getContext("2d");
-      const camera = {x: 0, y: -bubbleRadius, h: bubbleEye, yaw: 1.6, horizon: 0};
-      const outline = filmOutline(camera, {x: 0, y: 0});
-      return [ctx.isPointInPath(outline.path, 60, 200), ctx.isPointInPath(outline.path, 580, 200)];
-    });
-    assert.deepEqual(projected, [true, false]);
-    await faceMouth(page, 0);
+    assert.equal(await page.locator("#scene").getAttribute("data-portals"), null, "clear boarding aisle");
+    await faceMouth(page, 0, 100);
     await cross(page, move, "w", () => window.deckPose.y > 75);
     await cross(page, move, "s", () => window.deckPose.y < -110);
     assert(await page.locator("#ringHud").isHidden(), "the aisle between entrances stays public");
   }
+  const gate = await stage(page, mode);
   await cameraRoll(page, async () => {
     if (photos) await page.waitForTimeout(450);
-    const mouthX = mode === "boarding" ? -64 : 64;
-    await faceMouth(page, mouthX, touch);
+    const mouthX = gate.x;
+    await faceMouth(page, mouthX, gate.y, touch);
     const hud = page.locator("#ringHud");
+    const live = page.locator('#scene[data-portals~="'+mode+'"]');
+    if (retry && mode === "lantern") assert.equal(await live.count(),0,"an unavailable engine supplies no preview");
+    else await live.waitFor();
+
     if (renderer !== "classic") {
       // Stage on the near side in short strides. A software GPU can spend
       // several location ticks drawing one frame while the touch pad is down.
       for (let i = 0; i < 16; i++) {
         const here = await pose(page);
-        if (Math.hypot(here.x - mouthX, here.y - 25) < 132 || await hud.isVisible()) break;
+        if (Math.hypot(here.x - mouthX, here.y - gate.y) < 132 || await hud.isVisible()) break;
         await move("w", true);
         await new Promise(resolve => setTimeout(resolve, here.layer === 0 ? 96 : 48));
         await move("w", false);
         await page.waitForTimeout(155);
       }
       if (await hud.isHidden()) {
-        await faceMouth(page, mouthX, touch);
+        await faceMouth(page, mouthX, gate.y, touch);
         // A slow device can carry a held pad across the film in one update.
         // In that case the first visible splats belong to the active ring.
-        await page.waitForFunction(backend => document.querySelector("#scene").dataset.bubbleSplats === backend ||
+        await page.waitForFunction(backend => document.querySelector("#scene").dataset.portalSplats === backend ||
           !document.querySelector("#ringHud").hidden, gpu ? "webgpu" : "webgl2");
       }
     }
-    if (retry) {
-      await cross(page, move, "w", () => document.querySelector("#bubbleNotice").textContent.includes("could not open"));
+    if (retry && mode === "lantern") {
+      await cross(page, move, "w", () => document.querySelector("#portalNotice").textContent.includes("could not open"));
       assert(await page.locator("#ringHud").isHidden());
       await page.unroute("**/build-engine/hellboat.grp.gz");
-      await cross(page, move, "s", () => window.deckPose.y < -95);
+      await stage(page, mode, 140);
+      await faceMouth(page, gate.x, gate.y);
     }
     await cross(page, move, "w", () => !document.querySelector("#ringHud").hidden, 320);
     const entry = await pose(page);
     const ring = mode === "boarding" ? "boiler-ring" : "moonwake-ring";
-    await page.locator('#scene[data-renderer="jfbuild-software"][data-level="HELLBOAT.MAP"][data-ring-key="' + ring + '"]').waitFor();
+    const level = gate.engine === "doom" ? "MAP01" : "HELLBOAT.MAP";
+    const native = gate.engine === "doom" ? "doom-software" : "jfbuild-software";
+    await page.locator('#scene[data-renderer="'+native+'"][data-level="'+level+'"][data-ring-key="' + ring + '"]').waitFor();
     if (renderer !== "classic") await page.locator('#scene[data-ring-splats="' + (gpu ? "webgpu" : "webgl2") + '"]').waitFor();
     await page.waitForFunction(() => parseInt(document.querySelector("#theirHP").textContent) > 0);
     assert.equal(await page.locator("#ringPot").textContent(), mode === "boarding" ? "Boarding Party" : "Last Lantern");
@@ -183,7 +196,7 @@ async function walkGame(mode, {touch = false, retry = false, renderer, aisle = f
       await page.keyboard.up("f");
       // Turn until the return bubble is directly in the crosshair, then walk into the view.
       await cross(page, move, "x", () => document.querySelector("#ringTarget").textContent === "Promenade");
-      await page.locator('#scene[data-bubbles="promenade"]').waitFor();
+      await page.locator('#scene[data-portals="promenade"]').waitFor();
       if (photos) await page.waitForTimeout(400);
     }
     // Also exercise walking back along the arrival stride. Software WebGPU
@@ -210,6 +223,7 @@ try {
   if (!photos) {
     await walkGame("lantern", {touch: true});
     await walkGame("boarding", {renderer: "classic", retry: true});
+    await walkGame("lantern", {renderer: "classic", retry: true});
     let releaseMap;
     const pending = new Promise(resolve => { releaseMap = resolve; });
     const waiting = await board({renderer: "classic", mapRequest: async route => {
@@ -217,12 +231,13 @@ try {
       await route.continue();
     }});
     const move = await movement(waiting, false);
-    await faceMouth(waiting, -64);
-    await cross(waiting, move, "w", () => document.querySelector("#bubbleNotice").textContent.startsWith("Opening"));
-    await cross(waiting, move, "s", () => document.querySelector("#bubbleNotice").textContent === "Back on the promenade." && window.deckPose.y < -95);
+    const gate = await stage(waiting, "lantern");
+    await faceMouth(waiting, gate.x, gate.y);
+    await cross(waiting, move, "w", () => document.querySelector("#portalNotice").textContent.startsWith("Opening"));
+    await cross(waiting, move, "s", () => document.querySelector("#portalNotice").textContent === "Back on the promenade." && window.deckPose.y < 650);
     releaseMap();
     await cross(waiting, move, "w", () => !document.querySelector("#ringHud").hidden);
-    await waiting.locator('#scene[data-level="HELLBOAT.MAP"][data-ring-key="boiler-ring"]').waitFor();
+    await waiting.locator('#scene[data-level="HELLBOAT.MAP"][data-ring-key="moonwake-ring"]').waitFor();
     await waiting.close();
     // The optional directory walks the same floor and crosses the actual shell.
     const guided = await board({renderer: "classic"});
@@ -234,5 +249,5 @@ try {
   }
   assert.deepEqual(errors, []);
   assert.deepEqual(arenaPackets, []);
-  console.log("Walk-through bubbles, private combat and same-deck returns passed.");
+  console.log("Live engine doorways, private combat and same-deck returns passed.");
 } finally { await browser.close(); }

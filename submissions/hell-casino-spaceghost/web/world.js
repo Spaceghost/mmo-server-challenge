@@ -1,5 +1,5 @@
-import { prepareVistas, ringVistas } from "./arena/scenery.js";
-import { bubbleEye, bubbleRadius, ringMouth, throughFilm, filmOutline, paintFilm } from "./arena/bubbles.js";
+import { createDrill } from "./arena/solo.js";
+import { eyeHeight, ringMouth, throughDoor, doorOutline, paintDoor } from "./arena/portals.js";
 import { rings } from "./arena/game.js";
 import { clearLine } from "./arena/geometry.js";
 import { ringPainter, loadCast } from "./arena/paint.js";
@@ -10,7 +10,7 @@ import { revueScenery } from "./revue-world.js";
 import { separate, tableRoom } from "./lobby.js";
 import { tableRooms, tableSouth, tableNorth, tableDepth, nearestTable, closestChair } from "./table-rooms.js";
 import { hasStair } from "./rooms.js";
-import { buildBoard, dukePortals } from "./layout.js";
+import { buildBoard, enginePortals } from "./layout.js";
 
 const scale = deck.units,
   toRad = Math.PI / 180;
@@ -38,7 +38,7 @@ export async function createWorld(canvas, interact, revue, arena) {
   canvas.height = 400;
   const surface = canvas.getContext("2d");
   let image, pixels, spriteMask;
-  let drawRing, drawVistas, wasInRing = false, ringImage, ringBuildImage;
+  let drawRing, wasInRing = false, ringImage, ringBuildImage;
   let buildJob, lastRingPose = {};
 
   const voyageView = document.getElementById("voyage"),
@@ -84,12 +84,9 @@ export async function createWorld(canvas, interact, revue, arena) {
     free = [];
   let duet = null;
   const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
-  const doorPins = dukePortals.map((where) => ({
+  const doorPins = enginePortals.map((where) => ({
     where, h: 100, el: document.querySelector('.duke-pin[data-duke="' + where.portal + '"]'),
   }));
-  const portalSprite = new Map(dukePortals.map(gate => [
-    gate, deck.map.things.find(t => t.x === gate.x && t.y === gate.y)?.type,
-  ]));
   const pins = [
     ...doorPins,
     ...marks.map(([id, tag, h]) => ({
@@ -175,18 +172,20 @@ export async function createWorld(canvas, interact, revue, arena) {
     return buildJob;
   }
   function prepareRing(ring, engine) {
-    loadCast(); prepareVistas();
+    loadCast();
     warmLantern(ring.key);
     if (engine === "build") loadBuild().catch(error => {
       document.getElementById("feedback").textContent = "JFBuild could not open. The Doom view is available.";
       console.warn("Ring renderer:", error.message);
     });
   }
-  async function requireBuildRing(ring, spawn, yaw) {
+  async function requireRing(ring, engine, spawn, yaw) {
+    // MAP01 is already running when a passenger can walk. Duke loads on first sight.
+    if (engine === "doom") return;
     const native = await loadBuild();
     const x = ring.x + spawn.x, y = ring.y + spawn.y;
-    const eye = deck.sectorAt(x / scale, -y / scale).floorHeight + 41;
-    if (!native.draw(x, y, eye, yaw)) throw Error("JFBuild could not draw this ring.");
+    const height = deck.sectorAt(x / scale, -y / scale).floorHeight + eyeHeight;
+    if (!native.draw(x, y, height, yaw)) throw Error("JFBuild could not draw this ring.");
   }
   function visitBuild() {
     if (loadingBuild) return;
@@ -536,52 +535,43 @@ export async function createWorld(canvas, interact, revue, arena) {
     vy = detail.y;
     if (anchor) anchorAt = performance.now();
   });
-  // Preview both destinations with the same native engine. Only the closest
-  // visible ring borrows the shared Gaussian renderer on approach.
   const lenses = new Map();
   let previewRequested = false, handLayer, handPixels, handImage;
+  function viewCanvas() {
+    const c = document.createElement("canvas");
+    c.width = 640; c.height = 400;
+    return c;
+  }
   function paintWindow(ctx, gate, camera, outline, returning, now, previewGlass) {
+    const native = (returning ? !aboardBuild : gate.engine === "doom") ? doom : build;
+    if (!native) return false;
     const name = returning ? "promenade" : gate.portal;
     let lens = lenses.get(name);
     if (!lens) {
-      const canvas = document.createElement("canvas");
-      canvas.width = 640; canvas.height = 400;
-      lens = { canvas, ctx: canvas.getContext("2d", { alpha: false }), at: -Infinity,
-        vista: returning ? null : ringVistas() };
+      const canvas = viewCanvas(), actors = returning ? null : viewCanvas();
+      lens = { canvas, ctx: canvas.getContext("2d", {alpha: false}), at: -Infinity,
+        actors, paint: actors && ringPainter(actors, true), drill: actors && createDrill(gate.portal) };
       lenses.set(name, lens);
-      prepareVistas();
     }
     const ring = rings[gate.ring];
-    const v = returning ? throughFilm(camera, ringMouth, gate) : throughFilm(camera, gate, ringMouth);
+    const v = returning ? throughDoor(camera, ringMouth, gate) : throughDoor(camera, gate, ringMouth);
     if (returning && anchor) {
-      // The shared passenger waits at the last accepted network position. The
-      // view meets that exact point even when a coarse tick overshoots the arch.
-      const weight = bound((outline.distance - bubbleRadius) / bubbleRadius, 0, 1);
+      const weight = bound(Math.abs(camera.y - ringMouth.y) / 28, 0, 1);
       v.x = anchor.x + weight * (v.x - anchor.x);
       v.y = anchor.y + weight * (v.y - anchor.y);
-    } else if (!returning) {
-      v.x = bound(v.x, -138, 138);
-      v.y = bound(v.y, -98, 98);
     }
-    const native = returning && !aboardBuild ? doom : build;
-    const moved = lens.x !== Math.round(v.x) || lens.y !== Math.round(v.y) || lens.yaw !== camera.yaw ||
-      lens.horizon !== camera.horizon || lens.h !== Math.round(v.h) || lens.gate !== gate;
-    if (now - lens.at >= 65 && (moved || lens.native !== native || lens.glass !== previewGlass ||
-        (previewGlass && now - lens.changed < 650) || (!native && now - lens.at >= 500))) {
-      if (moved || lens.glass !== previewGlass) lens.changed = now;
-      Object.assign(lens, { at: now, x: Math.round(v.x), y: Math.round(v.y), h: Math.round(v.h),
-        yaw: camera.yaw, horizon: camera.horizon, gate, native, glass: previewGlass });
+    // The final strides update with the walking camera. Distant openings share a lower budget.
+    const x = Math.round(v.x + (returning ? 0 : ring.x)), y = Math.round(v.y + (returning ? 0 : ring.y));
+    const moving = x !== lens.x || y !== lens.y || camera.yaw !== lens.yaw || camera.horizon !== lens.horizon;
+    const interval = moving ? (outline.distance < 110 ? 0 : 65) : 110;
+    if (now - lens.at >= interval || lens.gate !== gate || previewGlass !== lens.glass) {
       let frame;
       if (native === doom) {
-        // Hide the return arch's own billboard when the virtual eye is behind it.
-        doom._casino_ring(-(portalSprite.get(gate) || 0), camera.horizon);
-        doom._casino_pose(lens.x, lens.y, 90 - camera.yaw / toRad);
+        doom._casino_ring(returning ? -1 : 1, camera.horizon);
+        doom._casino_pose(x, y, 90 - camera.yaw / toRad);
         const address = doom._casino_frame(0);
-        frame = new Uint32Array(doom.HEAPU8.buffer, address, 640 * 400);
-        doom._casino_ring(1, camera.horizon);
-        lastRingPose.x = undefined;
-      } else if (native) {
-        const x = v.x + (returning ? 0 : ring.x), y = v.y + (returning ? 0 : ring.y);
+        frame = new Uint32Array(doom.HEAPU8.buffer, address, 640*400);
+      } else {
         const height = deck.sectorAt(x / scale, -y / scale).floorHeight + v.h;
         frame = native.draw(x, y, height, camera.yaw, camera.horizon);
       }
@@ -589,32 +579,51 @@ export async function createWorld(canvas, interact, revue, arena) {
         if (lens.image?.data.buffer !== frame.buffer || lens.image.data.byteOffset !== frame.byteOffset)
           lens.image = new ImageData(new Uint8ClampedArray(frame.buffer, frame.byteOffset, frame.byteLength), 640, 400);
         lens.ctx.putImageData(lens.image, 0, 0);
-      } else {
-        lens.ctx.fillStyle = gate.ring ? "#183542" : "#39282b";
-        lens.ctx.fillRect(0, 0, 640, 400);
       }
-      lens.vista?.(lens.ctx, { ...v, yaw: camera.yaw, horizon: camera.horizon, site: gate.ring, flags: 0 });
+      if (returning && native !== doom && frame) {
+        // The Build deck also carries Doom's wall-clipped public passengers and staff.
+        doom._casino_ring(-1, camera.horizon);
+        doom._casino_pose(x,y,90 - camera.yaw / toRad);
+        const off = doom._casino_frame(2), memory = doom.HEAPU8.buffer;
+        const mask = new Uint8Array(memory, doom._casino_sprite_mask(), 640*400);
+        const actors = new Uint32Array(memory,off,640*400);
+        lens.composite ||= new ImageData(640,400);
+        const rgba = lens.words ||= new Uint32Array(lens.composite.data.buffer);
+        for (let i=0; i<rgba.length; i++) rgba[i] = mask[i] & 1 ? actors[i] : frame[i];
+        lens.ctx.putImageData(lens.composite,0,0);
+      }
+      if (native === doom || returning) {
+        doom._casino_ring(returning ? 1 : 0, returning ? camera.horizon : 0);
+        doom._casino_pose(returning ? ring.x + camera.x : position.x, returning ? ring.y + camera.y : position.y,
+          90 - camera.yaw / toRad);
+        lastRingPose.x = undefined;
+      }
+      if (!frame) return false;
       if (previewGlass) {
-        lantern.draw(v.x, v.y, v.h, camera.yaw, 320, 200, 1, camera.horizon);
+        lantern.draw(v.x, v.y, v.h, camera.yaw, 640, 400, 1, camera.horizon);
         lens.ctx.drawImage(lantern.canvas, 0, 0, 640, 400);
       }
+      if (lens.actors) {
+        lens.paint({...v, yaw: camera.yaw, horizon: camera.horizon, site: gate.ring,
+          flags: 0, mobs: lens.drill.mobs, projectiles: []}, now, previewGlass, reducedMotion.matches);
+        lens.ctx.drawImage(lens.actors, 0, 0);
+      }
+      Object.assign(lens, {at: now, gate, x, y, yaw: camera.yaw, horizon: camera.horizon, glass: previewGlass});
     }
-    paintFilm(ctx, outline, lens.canvas, gate.ring === 1, reducedMotion.matches ? 0 : now);
+    paintDoor(ctx, outline, lens.canvas, gate.engine === "build");
+    return true;
   }
   function paintExit(ctx, p, now) {
-    const camera = { x: p.x, y: p.y, h: p.flags & 2 ? 20 : p.flags & 4 ? 49 : bubbleEye, yaw: p.yaw, horizon: p.horizon };
-    const outline = filmOutline(camera, ringMouth);
-    if (outline && clearLine(p.x, p.y, ringMouth.x, ringMouth.y)) {
-      paintWindow(ctx, p.portal, camera, outline, true, now, false);
-      if (!aboardBuild) doom._casino_pose(Math.round(p.ring.x + p.x), Math.round(p.ring.y + p.y), 90 - p.yaw / toRad);
-      if (canvas.dataset.bubbles !== "promenade") canvas.dataset.bubbles = "promenade";
-      const dx = ringMouth.x - p.x, dy = ringMouth.y - p.y;
-      return dx * Math.sin(p.yaw) + dy * Math.cos(p.yaw) > 0 &&
-        Math.abs(dx * Math.cos(p.yaw) - dy * Math.sin(p.yaw)) < bubbleRadius * .65 &&
-        ctx.isPointInPath(outline.path, 320, 200);
-    } else if (canvas.dataset.bubbles) delete canvas.dataset.bubbles;
+    const camera = { x: p.x, y: p.y, h: p.flags & 2 ? 20 : p.flags & 4 ? 49 : eyeHeight, yaw: p.yaw, horizon: p.horizon };
+    const outline = doorOutline(camera, ringMouth);
+    if (outline && clearLine(p.x, p.y, ringMouth.x, ringMouth.y) && paintWindow(ctx, p.portal, camera, outline, true, now, false)) {
+      canvas.dataset.portals = "promenade";
+      return ctx.isPointInPath(outline.path, 320, 200);
+    }
+    delete canvas.dataset.portals;
+    return false;
   }
-  function restoreHand() {
+  function captureHand() {
     // The native Doom hand occupies the lower right. Preserve its silhouette at the film.
     if (!handLayer) {
       handLayer = document.createElement("canvas");
@@ -628,7 +637,6 @@ export async function createWorld(canvas, interact, revue, arena) {
         handPixels[j] = spriteMask[i] & 4 ? pixels[i] : 0;
     }
     handLayer.getContext("2d").putImageData(handImage, 0, 0);
-    surface.drawImage(handLayer, 438, 264);
   }
   function arenaFrame(now) {
     const p = arena.sample(now);
@@ -638,9 +646,8 @@ export async function createWorld(canvas, interact, revue, arena) {
       wasInRing = true;
       if (inMap) toggleMap();
       canvas.dataset.ringKey = p.ring.key;
-      delete canvas.dataset.bubbleSplats;
+      delete canvas.dataset.portalSplats;
       warmLantern(p.ring.key);
-      drawVistas ||= ringVistas();
       drawRing ||= ringPainter(document.getElementById("ringInk"));
       rendererName();
     }
@@ -666,7 +673,6 @@ export async function createWorld(canvas, interact, revue, arena) {
       }
       surface.putImageData(ringImage,0,0);
     }
-    drawVistas(surface,p);
     const name = bg ? "jfbuild-software" : "doom-software";
     if (canvas.dataset.renderer !== name || p.first) {
       canvas.dataset.renderer = name;
@@ -736,15 +742,15 @@ export async function createWorld(canvas, interact, revue, arena) {
     let nearestWindow;
     const deckCamera = { ...position, h: eye, yaw, horizon: 0 };
     if (floor?.self && !room && !inMap && !seated) {
-      for (const gate of dukePortals) {
+      for (const gate of enginePortals) {
         if (arena.clearingDoor(gate)) continue;
-        const outline = filmOutline(deckCamera, gate);
+        const outline = doorOutline(deckCamera, gate);
         if (!outline || !deck.nav.visible(position, gate, false)) continue;
         windows.push({ gate, outline });
       }
       windows.sort((a, b) => b.outline.distance - a.outline.distance);
       nearestWindow = windows.at(-1);
-      if (nearestWindow && !previewRequested) {
+      if (!previewRequested && windows.some(({gate}) => gate.engine === "build")) {
         previewRequested = true;
         loadBuild().catch(() => {}); // A crossing retries a failed preview load.
       }
@@ -824,18 +830,21 @@ export async function createWorld(canvas, interact, revue, arena) {
     }
     let previewBackend;
     if (windows.length) {
+      const handVisible = windows.some(({outline: o}) => o.x + o.width > 438 && o.y + o.height > 264);
+      if (handVisible) captureHand();
+      const live = [];
       for (const win of windows) {
         const splats = win === nearestWindow && win.outline.distance < 145 && glassKey === rings[win.gate.ring].key && !!lantern;
         if (splats) previewBackend = lantern.backend;
-        paintWindow(surface, win.gate, deckCamera, win.outline, false, now, splats);
+        if (paintWindow(surface, win.gate, deckCamera, win.outline, false, now, splats)) live.push(win.gate.portal);
       }
-      if (windows.some(({outline: o}) => o.x + o.width > 438 && o.y + o.height > 264)) restoreHand();
-      const names = windows.map(w => w.gate.portal).join(" ");
-      if (canvas.dataset.bubbles !== names) canvas.dataset.bubbles = names;
-    } else if (canvas.dataset.bubbles) delete canvas.dataset.bubbles;
-    if (previewBackend !== canvas.dataset.bubbleSplats) {
-      if (previewBackend) canvas.dataset.bubbleSplats = previewBackend;
-      else delete canvas.dataset.bubbleSplats;
+      if (handVisible) surface.drawImage(handLayer, 438, 264);
+      const names = live.join(" ");
+      if (canvas.dataset.portals !== names) canvas.dataset.portals = names;
+    } else if (canvas.dataset.portals) delete canvas.dataset.portals;
+    if (previewBackend !== canvas.dataset.portalSplats) {
+      if (previewBackend) canvas.dataset.portalSplats = previewBackend;
+      else delete canvas.dataset.portalSplats;
     }
     if ((canvas.dataset.ghostPacket === "visible") !== packetVisible)
       canvas.dataset.ghostPacket = packetVisible ? "visible" : "hidden";
@@ -903,7 +912,7 @@ export async function createWorld(canvas, interact, revue, arena) {
   heading();
   requestAnimationFrame(frame);
   return {
-    prepareRing, requireBuildRing, get heading() { return yaw; }, get aboardBuild() { return aboardBuild; },
+    prepareRing, requireRing, get heading() { return yaw; }, get aboardBuild() { return aboardBuild; },
     warmLantern,
     buildPassage,
     sync,

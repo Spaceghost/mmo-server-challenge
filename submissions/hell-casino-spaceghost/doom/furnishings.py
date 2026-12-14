@@ -330,13 +330,6 @@ def indexed_picture(file, width, height, frame=0, left=0, top=0):
     return p.patch(left, top)
 
 
-def portals():
-    for index, sprite in enumerate(("POL6", "POL3")):
-        patch = indexed_picture("duke-portals.idx", 72, 104, index, 36, 103)
-        for frame in "AB":
-            yield sprite + frame + "0", patch
-
-
 def passengers():
     pixels = Path(__file__).with_name("passenger.idx").read_bytes()
     out = []

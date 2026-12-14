@@ -10,13 +10,17 @@ Walk up to a table from any open aisle. The floor opens onto Crown Keep’s sand
 
 ![Walking through the eleven o’clock arch to the moonlit deck](doom/proof/lantern-crossing.gif)
 
-### Duke Nukem 3D portals
+### The Furnace Club and the Glasshouse
 
-Press **Enter** on **New Game** to board with the keyboard. Walk through the **copper bubble on the left** for Boarding Party, three waves in the Boiler Ring. The **blue bubble on the right** leads to Last Lantern, a one-minute stand at Moonwake. You can see each ring through its arch before you cross. Use **WASD**, the arrow keys or the touch pad. Turn around and walk through the bubble to return to the same promenade with your chips. Both games are original Hellboat levels running in JFBuild, a port of the engine used by Duke Nukem 3D.
+Head aft on the port side for the **Furnace Club**. Beyond the iron doorway, boarders are waiting on Doom’s boiler floor. Head forward to starboard for the **Glasshouse**. Its silver doorway looks out onto Moonwake in JFBuild, the engine used by Duke Nukem 3D. Walk through to play **Boarding Party** or **Last Lantern**. Turning or stepping sideways changes what you can see on the other side. Walk back to the same parlor when you’re ready. The **Engine doorways** register can guide you there.
 
-![Walking through the copper and blue bubbles into the Hellboat games and back](doom/proof/duke-portals.gif)
+![Walking from the Furnace Club into Doom and through the Glasshouse doorway into JFBuild](doom/proof/duke-portals.gif)
 
-To tour the whole **Build-engine Hellboat**, use the same shortcut and choose **Walk to the Build-engine Hellboat**. The starboard gauge board in the paddlewheel gallery opens onto all 583 sectors of the packet. The chairs, games and splat scenery work there. Choose **Return to the original deck** in the register to switch back in place. [Build map and screenshot](doom/README.md#the-build-engine-hellboat)
+The parlors have 24 River Bells machines and six tables for single-zero roulette, Over and Under, and High Card. Walk up, press **E** or **Take a seat**, then choose a one-chip wager. The server draws the result and settles your rack. For a duel, ask Isidore or Pearl for the fight card. Both players join the same ring with the same stake. Seated guests can finish their hands in peace.
+
+To play with a friend, open **Passage register → Invite a friend**. The link includes your current salon and annex. Both browsers need access to the game host.
+
+To tour the whole **Build-engine Hellboat**, open the passage register and choose **Walk to the Build-engine Hellboat**. The starboard gauge board in the paddlewheel gallery opens onto all 758 sectors of the packet. The chairs, games and splat scenery work there. Choose **Return to the original deck** in the register to switch back in place. [Build map and screenshot](doom/README.md#the-build-engine-hellboat)
 
 ## The fighting rings
 
@@ -127,6 +131,8 @@ Floor speech reaches passengers within 150 units on the same landing. Tournament
 
 The official bridge carries reliable `0xAA` requests (scope byte followed by text) and `0xAB` deliveries (scope, little-endian sender ID, one-byte name length, alias, text). Scope 0 addresses the promenade and scope 1 addresses the sender’s current table. In WebRTC deployment, floor speech travels over the ordered, reliable `chat-v1` channel on the same peer connection as lobby movement. The gateway uses its own room, annex, landing and seat state. The game server routes table speech in both deployments.
 
+Parlor rounds use one optional reliable `0xAE` request with a session sequence, game and bet. The `0xAF` reply carries the draw and payout. The server debits and credits the existing rack once and sends its balance through the usual `0xA1` update. Only a guest placing a wager touches the parlor turn state.
+
 ## Reproducing checks
 
 ```sh
@@ -150,6 +156,7 @@ node checks/doom-multiplayer.mjs http://127.0.0.1:8090/ /tmp/hellcasino-proof
 node checks/passage.mjs http://127.0.0.1:8090/
 node checks/revue.mjs http://127.0.0.1:8090/ all
 node checks/widow.mjs http://127.0.0.1:8090/
+node checks/parlors.mjs http://127.0.0.1:8090/
 node checks/frame-pacing.mjs https://your-webrtc-deployment.example/ auto
 node checks/staircase.mjs https://your-webrtc-deployment.example/
 ```

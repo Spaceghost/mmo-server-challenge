@@ -4,8 +4,8 @@ import { drills } from "./cast.js";
 import { inPillar } from "./geometry.js";
 import { guns } from "./roster.js";
 import { cue } from "../saloon-sound.js";
-import { deck, dukePortals } from "../layout.js";
-import { bubbleRadius, crossFilm, ringMouth, throughFilm } from "./bubbles.js";
+import { deck, enginePortals } from "../layout.js";
+import { halfOpening, crossDoor, ringMouth, throughDoor } from "./portals.js";
 export const rings = [
   { name: "Boiler Ring", key: "boiler-ring", x: -432, y: -2368 },
   { name: "Moonwake Ring", key: "moonwake-ring", x: 1952, y: 2500 },
@@ -58,7 +58,7 @@ function readState(b) {
     })),
   };
 }
-export function fightingRings({ send, ready, eligible, floor, hosted, isBuild, prepare, requireBuild, walkToPortal, heading, resumeWalk, changed }) {
+export function fightingRings({ send, ready, eligible, floor, hosted, isBuild, prepare, requireRing, walkToPortal, heading, resumeWalk, changed }) {
   const bill = $("ringBill"),
     gear = $("ringGear"),
     sign = $("ringSign"),
@@ -132,7 +132,7 @@ export function fightingRings({ send, ready, eligible, floor, hosted, isBuild, p
   }
   function notice(text, duration = 4500) {
     clearTimeout(noticeTimer);
-    const line = $("bubbleNotice");
+    const line = $("portalNotice");
     line.textContent = text;
     line.hidden = !text;
     if (text && duration) noticeTimer = setTimeout(() => { line.hidden = true; }, duration);
@@ -141,28 +141,28 @@ export function fightingRings({ send, ready, eligible, floor, hosted, isBuild, p
     const names = { 1: "w", 2: "s", 4: "a", 8: "d" };
     resumeWalk(Array.from(strideKeys.values(), bit => names[bit]));
   }
-  async function enterDoor(gate, contact, end) {
+  async function enterDoor(gate, contact, end, prior) {
     const ticket = ++offer;
     lastDoor = portal = gate;
     site = gate.ring;
     phase = -2;
-    entryNormal = { x: contact.x - gate.x, y: contact.y - gate.y };
+    entryNormal = Math.sign(prior.y - gate.y);
     const facing = heading();
     const entry = floor();
-    const exit = throughFilm(contact, gate, ringMouth);
+    const exit = throughDoor(contact, gate, ringMouth);
     // Carry the unspent part of a stride across, stopping inside the legal ring floor.
     const x = Math.max(-138, Math.min(138, exit.x + end.x - contact.x));
-    const y = Math.max(-98, Math.min(98, exit.y + end.y - contact.y));
+    const y = Math.max(-98, Math.min(98, exit.y - entryNormal * Math.max(1, Math.abs(end.y - contact.y))));
     const landing = inPillar(x, y) ? exit : { x, y };
     changed();
-    prepare(rings[site]);
+    prepare(rings[site], gate.engine);
     notice("Opening " + gate.name + "… Step back to stay on the promenade.", 0);
     try {
       const mod = await (soloModule ||= import("./solo.js"));
       const drill = mod.createDrill(gate.portal);
       drill.x = landing.x;
       drill.y = landing.y;
-      await requireBuild(rings[gate.ring], drill, facing);
+      await requireRing(rings[gate.ring], gate.engine, drill, facing);
       if (ticket !== offer) return;
       if (!eligible() || !floor()?.self || floor().room !== entry.room || floor().layer !== entry.layer ||
           $("voyage").hidden || document.querySelector("dialog[open]")) {
@@ -171,25 +171,26 @@ export function fightingRings({ send, ready, eligible, floor, hosted, isBuild, p
         return;
       }
       gun = +$("ringLoadout").value;
-      engine = "build";
+      engine = gate.engine;
       $("ringEngine").value = engine;
       solo = drill;
       soloStep = mod.stepDrill;
       clockAt = performance.now();
       remainder = 0;
       present(soloFrame(), facing);
-      notice("Walk back through the bubble to return to the promenade.", 3400);
+      cue(gate.engine === "doom" ? "forge" : "moonwake");
+      notice("Walk back through the doorway to return to " + gate.parlor + ".", 3000);
     } catch {
       if (ticket !== offer) return;
       soloModule = null;
       reset();
       changed();
-      notice(gate.name + " could not open. Step clear and walk through the bubble again.");
+      notice(gate.name + " could not open. Step clear and walk through the doorway again.");
       resumeStride();
     }
   }
   function approachDoor(mode) {
-    const gate = dukePortals.find((g) => g.portal === mode);
+    const gate = enginePortals.find((g) => g.portal === mode);
     if (!gate || busy() || $("voyage").hidden) return;
     if ($("register").open) $("register").close();
     clearWaitingDoor();
@@ -225,16 +226,16 @@ export function fightingRings({ send, ready, eligible, floor, hosted, isBuild, p
       }
       const prior = lastStep;
       lastStep = point;
-      if (lastDoor && Math.hypot(point.x - lastDoor.x, point.y - lastDoor.y) > bubbleRadius + 9)
+      if (lastDoor && (Math.abs(point.y - lastDoor.y) > 32 || Math.abs(point.x - lastDoor.x) > halfOpening + 12))
         lastDoor = null;
       if (prior && !document.querySelector("dialog[open]") &&
           Math.hypot(point.x - prior.x, point.y - prior.y) < 360) {
-        for (const gate of dukePortals) {
+        for (const gate of enginePortals) {
           if (gate === lastDoor || (f.guided && f.guidedPortal !== gate.portal)) continue;
-          const contact = crossFilm(prior, point, gate);
+          const contact = crossDoor(prior, point, gate);
           if (!contact) continue;
           sign.hidden = true;
-          enterDoor(gate, contact, point);
+          enterDoor(gate, contact, point, prior);
           return;
         }
       }
@@ -498,7 +499,7 @@ export function fightingRings({ send, ready, eligible, floor, hosted, isBuild, p
   function walkingOutOfOpening(bit) {
     if (phase !== -2 || !bit || bit >= 16) return false;
     const angle = heading() + ({ 1: 0, 2: Math.PI, 4: -Math.PI / 2, 8: Math.PI / 2 })[bit];
-    return Math.sin(angle) * entryNormal.x + Math.cos(angle) * entryNormal.y > 1;
+    return Math.cos(angle) * entryNormal > .05;
   }
   function press(el, key, bit) {
     const event = (e, down) => {
@@ -633,6 +634,7 @@ export function fightingRings({ send, ready, eligible, floor, hosted, isBuild, p
     changed();
     if (gate) {
       lastDoor = gate;
+      if (title === "Returned to deck") cue("gangway");
       const count = kills + (kills === 1 ? " boarder" : " boarders") + " repelled";
       notice(title === "Returned to deck" ? "Back on the promenade · " + count : title + " · " + count);
       if (title === drills[mode].win || title === "Overrun") cue(title === "Overrun" ? "loss" : "win");
@@ -670,7 +672,7 @@ export function fightingRings({ send, ready, eligible, floor, hosted, isBuild, p
     while (remainder >= 50 && !solo.result) {
       const previous = portal && { x: solo.x, y: solo.y };
       soloStep(solo, controls);
-      if (previous && crossFilm(previous, solo, ringMouth)) {
+      if (previous && crossDoor(previous, solo, ringMouth)) {
         finishDrill("Returned to deck");
         return;
       }

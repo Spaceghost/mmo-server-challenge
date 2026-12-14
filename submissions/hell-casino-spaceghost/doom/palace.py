@@ -342,14 +342,8 @@ def palace():
         for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
             if (x + dx, y + dy) not in p.grid:
                 p.grid[x + dx, y + dy] = water
-    # Two native, wall-clipped doorways flank the clear aisle at boarding.
-    for x, tag, kind, mode, site, title in [
-        (-64, 211, 26, "boarding", 0, "Boarding Party"),
-        (64, 212, 29, "lantern", 1, "Last Lantern"),
-    ]:
-        p.thing(x, 25, kind, 270)
-        p.place(tag, title, x, 25)
-        p.places[-1].update(portal=mode, ring=site)
+    from parlors import furnish
+    furnish(p, cabin, engine, garden)
     # The two native views and the tip transports share this physical cast.
     from crew import crew
     p.staff = []

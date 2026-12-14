@@ -17,11 +17,13 @@ export function deckLayout(wad) {
     places.map((p) => [p.tag, { x: p.x / units, z: -p.y / units }]),
   );
   const nav = navigation(lump("HCNAV"));
+  const games = wad.getLumpByName("HCGAMES");
   return {
     units,
     places,
     anchors,
     nav,
+    stations: games ? JSON.parse(new TextDecoder().decode(wad.getLumpData(games))) : [],
     staff: JSON.parse(new TextDecoder().decode(lump("HCSTAFF"))),
   };
 }

@@ -1,4 +1,7 @@
 const notes = {
+  forge: [110, 165, 220],
+  moonwake: [330, 494, 659],
+  gangway: [392, 294],
   salvo: [115,62],
   pulse: [233,83],
   deal: [392, 466],

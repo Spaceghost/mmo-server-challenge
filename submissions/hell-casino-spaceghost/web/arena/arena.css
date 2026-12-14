@@ -380,7 +380,7 @@ body.in-ring #crewSign {
   color: #fff1d7;
   border-radius: 3px;
 }
-#bubbleNotice {
+#portalNotice {
   position: absolute;
   z-index: 8;
   left: 50%;
@@ -433,7 +433,7 @@ body.in-ring #crewSign {
 }
 #dukeRoutes .duke-routes button {
   display: grid;
-  grid-template-columns: clamp(32px, 8vw, 47px) 1fr;
+  grid-template-columns: 1fr;
   column-gap: 0.4rem;
   align-items: center;
   padding: 0.45rem;
@@ -446,14 +446,6 @@ body.in-ring #crewSign {
 #dukeRoutes .duke-routes [data-duke="lantern"] {
   background: linear-gradient(110deg, #204749, #172e30);
   border-color: #6bada4;
-}
-.portal-print {
-  grid-row: span 2;
-  aspect-ratio: 2/3;
-  background: url(../art/duke-portals.webp) no-repeat 0 50% / 200% 100%;
-}
-[data-duke="lantern"] .portal-print {
-  background-position: 100% 50%;
 }
 .duke-routes b {
   align-self: end;
@@ -487,3 +479,13 @@ body.in-ring #crewSign {
     font-size: 0.51rem;
   }
 }
+
+#parlorSign { position:absolute; left:50%; bottom:24%; transform:translateX(-50%); z-index:5;
+  color:#fff1cb; background:#24201b; border:1px solid #c69b61; padding:.55rem 1rem; border-radius:3px; }
+#parlorSeat { width:min(26rem,90vw); color:#f3e5c4; border:1px solid #c4a576; background:#17282a; padding:1.3rem; }
+#parlorSeat header, #parlorSeat footer { display:flex; align-items:center; justify-content:space-between; gap:1rem; }
+#parlorSeat small { color:#ddb67d; }
+#parlorSeat h2 { margin:.15em 0; }
+#parlorResult { display:block; min-height:2.4rem; margin:1rem 0; padding:.8rem; border-block:1px solid #665d4b; }
+#parlorRoutes h4 { margin:.65rem 0 .3rem; }
+#parlorRoutes button { margin:.12rem; }

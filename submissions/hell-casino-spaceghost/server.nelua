@@ -11,6 +11,7 @@ local visibility = require 'visibility'
 local tables = require 'tables'
 local voyage = require 'voyage'
 local widow = require 'widow'
+local parlor = require 'parlor'
 
 local Bytes = @*[0]uint8
 
@@ -353,6 +354,31 @@ end
 
 local function on_promenade(p: *Player): boolean
   return p.table_slot == 0 and p.circuit == 0 and not widow.seated(&p.storage.supper) and not arena_member(p.id)
+end
+
+-- Only guests who wager touch this table. Ordinary sessions keep their existing storage layout.
+local ParlorTurn = @record{id:uint32, seq:uint32, tick:uint32}
+local parlor_turns: [CAPACITY]ParlorTurn
+local function parlor_command(p: *Player, b: Bytes)
+  local seq, kind, pick = uint32(read_le(b,4)), b[4], b[5]
+  local out = queue(p,0xAF,10)
+  if out==nilptr then return end
+  write_le(out,seq,4)
+  out[4], out[5], out[6], out[7], out[8], out[9] = kind, 1, 0, 0, 0, 0
+  if not parlor.allowed(kind,pick) or seq==0 then return end
+  local turn=&parlor_turns[p.id%CAPACITY]
+  if turn.id~=p.id then turn.id, turn.seq, turn.tick = p.id, 0, 0 end
+  if seq<=turn.seq then return end
+  turn.seq=seq
+  if not on_promenade(p) or p.queue_mode~=0 then return end
+  if p.storage.wallet.chips==0 then out[5]=2; return end
+  if turn.tick~=0 and tick-turn.tick<8 then out[5]=3; return end
+  turn.tick=tick
+  local result=parlor.resolve(kind,pick,uint32(random64(&casino_rng)))
+  p.storage.wallet.chips=p.storage.wallet.chips-1
+  game.credit(&p.storage.wallet,result.returned)
+  out[5], out[6], out[7], out[8], out[9] = 0, result.a, result.b, result.c, result.returned
+  wallet_update(p)
 end
 
 local function supper_snapshot(p: *Player)
@@ -889,6 +915,8 @@ local function deliver(p: *Player, data: Bytes, size: cint): boolean
       supper_command(p,b)
     elseif op == 0xAC and length >= 17 and length <= 53 then
       arena_command(p.id,tick,b,length-1,p.queue_mode==0 and on_promenade(p),arena_cash,arena_send)
+    elseif op == 0xAE and length == 7 then
+      parlor_command(p,b)
     elseif op == 0xAA then
       accept_chat(p, b, length-1)
     elseif op < 0xA0 then

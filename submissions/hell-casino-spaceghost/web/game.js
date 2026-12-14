@@ -29,6 +29,7 @@ import { supperTable } from "./widow.js";
 import { passengerChat } from "./chat.js";
 import { crewVisits } from "./crew.js";
 import { fightingRings, rings } from "./arena/game.js";
+import { gamingParlors } from "./parlors.js";
 import { cue } from "./saloon-sound.js";
 
 const $ = (id) => document.getElementById(id);
@@ -146,14 +147,17 @@ const passage = midnightPassage((rev, stop, pick) =>
 );
 const revue = midnightRevue(openRegister);
 const rackAvailable = () => online && rackReady;
+const parlors = gamingParlors({deck, send, walk:walkOnDeck, changed:render,
+  available: () => rackAvailable() && !arena.busy() && !tableRoom && !table && !queued && !finalist && !previewSeat && !supper.showing,
+});
 const arena = fightingRings({
   send, ready: rackAvailable,
-  eligible: () => rackAvailable() && !table && !queued && !finalist && !previewSeat && !supper.showing && !tableRoom,
+  eligible: () => rackAvailable() && !parlors.seated() && !table && !queued && !finalist && !previewSeat && !supper.showing && !tableRoom,
   floor: () => lastFloor, hosted: separate, isBuild: () => world?.aboardBuild,
   prepare: (ring,engine) => world?.prepareRing(ring,engine),
-  requireBuild: async (ring, spawn, yaw) => {
+  requireRing: async (ring, engine, spawn, yaw) => {
     await loadWorld();
-    return world.requireBuildRing(ring, spawn, yaw);
+    return world.requireRing(ring, engine, spawn, yaw);
   },
   heading: () => world?.heading ?? 0,
   walkToPortal: walkThroughPortal,
@@ -165,7 +169,7 @@ const crew = crewVisits({
   walk: walkOnDeck,
   tableKind: () => tableRoom?.kind,
   available: () =>
-    online && rackReady && !arena.busy() && !table && !queued && !finalist && !previewSeat && !supper.showing,
+    online && rackReady && !parlors.seated() && !arena.busy() && !table && !queued && !finalist && !previewSeat && !supper.showing,
   pauseWalk: render,
   fightCard: (area) => {
     const index = rings.findIndex((r) => r.name === area);
@@ -189,6 +193,7 @@ document.addEventListener("world:floor", (e) => {
   lastFloor = e.detail;
   world?.sync(e.detail);
   arena.scan();
+  parlors.scan(e.detail);
   crew.scan(e.detail);
   passage.floor(e.detail);
   revue.floor(e.detail);
@@ -220,7 +225,7 @@ $("chairMark").onclick = walkToOtherChair;
 $("nextDoor").onclick = () => travel(destinations()[0]);
 $("mirrorDoor").onclick = () => travel(destinations()[1]);
 function openRegister() {
-  if (arena.busy()) return;
+  if (parlors.seated() || arena.busy()) return;
   if (
     !online ||
     supper.showing ||
@@ -296,11 +301,19 @@ $("erase").onclick = () => {
 };
 $("goRoom").onclick = () => go(BigInt(roomDigits || 0));
 $("shareRoom").onclick = async () => {
+  const room = new URL(location.href);
+  // Invite the friend to this exact salon and annex with their own passenger name.
+  for (const key of ["name", "alias", "renderer"]) room.searchParams.delete(key);
+  const invite = {title: "Hell Casino", text: "Meet me aboard the Hellboat.", url: room.href};
+  if (navigator.share) {
+    try { await navigator.share(invite); return; }
+    catch (e) { if (e.name === "AbortError") return; }
+  }
   try {
-    await navigator.clipboard.writeText(location.href);
-    $("registryStatus").textContent = "Room link copied.";
+    await navigator.clipboard.writeText(room.href);
+    $("registryStatus").textContent = "Room link copied. Send it to your friend.";
   } catch {
-    $("registryStatus").textContent = location.href;
+    $("registryStatus").textContent = room.href;
   }
 };
 document.addEventListener("floorfull", () => {
@@ -311,7 +324,7 @@ document.addEventListener("floorfull", () => {
   });
 });
 document.addEventListener("keydown", (e) => {
-  if (arena.busy() || $("ringBill").open || $("voyage").hidden || e.metaKey || e.ctrlKey || e.altKey || e.repeat)
+  if (parlors.seated() || arena.busy() || $("ringBill").open || $("voyage").hidden || e.metaKey || e.ctrlKey || e.altKey || e.repeat)
     return;
   if ($("register").open) {
     if (/^\d$/.test(e.key)) {
@@ -485,9 +498,9 @@ function render() {
     playing = !!t && t.phase !== 3,
     atTable = online && near === choice;
   const inChair = !!(previewSeat || supper.showing || t || queued || finalist);
-  setSeated(arena.busy() || $("crewTalk").open || playing || finalist || previewSeat || supper.showing || (!!tableRoom && inChair));
+  setSeated(parlors.seated() || arena.busy() || $("crewTalk").open || playing || finalist || previewSeat || supper.showing || (!!tableRoom && inChair));
   chat.context(arena.busy() || !online || supper.showing || finalist || (previewSeat && !playing) ? null : playing ? 1 : 0);
-  const offPromenade = arena.busy() || !!tableRoom || playing || queued || finalist || previewSeat || supper.showing;
+  const offPromenade = parlors.seated() || arena.busy() || !!tableRoom || playing || queued || finalist || previewSeat || supper.showing;
   $("dukeShortcut").hidden = !online || offPromenade;
   $("dukeRoutes").hidden = offPromenade;
   passage.seated(offPromenade);
@@ -513,6 +526,7 @@ function render() {
     cardFan($("pokerBoard"), kind ? [] : t.board.filter((id) => id !== 255));
   }
   $("bank").textContent = online ? wallet.toLocaleString() : "—";
+  if (parlors.seated()) $("parlorRack").textContent = $("bank").textContent;
   $("tableName").textContent = names[kind];
   $("subtitle").textContent = t
     ? kind
@@ -671,6 +685,7 @@ function render() {
           : "Funeral Bell costs your rival two chips when you build at the raid.");
 }
 function processFrame(op, b) {
+  if (op === 0xaf) { parlors.snapshot(b); return; }
   if (op === 0xad) { arena.snapshot(b); return; }
   const u = (i) => b.getUint32(i, true),
     s = (i) => b.getUint16(i, true),
@@ -874,6 +889,7 @@ function board() {
     pending = bytes.slice(k);
   };
   ws.onclose = () => {
+    parlors.reset();
     arena.reset();
     online = false;
     rackReady = false;
