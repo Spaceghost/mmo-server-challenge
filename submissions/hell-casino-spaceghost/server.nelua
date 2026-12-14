@@ -345,11 +345,34 @@ local function arena_cash(id:uint32, delta:cint): cint
   if delta~=0 then wallet_update(p) end
   return cint(p.storage.wallet.chips)
 end
+local function case_train(id:uint32):uint8 <cimport,nodecl> end
+local function case_pack(id:uint32, bytes:Bytes, found:uint8) <cimport,nodecl> end
 local function arena_send(id:uint32, bytes:Bytes)
   local p=live_player(id)
   if p==nilptr then return end
-  local b=queue(p,0xAD,48)
-  if b~=nilptr then memcpy(b,bytes,48) end
+  local size:cint=48
+  if bytes[9]>=2 then size=60+cint(bytes[59])*8 end
+  local b=queue(p,0xAD,size)
+  if b~=nilptr then memcpy(b,bytes,csize(size)) end
+  if bytes[8]==3 and (bytes[11]==7 or (bytes[9]==3 and bytes[51]>0)) then
+    if case_train(id)<52 then
+      local out=queue(p,0xB1,122)
+      if out~=nilptr then case_pack(id,out,255) end
+    end
+  end
+end
+local function case_gain(id:uint32, card:cuint, source:cuint) <cimport,nodecl> end
+local function case_select(id:uint32, card:cuint) <cimport,nodecl> end
+local function case_restore(id:uint32, key:Bytes) <cimport,nodecl> end
+local function case_depart(id:uint32) <cimport,nodecl> end
+local function case_power(id:uint32, suit:cuint): cint <cimport,nodecl> end
+local function show_case(p:*Player, found:uint8)
+  local out=queue(p,0xB1,122)
+  if out~=nilptr then case_pack(p.id,out,found) end
+end
+local function capture(p:*Player, card:uint8, source:uint8)
+  case_gain(p.id,card,source)
+  show_case(p,card)
 end
 
 local function on_promenade(p: *Player): boolean
@@ -357,28 +380,38 @@ local function on_promenade(p: *Player): boolean
 end
 
 -- Only guests who wager touch this table. Ordinary sessions keep their existing storage layout.
-local ParlorTurn = @record{id:uint32, seq:uint32, tick:uint32}
+local ParlorTurn = @record{id:uint32, seq:uint32, tick:uint32, claim:uint32}
 local parlor_turns: [CAPACITY]ParlorTurn
-local function parlor_command(p: *Player, b: Bytes)
+local function parlor_turn(id:uint32): *ParlorTurn
+  local turn=&parlor_turns[id%CAPACITY]
+  if turn.id~=id then $turn=(@ParlorTurn){id=id} end
+  return turn
+end
+local function parlor_command(p: *Player, b: Bytes, stake:uint8)
   local seq, kind, pick = uint32(read_le(b,4)), b[4], b[5]
   local out = queue(p,0xAF,10)
   if out==nilptr then return end
   write_le(out,seq,4)
   out[4], out[5], out[6], out[7], out[8], out[9] = kind, 1, 0, 0, 0, 0
   if not parlor.allowed(kind,pick) or seq==0 then return end
-  local turn=&parlor_turns[p.id%CAPACITY]
-  if turn.id~=p.id then turn.id, turn.seq, turn.tick = p.id, 0, 0 end
+  local turn=parlor_turn(p.id)
   if seq<=turn.seq then return end
   turn.seq=seq
   if not on_promenade(p) or p.queue_mode~=0 then return end
-  if p.storage.wallet.chips==0 then out[5]=2; return end
+  if stake~=1 and stake~=5 and stake~=10 and stake~=25 then return end
+  if p.storage.wallet.chips<stake then out[5]=2; return end
   if turn.tick~=0 and tick-turn.tick<8 then out[5]=3; return end
   turn.tick=tick
   local result=parlor.resolve(kind,pick,uint32(random64(&casino_rng)))
-  p.storage.wallet.chips=p.storage.wallet.chips-1
-  game.credit(&p.storage.wallet,result.returned)
+  p.storage.wallet.chips=p.storage.wallet.chips-stake
+  game.credit(&p.storage.wallet,uint32(stake)*result.returned)
   out[5], out[6], out[7], out[8], out[9] = 0, result.a, result.b, result.c, result.returned
   wallet_update(p)
+  if result.returned>1 then
+    local card=result.a
+    if kind~=3 then card=uint8(random64(&casino_rng)%52) end
+    capture(p,card,0)
+  end
 end
 
 local function supper_snapshot(p: *Player)
@@ -413,19 +446,23 @@ local function supper_command(p: *Player, b: Bytes)
   local r = &p.storage.supper
   local revision = uint32(read_le(b, 4))
   local action = b[4]
+  local prior=r.phase
   if action == 0 then
     if r.rev == revision and on_promenade(p) and p.queue_mode == 0 and p.storage.wallet.chips >= 5 then
       widow.start(r, uint32(random64(&casino_rng)))
       p.storage.wallet.chips = p.storage.wallet.chips - 5
       supper_chairs = supper_chairs + 1
     end
-  elseif widow.play(r, revision, action, b[5]) and not widow.seated(r) then
-    supper_chairs = supper_chairs - 1
-    if r.phase == 4 then
-      game.credit(&p.storage.wallet, r.purse)
-      if r.round == 3 and r.result == 1 then
-        last_winner_n = uint8(p.name_len)
-        memcpy(&last_winner[0], &p.name[0], p.name_len)
+  elseif widow.play(r, revision, action, b[5]) then
+    if prior==1 and r.result==1 and r.phase~=1 then capture(p,r.guest.cards[0],0) end
+    if not widow.seated(r) then
+      supper_chairs = supper_chairs - 1
+      if r.phase == 4 then
+        game.credit(&p.storage.wallet, r.purse)
+        if r.round == 3 and r.result == 1 then
+          last_winner_n = uint8(p.name_len)
+          memcpy(&last_winner[0], &p.name[0], p.name_len)
+        end
       end
     end
   end
@@ -608,6 +645,14 @@ end
 local function finish(slot:cint)
   local t=&booked[slot]; local m=&t.m
   local circuit,leg=t.circuit,t.leg
+  if not m.folded and m.winner<2 then
+    local victor=live_player(m.players[m.winner])
+    if victor~=nilptr then
+      local source:uint8=1
+      if m.players[1]==0 then source=0 end
+      capture(victor,m.sides[1-m.winner].cards[0],source)
+    end
+  end
   if circuit>0 and m.winner==2 then m.winner=uint8(random64(&casino_rng)%2) end
   table_state(slot)
   local winner:uint32=0
@@ -908,15 +953,31 @@ local function deliver(p: *Player, data: Bytes, size: cint): boolean
       if on_promenade(p) and p.queue_mode==0 then
         local seed:uint32=0
         if b[4]==0 and (p.storage.passage.phase==0 or p.storage.passage.phase==4) then seed=uint32(random64(&casino_rng)) end
-        voyage.choose(&p.storage.passage,uint32(read_le(b,4)),b[4],b[5],seed)
+        if voyage.choose(&p.storage.passage,uint32(read_le(b,4)),b[4],b[5],seed) and b[4]==0 then
+          local power:cint=0
+          for suit:cuint=0,3 do power=power+case_power(p.id,suit) end
+          if power>0 then p.storage.passage.oil=5 end
+          if power>=3 then p.storage.passage.oil=6 end
+        end
       end
       passage_state(p)
     elseif op == 0xA8 and length == 7 then
       supper_command(p,b)
     elseif op == 0xAC and length >= 17 and length <= 53 then
       arena_command(p.id,tick,b,length-1,p.queue_mode==0 and on_promenade(p),arena_cash,arena_send)
-    elseif op == 0xAE and length == 7 then
-      parlor_command(p,b)
+    elseif op == 0xAE and (length==7 or length==8) then
+      local stake:uint8=1
+      if length==8 then stake=b[6] end
+      parlor_command(p,b,stake)
+    elseif op==0xB0 and length==18 and b[0]==1 then
+      local turn=parlor_turn(p.id)
+      if turn.claim==0 or int32(tick-turn.claim)>=0 then
+        turn.claim=tick+40
+        case_restore(p.id,Bytes(&b[1]))
+        show_case(p,255)
+      end
+    elseif op==0xB0 and length==3 and b[0]==2 and on_promenade(p) and p.queue_mode==0 then
+      case_select(p.id,b[1]); show_case(p,255)
     elseif op == 0xAA then
       accept_chat(p, b, length-1)
     elseif op < 0xA0 then
@@ -1059,6 +1120,7 @@ local function remove_player(slot: cint)
   points[slot].id = 0
   if widow.seated(&p.storage.supper) then supper_chairs=supper_chairs-1 end
   leave_tables(p)
+  case_depart(p.id)
   local bye: [5]uint8
   bye[0] = 6
   write_le(Bytes(&bye[1]), p.id, 4)

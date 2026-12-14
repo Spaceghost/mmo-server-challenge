@@ -1,6 +1,7 @@
 import { createDrill } from "./arena/solo.js";
 import { eyeHeight, ringMouth, throughDoor, doorOutline, paintDoor } from "./arena/portals.js";
 import { rings } from "./arena/game.js";
+import { wallDepth } from "./arena/district.js";
 import { clearLine } from "./arena/geometry.js";
 import { ringPainter, loadCast } from "./arena/paint.js";
 import createDoom from "./doom/engine.js";
@@ -548,9 +549,9 @@ export async function createWorld(canvas, interact, revue, arena) {
     const name = returning ? "promenade" : gate.portal;
     let lens = lenses.get(name);
     if (!lens) {
-      const canvas = viewCanvas(), actors = returning ? null : viewCanvas();
+      const canvas = viewCanvas(), actors = returning || gate.portal==="extraction" || gate.portal==="hunt" ? null : viewCanvas();
       lens = { canvas, ctx: canvas.getContext("2d", {alpha: false}), at: -Infinity,
-        actors, paint: actors && ringPainter(actors, true), drill: actors && createDrill(gate.portal) };
+        actors, paint: actors && ringPainter(actors, true), drill: actors && createDrill(gate.portal, rings[gate.ring].wide ? deck.basin : null) };
       lenses.set(name, lens);
     }
     const ring = rings[gate.ring];
@@ -605,7 +606,7 @@ export async function createWorld(canvas, interact, revue, arena) {
       }
       if (lens.actors) {
         lens.paint({...v, yaw: camera.yaw, horizon: camera.horizon, site: gate.ring,
-          flags: 0, mobs: lens.drill.mobs, projectiles: []}, now, previewGlass, reducedMotion.matches);
+          layout: ring.wide ? deck.basin : null, flags: 0, mobs: lens.drill.mobs, projectiles: []}, now, previewGlass, reducedMotion.matches);
         lens.ctx.drawImage(lens.actors, 0, 0);
       }
       Object.assign(lens, {at: now, gate, x, y, yaw: camera.yaw, horizon: camera.horizon, glass: previewGlass});
@@ -616,7 +617,8 @@ export async function createWorld(canvas, interact, revue, arena) {
   function paintExit(ctx, p, now) {
     const camera = { x: p.x, y: p.y, h: p.flags & 2 ? 20 : p.flags & 4 ? 49 : eyeHeight, yaw: p.yaw, horizon: p.horizon };
     const outline = doorOutline(camera, ringMouth);
-    if (outline && clearLine(p.x, p.y, ringMouth.x, ringMouth.y) && paintWindow(ctx, p.portal, camera, outline, true, now, false)) {
+    const clear = p.layout ? wallDepth(p.layout,p.x,p.y,ringMouth.x-p.x,ringMouth.y-p.y)>1 : clearLine(p.x,p.y,ringMouth.x,ringMouth.y);
+    if (outline && clear && paintWindow(ctx, p.portal, camera, outline, true, now, false)) {
       canvas.dataset.portals = "promenade";
       return ctx.isPointInPath(outline.path, 320, 200);
     }
@@ -686,7 +688,7 @@ export async function createWorld(canvas, interact, revue, arena) {
     }
     const backend = glass ? lantern.backend : "classic";
     if (canvas.dataset.ringSplats !== backend) canvas.dataset.ringSplats = backend;
-    drawRing(p,now,glass,reducedMotion.matches,p.portal ? paintExit : null);
+    drawRing(p,now,glass,reducedMotion.matches,p.portal && p.site!==2 ? paintExit : null);
     if (++frames % 5 === 0) {
       canvas.dataset.frames = String(frames);
       canvas.dataset.horizon = String(p.horizon);

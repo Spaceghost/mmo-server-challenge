@@ -1,15 +1,16 @@
+import { parlorArt } from "./parlor-art.js";
 import { cue } from "./saloon-sound.js";
 import { cardName } from "./cards.js";
 
 const games = {
   slots: {id: 0, title: "River Bells", action: "Pull the lever", bets: ["Spin"],
-    rules: "Three matching reels return 12 chips. A pair returns your chip."},
+    rules: "Three matching reels pay 12× your stake. A pair returns your stake."},
   roulette: {id: 1, title: "Single-zero roulette", action: "Spin the wheel", bets: ["Black", "Red"],
-    rules: "Pick a colour. A match returns 2 chips. Zero goes to the house."},
+    rules: "Pick a colour. A match pays 2× your stake. Zero goes to the house."},
   dice: {id: 2, title: "Over and Under", action: "Roll the dice", bets: ["Under seven", "Over seven", "Seven"],
-    rules: "Two dice. Over or under returns 2 chips. Exactly seven returns 5."},
+    rules: "Two dice. Over or under pays 2× your stake. Exactly seven pays 5×."},
   war: {id: 3, title: "High Card", action: "Deal two cards", bets: ["Deal"],
-    rules: "Draw against the dealer. Aces are high. A win returns 2 chips. A tie returns your chip."},
+    rules: "Draw against the dealer. Aces are high. A win pays 2× your stake. A tie returns your stake."},
 };
 const symbols = ["Bell", "Plum", "Seven", "Star", "Crown"];
 const red = new Set([1,3,5,7,9,12,14,16,18,19,21,23,25,27,30,32,34,36]);
@@ -17,11 +18,14 @@ const red = new Set([1,3,5,7,9,12,14,16,18,19,21,23,25,27,30,32,34,36]);
 export function gamingParlors({deck, available, send, walk, changed}) {
   const el = id => document.getElementById(id);
   const sheet = el("parlorSeat"), sign = el("parlorSign"), wager = el("parlorPlay");
+  const art = parlorArt(), stakeSelect=el("parlorStake");
+  let stake=1;
   let nearby, seat, serial = 0, pending = 0, readyAt = 0, timer;
   function ready() {
     clearTimeout(timer);
     const delay = readyAt - performance.now();
     wager.disabled = !!pending || delay > 0;
+    stakeSelect.disabled=!!pending;
     if (delay > 0) timer = setTimeout(ready, Math.ceil(delay));
   }
   const groups = new Map();
@@ -73,21 +77,27 @@ export function gamingParlors({deck, available, send, walk, changed}) {
     el("parlorResult").textContent = "";
     bets.replaceChildren(...game.bets.map((bet, i) => new Option(bet, String(i))));
     bets.parentElement.hidden = game.bets.length === 1;
-    wager.textContent = game.action + " · 1 chip";
+    art.reset(seat.game);
+    el("parlorCapture").textContent="";
+    wager.textContent = game.action;
+    stakeSelect.value="1";
     ready();
     el("parlorRack").textContent = el("bank").textContent;
     if (document.pointerLockElement) document.exitPointerLock();
     sheet.showModal();
     changed();
   };
-  sheet.addEventListener("close", () => { seat = null; pending = 0; changed(); });
+  sheet.addEventListener("close", () => { seat = null; pending = 0; art.stop(); changed(); });
   wager.onclick = () => {
     if (!seat || pending) return;
     const id = ++serial;
-    if (send(0xae, 6, (d,i) => {
+    stake=+stakeSelect.value;
+    el("parlorCapture").textContent="";
+    if (send(0xae, 7, (d,i) => {
       d.setUint32(i,id,true);
       d.setUint8(i+4,games[seat.game].id);
       d.setUint8(i+5,+el("parlorBet").value);
+      d.setUint8(i+6,stake);
     })) { pending = id; readyAt = performance.now() + 500; ready(); cue("wheel"); }
   };
   function snapshot(b) {
@@ -96,9 +106,10 @@ export function gamingParlors({deck, available, send, walk, changed}) {
     ready();
     const [error,a,h,c,paid] = Array.from(new Uint8Array(b.buffer,b.byteOffset+5,5));
     if (error) {
-      el("parlorResult").textContent = ["", "Finish the current game first.", "Your rack is empty.", "Give the last round a moment to settle."][error];
+      el("parlorResult").textContent = ["", "Finish the current game first.", "Your score is below that wager.", "Give the last round a moment to settle."][error];
       return;
     }
+    art.reveal(a,h,c);
     const outcomes = {
       slots: () => [symbols[a], symbols[h], symbols[c]].join(" · "),
       roulette: () => a === 0 ? "Green zero" : (red.has(a) ? "Red " : "Black ") + a,
@@ -106,7 +117,7 @@ export function gamingParlors({deck, available, send, walk, changed}) {
       war: () => "You " + cardName(a) + " · Dealer " + cardName(h),
     };
     el("parlorResult").textContent = outcomes[seat.game]() + " — " +
-      (paid === 0 ? "House wins." : paid === 1 ? "Chip returned." : paid + " chips returned.");
+      (paid === 0 ? "House wins." : paid === 1 && stake===1 ? "Chip returned." : (paid*stake) + " chips returned.");
     cue(paid > 1 ? "win" : "deal");
   }
   document.addEventListener("keydown", e => {

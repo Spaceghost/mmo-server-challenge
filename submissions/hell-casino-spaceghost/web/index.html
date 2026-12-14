@@ -12,6 +12,7 @@
     <link rel="stylesheet" href="saloon.css" />
     <link rel="stylesheet" href="revue.css" />
     <link rel="stylesheet" href="arena/arena.css" />
+    <link rel="stylesheet" href="gaming-floor.css" />
     <script type="module" src="menu.js"></script>
     <title>Hell Casino</title>
   </head>
@@ -142,10 +143,15 @@
       <dialog id="parlorSeat" aria-labelledby="parlorTitle">
         <header><div><small id="parlorPlace"></small><h2 id="parlorTitle"></h2></div>
           <form method="dialog"><button aria-label="Stand up from the parlor">Stand up</button></form></header>
+        <div id="parlorStage" aria-hidden="true"><canvas width="640" height="236"></canvas>
+          <div id="parlorHands" hidden><div><small>Passenger</small><span class="hand"></span></div><i>♧</i><div><small>House</small><span class="hand"></span></div></div>
+        </div>
         <p id="parlorTerms"></p>
-        <label>Bet <select id="parlorBet"></select></label>
+        <div class="wagerLine"><label>Wager <select id="parlorStake"><option value="1">1 chip</option><option value="5">5 chips</option><option value="10">10 chips</option><option value="25">25 chips</option></select></label>
+          <label>Bet <select id="parlorBet"></select></label></div>
         <output id="parlorResult" aria-live="polite"></output>
-        <footer><span>Rack <b id="parlorRack"></b></span><button id="parlorPlay"></button></footer>
+        <output id="parlorCapture" aria-live="polite"></output>
+        <footer><span>Score <b id="parlorRack"></b></span><button id="parlorPlay"></button></footer>
       </dialog>
       <button hidden id="ringSign" aria-haspopup="dialog"></button>
       <section hidden id="ringHud" aria-label="Fighting ring">
@@ -156,6 +162,7 @@
         <footer><div><span id="ringPot"></span><strong id="ringGun"></strong></div>
           <button id="ringCycle" aria-label="Next weapon">Next weapon <kbd>]</kbd></button>
           <button id="ringView" aria-label="Switch arena engine view"></button></footer>
+        <canvas hidden id="districtChart" width="192" height="144" aria-label="Chart. Gold squares mark supplies, the green circle is the lift, white is your heading."></canvas>
         <span id="ringTarget" hidden></span>
         <button id="ringFire">Fire</button>
       </section>
@@ -172,6 +179,7 @@
           <label for="monsterFiles">Open a Doom IWAD or DUKE3D.GRP from this device.</label>
           <input id="monsterFiles" type="file" accept=".wad,.grp" multiple>
           <small id="monsterArtState" role="status"></small></details>
+        <p id="ringCharm"></p>
         <p id="ringControls">WASD moves. Look up or down with the mouse or a touch drag. Hold fire with a click or Space. [ and ] change weapons. Page Up and Page Down look vertically. Home centers the view.</p>
         <div class="ring-actions"><button id="ringEnter">Join round</button><button id="ringLeave" hidden></button></div>
       </dialog>
@@ -200,6 +208,8 @@
         </button>
         <button class="pin door-pin" id="nextDoor">Next salon</button
         ><button class="pin door-pin" id="mirrorDoor">Mirror passage</button>
+        <span class="pin duke-pin" data-duke="extraction"><small>Orpheum · PvP extraction</small>Bonded Freight</span>
+        <span class="pin duke-pin" data-duke="hunt"><small>Silver Service · Zombie hunt</small>Dead Letter Quay</span>
         <span class="pin duke-pin" id="boardingDoor" data-duke="boarding"><small>Doom · Furnace Club</small>Boarding Party</span>
         <span class="pin duke-pin" id="lanternDoor" data-duke="lantern"><small>Duke 3D · Glasshouse</small>Last Lantern</span>
         <button class="pin door-pin" id="buildMark">Duke 3D · Explore the Hellboat</button>
@@ -324,6 +334,8 @@
         <section id="dukeRoutes" aria-labelledby="dukeHeading">
           <h3 id="dukeHeading">Engine doorways</h3>
           <div class="duke-routes">
+            <button data-duke="extraction"><b>Bonded Freight</b><small>Orpheum · PvP extraction</small></button>
+            <button data-duke="hunt"><b>Dead Letter Quay</b><small>Silver Service · Zombie hunt</small></button>
             <button data-duke="boarding"><b>Boarding Party</b><small>Furnace Club · Doom</small></button>
             <button data-duke="lantern"><b>Last Lantern</b><small>Glasshouse · Duke 3D</small></button>
           </div>
@@ -334,6 +346,10 @@
           class="destinations"
           aria-label="Walk to a table"
         ></div>
+        <details id="cardCase"><summary>Captured cards <span id="caseCount">0 / 52</span></summary>
+          <p id="caseEquipment">Win a parlor game or a card-table showdown to capture your first card.</p>
+          <div id="caseCollection" aria-label="Choose a card for your next outing"></div>
+        </details>
         <details id="parlorRoutes"><summary>Gambling parlors</summary></details>
         <h3 id="revueHeading">The Midnight Revue</h3>
         <p id="revueInvitation">Four acts call a packet boat that sank before you were born. Visit in any order. Trade tips with a partner at a stop to play a duet.</p>
@@ -428,7 +444,9 @@
         <h3>Engine doorways</h3>
         <p>The port-side Furnace Club lies aft of the gaming rotunda. Walk through its iron doorway into Doom’s Boiler Ring. The starboard Glasshouse lies forward. Its silver doorway opens onto Moonwake in JFBuild. Both show the game as you approach. Walk back through the doorway to return.</p>
         <h3>Gambling parlors</h3>
-        <p>Play River Bells, single-zero roulette, Over and Under or High Card in either parlor. Walk up to a cabinet or felt and press E or take a seat. Each round costs one play chip. The passage register can guide you to a free machine or a table.</p>
+        <p>Play River Bells, single-zero roulette, Over and Under or High Card in either parlor. Walk up to a cabinet or felt and press E or take a seat. Wager 1, 5, 10 or 25 chips from your score. A net win captures a playing card. Copies gain experience. Equip a card in the register for combat and the Midnight Passage. The passage register can guide you to a free machine or a table.</p>
+        <h3>The coliseum quays</h3>
+        <p>Walk through the Orpheum freight arch for a random landing. Pick up marked cargo and reach the central lift to bank it. A rival can take dropped freight. The Silver Service arch opens the zombie hunt. Three kills earn a coin, at most six per minute. Watch the gold medicine lockers and bank your earnings even if the crew overruns you.</p>
         <h3>The fighting rings</h3>
         <p>Walk to either ring through the passage register, or approach it on foot. Two players in the same salon choose the same ring and stake. Each chooses a character, weapon and engine view independently. The winner collects the pot. Ties and unmatched rounds return each stake. Leaving a paired round forfeits. Practice costs zero chips. Either ring also offers two free solo drills with a mixed Doom and Duke cast. Change engine views during a drill, or pause it from the round menu.</p>
         <h3>The Widow’s Twenty-One</h3>

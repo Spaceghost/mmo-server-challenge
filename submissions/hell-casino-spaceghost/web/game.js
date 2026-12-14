@@ -29,6 +29,7 @@ import { supperTable } from "./widow.js";
 import { passengerChat } from "./chat.js";
 import { crewVisits } from "./crew.js";
 import { fightingRings, rings } from "./arena/game.js";
+import { cardCase } from "./card-case.js";
 import { gamingParlors } from "./parlors.js";
 import { cue } from "./saloon-sound.js";
 
@@ -147,6 +148,7 @@ const passage = midnightPassage((rev, stop, pick) =>
 );
 const revue = midnightRevue(openRegister);
 const rackAvailable = () => online && rackReady;
+const collection = cardCase(send);
 const parlors = gamingParlors({deck, send, walk:walkOnDeck, changed:render,
   available: () => rackAvailable() && !arena.busy() && !tableRoom && !table && !queued && !finalist && !previewSeat && !supper.showing,
 });
@@ -685,6 +687,7 @@ function render() {
           : "Funeral Bell costs your rival two chips when you build at the raid.");
 }
 function processFrame(op, b) {
+  if (op === 0xb1) { collection.snapshot(b); return; }
   if (op === 0xaf) { parlors.snapshot(b); return; }
   if (op === 0xad) { arena.snapshot(b); return; }
   const u = (i) => b.getUint32(i, true),
@@ -692,6 +695,7 @@ function processFrame(op, b) {
     v = (i) => b.getUint8(i);
   if (op === 0x81) {
     online = true;
+    collection.joined();
     $("feedback").textContent = "";
     $("status").textContent = "Aboard";
 
@@ -890,6 +894,7 @@ function board() {
   };
   ws.onclose = () => {
     parlors.reset();
+    collection.reset();
     arena.reset();
     online = false;
     rackReady = false;

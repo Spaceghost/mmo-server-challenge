@@ -182,13 +182,13 @@ async function walkGame(mode, {touch = false, retry = false, renderer, aisle = f
     }
     await cross(page, move, "w", () => !document.querySelector("#ringHud").hidden, 320);
     const entry = await pose(page);
-    const ring = mode === "boarding" ? "boiler-ring" : "moonwake-ring";
+    const ring = mode === "boarding" ? "boiler-ring" : "dead-letter-quay";
     const level = gate.engine === "doom" ? "MAP01" : "HELLBOAT.MAP";
     const native = gate.engine === "doom" ? "doom-software" : "jfbuild-software";
     await page.locator('#scene[data-renderer="'+native+'"][data-level="'+level+'"][data-ring-key="' + ring + '"]').waitFor();
     if (renderer !== "classic") await page.locator('#scene[data-ring-splats="' + (gpu ? "webgpu" : "webgl2") + '"]').waitFor();
     await page.waitForFunction(() => parseInt(document.querySelector("#theirHP").textContent) > 0);
-    assert.equal(await page.locator("#ringPot").textContent(), mode === "boarding" ? "Boarding Party" : "Last Lantern");
+    assert.equal(await page.locator("#ringPot").textContent(), mode === "boarding" ? "Boarding Party" : "Last Lantern · 0 / 3 lamps relit");
     const turnToExit = !touch && !gpu;
     if (turnToExit) {
       await page.keyboard.down("f");
@@ -237,13 +237,13 @@ try {
     await cross(waiting, move, "s", () => document.querySelector("#portalNotice").textContent === "Back on the promenade." && window.deckPose.y < 650);
     releaseMap();
     await cross(waiting, move, "w", () => !document.querySelector("#ringHud").hidden);
-    await waiting.locator('#scene[data-level="HELLBOAT.MAP"][data-ring-key="moonwake-ring"]').waitFor();
+    await waiting.locator('#scene[data-level="HELLBOAT.MAP"][data-ring-key="dead-letter-quay"]').waitFor();
     await waiting.close();
     // The optional directory walks the same floor and crosses the actual shell.
     const guided = await board({renderer: "classic"});
     await guided.locator("#dukeShortcut").click();
     await guided.locator('#dukeRoutes button[data-duke="lantern"]').click();
-    await guided.locator('#scene[data-ring-key="moonwake-ring"][data-level="HELLBOAT.MAP"]').waitFor();
+    await guided.locator('#scene[data-ring-key="dead-letter-quay"][data-level="HELLBOAT.MAP"]').waitFor();
     assert.equal(await guided.evaluate(() => window.openedCard), false);
     await guided.close();
   }

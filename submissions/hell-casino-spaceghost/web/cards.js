@@ -48,6 +48,26 @@ export function cardFan(container, ids) {
       corner.textContent = ranks[id % 13];
       pip.textContent = suits[s];
       foot.textContent = suits[s];
+      const rank=id%13;
+      if (rank<9) {
+        pip.className="cardPips";
+        const patterns=[[2,8],[2,5,8],[1,3,7,9],[1,3,5,7,9],[1,3,4,6,7,9],
+          [1,3,4,5,6,7,9],[1,2,3,4,6,7,8,9],[1,2,3,4,5,6,7,8,9],[1,2,3,4,5,6,7,8,9,10]];
+        pip.replaceChildren(...patterns[rank].map((spot,j)=>{
+          const point=document.createElement("span");
+          point.textContent=suits[s];
+          if (rank===8) {
+            const xs=[22,78,22,78,22,78,22,78,50,50], ys=[10,10,37,37,64,64,91,91,25,77];
+            point.style.left=xs[j]+"%";point.style.top=ys[j]+"%";
+          } else {
+            point.style.left=(20+(spot-1)%3*30)+"%";point.style.top=(12+Math.floor((spot-1)/3)*38)+"%";
+          }
+          return point;
+        }));
+      } else {
+        pip.className="courtMark";
+        pip.dataset.crown=["♞","♛","♚","✦"][rank-9];
+      }
       card.append(corner, pip, foot);
     }
     if (container.children[i]) container.children[i].replaceWith(card);

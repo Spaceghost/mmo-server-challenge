@@ -25,7 +25,7 @@ def furnish(p, cabin, engine, garden):
             p.rect(x+dx, y, x+dx+32, y+32, metal.alter(step=112, walk=False, floor="HCGILT"))
         p.rect(x-64, y, x+64, y+32, metal.alter(top="HCGILT", height=115))
         p.place(211+ring, game, x, y)
-        p.places[-1].update(portal=mode, ring=ring, engine=renderer, parlor=title)
+        p.places[-1].update(portal=mode, ring=4 if mode=="lantern" else ring, engine=renderer, parlor=title)
         for row, dy in enumerate((-256, 224)):
             for n, dx in enumerate((-384, -256, -128, 128, 256, 384)):
                 cx, cy = x+dx, y+dy

@@ -1,4 +1,5 @@
 // Local 20 Hz drills. Only the drill owns these actors, shots and hit points.
+import { canStand, wallDepth } from "./district.js";
 import { guns } from "./roster.js";
 import { clearLine, inPillar } from "./geometry.js";
 
@@ -11,7 +12,18 @@ const waves = [
 ];
 const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
 const lift = (m) => cast[m.kind].float || 0;
-function move(actor, dx, dy) {
+function sight(s,x,y,tx,ty) {
+  return s.layout ? wallDepth(s.layout,x,y,tx-x,ty-y)>1 : clearLine(x,y,tx,ty);
+}
+function outside(s,x,y) {
+  return s.layout ? !canStand(s.layout,x,y) : Math.abs(x)>146 || Math.abs(y)>106;
+}
+function move(s, actor, dx, dy) {
+  if (s.layout) {
+    if (canStand(s.layout,actor.x+dx,actor.y)) actor.x+=dx;
+    if (canStand(s.layout,actor.x,actor.y+dy)) actor.y+=dy;
+    return;
+  }
   const x = clamp(actor.x + dx, -138, 138),
     y = clamp(actor.y + dy, -98, 98);
   if (!inPillar(x, actor.y)) actor.x = x;
@@ -31,14 +43,15 @@ const berths = [
 ];
 function addMob(s, kind) {
   const distance = ([x, y]) => Math.hypot(x - s.x, y - s.y);
-  const sites = berths.filter(([x, y]) =>
+  const marks = s.layout ? s.layout.LAND : berths;
+  const sites = marks.filter(([x, y]) =>
     s.mobs.every((m) => !m.hp || Math.hypot(x - m.x, y - m.y) > 40),
   );
   // For the first approach put the first boarder in sight straight down the deck.
   const [x, y] =
     s.tick === 0 && s.nextId < 2
       ? berths[s.nextId]
-      : sites.reduce((a, b) => (distance(a) >= distance(b) ? a : b));
+      : (sites.length ? sites : marks).reduce((a, b) => (distance(a) >= distance(b) ? a : b));
   const id = ++s.nextId;
   s.mobs.push({
     id,
@@ -101,7 +114,7 @@ function fire(s, { yaw, horizon, gun }) {
         Math.abs(cs * dx - sn * dy) > width ||
         z < lift(m) - 4 ||
         z > lift(m) + mobHeight(m) ||
-        !clearLine(s.x, s.y, m.x, m.y)
+        !sight(s,s.x,s.y,m.x,m.y)
       )
         continue;
       target = m;
@@ -130,7 +143,7 @@ function attack(s, m) {
     if (
       Math.hypot(dx, dy) < 42 &&
       Math.cos(Math.atan2(dx, dy) - m.aim) > 0.65 &&
-      clearLine(m.x, m.y, s.x, s.y)
+      sight(s,m.x,m.y,s.x,s.y)
     )
       s.hp = Math.max(0, s.hp - c.damage);
     return;
@@ -172,7 +185,7 @@ function think(s, m) {
   const dx = s.x - m.x,
     dy = s.y - m.y,
     dist = Math.max(1, Math.hypot(dx, dy));
-  const clear = clearLine(m.x, m.y, s.x, s.y);
+  const clear = sight(s,m.x,m.y,s.x,s.y);
   if (clear && dist <= c.reach && s.tick >= m.ready) {
     m.aim = Math.atan2(dx, dy);
     m.tell = c.tell;
@@ -180,7 +193,16 @@ function think(s, m) {
   }
   let tx = s.x,
     ty = s.y;
-  if (!clear) {
+  if (!clear && s.layout) {
+    const corners=s.layout.PIER.flatMap(([a,b,c,d])=>[[a-18,b-18],[a-18,d+18],[c+18,b-18],[c+18,d+18]]);
+    let best=Infinity;
+    for (const [x,y] of corners) {
+      const score=Math.hypot(x-m.x,y-m.y)+Math.hypot(x-s.x,y-s.y);
+      if (score<best && Math.hypot(x-m.x,y-m.y)>8 && sight(s,m.x,m.y,x,y) && sight(s,x,y,s.x,s.y)) {
+        best=score; tx=x; ty=y;
+      }
+    }
+  } else if (!clear) {
     // Go around the end of the obstructing post on the boarder's own side.
     const post = (m.x + s.x) / 2 >= 0 ? 78 : -78;
     if (Math.abs(m.y) < 33) {
@@ -214,7 +236,7 @@ function think(s, m) {
   }
   const oldX = m.x,
     oldY = m.y;
-  move(m, vx * c.speed, vy * c.speed);
+  move(s,m, vx * c.speed, vy * c.speed);
   m.stride += Math.hypot(m.x - oldX, m.y - oldY);
 }
 function projectiles(s) {
@@ -223,7 +245,7 @@ function projectiles(s) {
     const nx = p.x + p.dx,
       ny = p.y + p.dy,
       nz = p.z + p.dz;
-    const wall = Math.abs(nx) > 146 || Math.abs(ny) > 106 || !clearLine(p.x, p.y, nx, ny);
+    const wall = outside(s,nx,ny) || !sight(s,p.x,p.y,nx,ny);
     if (p.owner) {
       if (wall || p.age > 100) return false;
       p.x = nx;
@@ -242,7 +264,7 @@ function projectiles(s) {
       const x = p.x + p.dx / steps,
         y = p.y + p.dy / steps,
         z = p.z + p.dz / steps;
-      if (Math.abs(x) > 146 || Math.abs(y) > 106 || !clearLine(p.x, p.y, x, y)) {
+      if (outside(s,x,y) || !sight(s,p.x,p.y,x,y)) {
         impact = true;
         break;
       }
@@ -280,17 +302,17 @@ function projectiles(s) {
     if (!impact && p.age < (effect === "orb" ? 19 : effect === "mine" ? 120 : 80)) return true;
     for (const m of s.mobs) {
       const vertical = Math.max(0, lift(m) - p.z, p.z - lift(m) - mobHeight(m));
-      if (m.hp && Math.hypot(m.x - p.x, m.y - p.y, vertical) < radius && clearLine(p.x, p.y, m.x, m.y))
+      if (m.hp && Math.hypot(m.x - p.x, m.y - p.y, vertical) < radius && sight(s,p.x,p.y,m.x,m.y))
         hit(s, m, p.gun, damage);
     }
     return false;
   });
 }
 
-export function createDrill(mode) {
+export function createDrill(mode,layout=null) {
   if (!Object.hasOwn(drills, mode)) throw new Error("Unknown solo drill");
   const s = {
-    mode,
+    mode, layout, caches:layout ? 15 : 0, lamps:0,
     x: 0,
     y: -82,
     hp: 100,
@@ -317,12 +339,20 @@ export function stepDrill(s, control) {
   const { buttons, yaw, gun } = control;
   const forward = Number(!!(buttons & 1)) - Number(!!(buttons & 2)),
     side = Number(!!(buttons & 8)) - Number(!!(buttons & 4));
-  const stride = forward && side ? 7 * Math.SQRT1_2 : 7;
+  const stride = (s.layout ? 11 : 7)*(forward && side ? Math.SQRT1_2 : 1);
   move(
-    s,
+    s, s,
     stride * (Math.sin(yaw) * forward + Math.cos(yaw) * side),
     stride * (Math.cos(yaw) * forward - Math.sin(yaw) * side),
   );
+  if (s.layout && s.mode==="lantern") {
+    for (const [i,[x,y]] of s.layout.CACHE.entries()) {
+      if ((s.caches & (1<<i)) && Math.hypot(s.x-x,s.y-y)<40) {
+        s.caches &= ~(1<<i); s.lamps++; s.hp=Math.min(100,s.hp+15);
+        if (s.lamps===3) {s.result=drills.lantern.win;return;}
+      }
+    }
+  }
   if (buttons & 16 && s.tick >= s.nextShot) fire(s, control);
   for (const m of s.mobs) think(s, m);
   projectiles(s);

@@ -95,6 +95,7 @@ def main():
             b'map MAP01 { levelname = "Hell Casino - The Palace Packet" next = "MAP01" }\n',
         ),
         ("HCNAV", nav),
+        ("HCBASIN", json.dumps(p.basin, separators=(",", ":")).encode()),
         ("HCGAMES", json.dumps(p.stations, separators=(",", ":")).encode()),
         ("HCSTAFF", json.dumps(p.staff, ensure_ascii=False).encode()),
         (
@@ -162,10 +163,10 @@ def main():
             [args.builder, "-R", "-o", str(args.output), str(raw)], check=True
         )
     args.navigation.write_bytes(nav)
-    # The register and card tables need only the three navigation lumps on first boarding.
+    # The register needs locations and collision plans before either native engine loads.
     write_wad(
         args.output.with_name("register.wad"),
-        [(key, data) for key, data in lumps if key in ("HCNAV", "HCSTAFF", "HCPLACES", "HCGAMES")],
+        [(key, data) for key, data in lumps if key in ("HCNAV", "HCSTAFF", "HCPLACES", "HCGAMES", "HCBASIN")],
     )
 
 

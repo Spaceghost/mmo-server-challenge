@@ -40,7 +40,7 @@ for (const [name, source] of [
     name + " is packed into the PWAD",
   );
 }
-for (const name of ["HCNAV", "HCPLACES", "HCSTAFF", "HCGAMES"]) {
+for (const name of ["HCNAV", "HCPLACES", "HCSTAFF", "HCGAMES", "HCBASIN"]) {
   const bytes = (wad) => {
     const d = wad.getLumpData(wad.getLumpByName(name));
     return new Uint8Array(d.buffer, d.byteOffset, d.byteLength);
@@ -66,6 +66,15 @@ for (const [mode, engine] of [["boarding", "doom"], ["lantern", "build"]]) {
   assert.deepEqual(landing,{...ringMouth,h:eyeHeight});
   assert.deepEqual(throughDoor(throughDoor(from,gate,ringMouth),ringMouth,gate),{...from,h:eyeHeight});
 }
+for(const [site,originY] of [["extraction",0],["hunt",2240]]) {
+  const gate=deck.places.find(p=>p.portal===site);
+  assert.equal(gate.engine,"build");
+  assert(deck.nav.visible({x:gate.x,y:gate.y-95},{x:gate.x,y:gate.y+82}));
+  const sector=(x,y)=>deck.sectorAt((4800+x)/deck.units,-(originY+y)/deck.units);
+  for(const [x,y] of [...deck.basin.LAND,...deck.basin.CACHE,...deck.basin.EXIT]) assert(sector(x,y).floorHeight<=24);
+  for(const [x,y,xx,yy] of deck.basin.PIER) assert(sector((x+xx)/2,(y+yy)/2).floorHeight>=144);
+}
+assert.deepEqual(deck.basin.BOUNDS,[[-1024,-768,1024,768]]);
 assert.equal(deck.stations.length,30);
 assert.equal(deck.stations.filter(s=>s.game==="slots").length,24);
 for(const station of deck.stations){

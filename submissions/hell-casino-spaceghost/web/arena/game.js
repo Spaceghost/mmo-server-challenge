@@ -2,6 +2,7 @@
 import { warmMobs, setMobArt } from "./cast-art.js";
 import { drills } from "./cast.js";
 import { inPillar } from "./geometry.js";
+import { canStand, chart } from "./district.js";
 import { guns } from "./roster.js";
 import { cue } from "../saloon-sound.js";
 import { deck, enginePortals } from "../layout.js";
@@ -9,6 +10,9 @@ import { halfOpening, crossDoor, ringMouth, throughDoor } from "./portals.js";
 export const rings = [
   { name: "Boiler Ring", key: "boiler-ring", x: -432, y: -2368 },
   { name: "Moonwake Ring", key: "moonwake-ring", x: 1952, y: 2500 },
+  { name: "Bonded Freight · Coliseum", key: "bonded-freight", x: 4800, y: 0, wide: true },
+  { name: "Dead Letter Quay · Zombie hunt", key: "dead-letter-quay", x: 4800, y: 2240, wide: true },
+  { name: "Last Lantern · Ferry Watch", key: "dead-letter-quay", x: 4800, y: 2240, wide: true },
 ];
 const stakes = [0, 5, 25],
   tau = 2 * Math.PI;
@@ -28,8 +32,16 @@ const bindings = {
 function readState(b) {
   const byte = (i) => b.getUint8(i),
     xy = (i) => b.getInt16(i, true);
+  const district = b.byteLength > 48 ? {
+    wave:byte(48), caches:byte(49), cargo:byte(50), earned:byte(51), hasRival:!!byte(52),
+    drop:byte(53), dropX:xy(54), dropY:xy(56), kills:byte(58),
+  } : {};
+  if (byte(9)===3) district.mobs=Array.from({length:byte(59)},(_,j)=>{
+    const i=60+j*8;
+    return {id:byte(i),kind:byte(i+1),x:xy(i+2),y:xy(i+4),hp:byte(i+6),chilled:byte(i+7)&1,small:byte(i+7)&2,large:byte(i+7)&4,stride:b.getUint32(4,true)*2+j};
+  });
   return {
-    token: b.getUint32(0, true),
+    ...district, token: b.getUint32(0, true),
     phase: byte(8),
     site: byte(9),
     stake: byte(10),
@@ -158,8 +170,9 @@ export function fightingRings({ send, ready, eligible, floor, hosted, isBuild, p
     prepare(rings[site], gate.engine);
     notice("Opening " + gate.name + "… Step back to stay on the promenade.", 0);
     try {
-      const mod = await (soloModule ||= import("./solo.js"));
-      const drill = mod.createDrill(gate.portal);
+      const networked = gate.portal==="hunt" || gate.portal==="extraction";
+      const mod = networked ? null : await (soloModule ||= import("./solo.js"));
+      const drill = networked ? {} : mod.createDrill(gate.portal, rings[site].wide ? deck.basin : null);
       drill.x = landing.x;
       drill.y = landing.y;
       await requireRing(rings[gate.ring], gate.engine, drill, facing);
@@ -173,13 +186,20 @@ export function fightingRings({ send, ready, eligible, floor, hosted, isBuild, p
       gun = +$("ringLoadout").value;
       engine = gate.engine;
       $("ringEngine").value = engine;
+      if (networked) {
+        warmMobs();
+        phase=-1;
+        if (!command(0)) throw Error("Boarding unavailable");
+        notice(gate.portal==="hunt" ? "Repel the drowned crew. Gold marks are medicine lockers." : "Find gold freight marks, then return to the green lift.",4500);
+        return;
+      }
       solo = drill;
       soloStep = mod.stepDrill;
       clockAt = performance.now();
       remainder = 0;
       present(soloFrame(), facing);
       cue(gate.engine === "doom" ? "forge" : "moonwake");
-      notice("Walk back through the doorway to return to " + gate.parlor + ".", 3000);
+      notice(site===4 ? "Hold one minute or relight three gold lamps. Walk through the arch to return." : "Walk back through the doorway to return to " + gate.parlor + ".", 4000);
     } catch {
       if (ticket !== offer) return;
       soloModule = null;
@@ -239,7 +259,7 @@ export function fightingRings({ send, ready, eligible, floor, hosted, isBuild, p
           return;
         }
       }
-      next = rings.findIndex((r) => Math.abs(r.x - p.x * 50) < 160 && Math.abs(r.y + p.z * 50) < 122);
+      next = rings.slice(0,2).findIndex((r) => Math.abs(r.x - p.x * 50) < 160 && Math.abs(r.y + p.z * 50) < 122);
     }
     if (next !== leavingSite) leavingSite = -1;
     if (next === leavingSite) next = -1;
@@ -338,7 +358,7 @@ export function fightingRings({ send, ready, eligible, floor, hosted, isBuild, p
       b.setUint8(i, verb);
       b.setUint32(i + 1, verb === 0 ? 0 : current.token, true);
       b.setUint8(i + 5, verb === 0 ? site : buttons);
-      b.setUint8(i + 6, verb === 0 ? +$("ringStake").value : gun);
+      b.setUint8(i + 6, verb === 0 ? (site>=2 ? 0 : +$("ringStake").value) : gun);
       b.setInt8(i + 7, verb === 0 ? $("ringSkin").selectedIndex : pitch);
       b.setUint8(i + 8, verb === 0 ? gun : $("ringSkin").selectedIndex);
       b.setUint16(i + 9, verb === 0 ? 0 : turn, true);
@@ -413,9 +433,9 @@ export function fightingRings({ send, ready, eligible, floor, hosted, isBuild, p
       solo ? "Drill paused" : "At the rail",
       solo
         ? "Take your time. Your drill resumes when you return to the ring."
-        : "The clock keeps running. Leaving awards the round to your rival.",
+        : site===3 ? "Earned coins are already in your rack. The hunt keeps running." : site===2 ? "Return to the lift with your freight to bank it. Leaving here abandons the load." : "The clock keeps running. Leaving awards the round to your rival.",
       "Keep playing",
-      solo ? "End drill" : "Forfeit round",
+      solo ? "End drill" : site>=2 ? "Return to parlor" : "Forfeit round",
     );
   }
   $("ringBreak").onclick = pause;
@@ -593,6 +613,7 @@ export function fightingRings({ send, ready, eligible, floor, hosted, isBuild, p
     pendingCancel = false;
     firstFrame = false;
     $("ringHud").hidden = true;
+    $("districtChart").hidden = true;
     $("ringInk").hidden = true;
     document.body.classList.remove("in-ring");
     delete canvas.dataset.ringSplats;
@@ -617,6 +638,7 @@ export function fightingRings({ send, ready, eligible, floor, hosted, isBuild, p
       projectiles: solo.shotsInAir.map((p) => ({ ...p })),
       wave: solo.wave,
       breather: !!solo.nextWave,
+      caches: solo.caches,
       kills: solo.kills,
       rivalShots: 0,
       rivalHP: 0,
@@ -682,7 +704,8 @@ export function fightingRings({ send, ready, eligible, floor, hosted, isBuild, p
     else present(soloFrame());
   }
   function snapshot(b) {
-    if (solo || phase === -2 || b.byteLength !== 48 || !busy()) return;
+    if (solo || phase === -2 || !busy() || b.byteLength < 48) return;
+    if (b.getUint8(9)>=2 ? b.byteLength<60 || b.byteLength!==60+b.getUint8(59)*8 : b.byteLength!==48) return;
     const n = readState(b);
     if ((phase === 1 || active()) && current.token !== n.token) return;
     present(n);
@@ -717,7 +740,7 @@ export function fightingRings({ send, ready, eligible, floor, hosted, isBuild, p
         held.clear();
         cameraX = n.x;
         cameraY = n.y;
-        yaw = facing ?? (n.y < 0 ? 0 : Math.PI);
+        yaw = facing ?? (n.site===2 ? Math.atan2(-n.x,-n.y) : n.site===3 ? 0 : n.y < 0 ? 0 : Math.PI);
         if (portal) for (const [key, bit] of strideKeys) held.set(key, bit);
         horizon = 0;
         lastRender = lastAim = now;
@@ -728,6 +751,7 @@ export function fightingRings({ send, ready, eligible, floor, hosted, isBuild, p
         $("ringInk").hidden = false;
         document.body.classList.add("in-ring");
         $("ringVenue").textContent = rings[site].name;
+        $("districtChart").hidden = !rings[site].wide;
         $("ringPot").textContent = solo
           ? drills[solo.mode].name
           : n.stake
@@ -758,13 +782,31 @@ export function fightingRings({ send, ready, eligible, floor, hosted, isBuild, p
           : (solo.mode === "boarding" ? "Wave " : "Watch ") + n.wave + " / 3";
         if ($("rivalName").textContent !== label) $("rivalName").textContent = label;
       }
-      $("theirLife").value = aboard;
+      if (solo && rings[site].wide) $("ringPot").textContent="Last Lantern · "+solo.lamps+" / 3 lamps relit";
+      if (site===3) {
+        $("rivalName").textContent="Wave "+n.wave;
+        $("theirLife").max=12;
+        $("ringPot").textContent=n.kills+" repelled · "+n.earned+" coins banked";
+      } else if (site===2) {
+        $("rivalName").textContent=n.hasRival ? "Rival" : "Open berth";
+        $("ringPot").textContent=n.cargo ? n.cargo+" in freight · Return to the green lift" : "Collect freight at a gold mark";
+      }
+      $("theirLife").value = site===3 ? n.mobs.length : aboard;
       $("yourHP").textContent = n.hp;
-      $("theirHP").textContent = solo ? aboard + " aboard" : aboard;
+      $("theirHP").textContent = site===3 ? n.mobs.length+" aboard" : solo ? aboard + " aboard" : aboard;
       const seconds = Math.ceil(n.ticks / 20);
       $("ringClock").textContent =
         Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
     } else {
+      if (n.result>=7 && n.result<=10) {
+        const gate=portal;
+        const words=n.site===3 ? (n.result===9 ? "Overrun" : "Hunt ended")+" · "+n.kills+" repelled · "+n.earned+" coins banked." :
+          n.result===7 ? "Extracted · "+n.cargo+" freight coins banked." : (n.result===8 ? "Down in the pit" : "Freight run ended")+" · "+n.cargo+" unbanked freight left behind.";
+        reset(); lastDoor=gate; changed(); notice(words,6500);
+        cue(n.result===7 ? "win" : "gangway");
+        resumeStride();
+        return;
+      }
       const prize = n.stake * 2,
         result = n.result;
       const title =
@@ -832,7 +874,7 @@ export function fightingRings({ send, ready, eligible, floor, hosted, isBuild, p
     };
     for (const field of ["ex", "ey"])
       p[field] = previous[field] + (current[field] - previous[field]) * t;
-    if (solo) {
+    if (current.mobs) {
       p.mobs = current.mobs.map((m) => {
         const old = previous.mobs?.find((other) => other.id === m.id);
         return old ? { ...m, x: old.x + (m.x - old.x) * t, y: old.y + (m.y - old.y) * t } : m;
@@ -844,22 +886,25 @@ export function fightingRings({ send, ready, eligible, floor, hosted, isBuild, p
     const forward = Number(!!(buttons & 1)) - Number(!!(buttons & 2));
     const side = Number(!!(buttons & 8)) - Number(!!(buttons & 4));
     const stride =
-      t * (interval / 1000) * (p.flags & 1 ? 55 : 140) * (forward && side ? Math.SQRT1_2 : 1);
+      t * (interval / 1000) * (p.flags & 1 ? 55 : p.ring.wide ? 220 : 140) * (forward && side ? Math.SQRT1_2 : 1);
+    const wide = p.ring.wide;
+    const [xmin,ymin,xmax,ymax] = wide ? deck.basin.BOUNDS[0] : [-138,-98,138,98];
     const targetX = Math.max(
-      -138,
-      Math.min(138, current.x + stride * (Math.sin(yaw) * forward + Math.cos(yaw) * side)),
+      xmin,
+      Math.min(xmax, current.x + stride * (Math.sin(yaw) * forward + Math.cos(yaw) * side)),
     );
     const targetY = Math.max(
-      -98,
-      Math.min(98, current.y + stride * (Math.cos(yaw) * forward - Math.sin(yaw) * side)),
+      ymin,
+      Math.min(ymax, current.y + stride * (Math.cos(yaw) * forward - Math.sin(yaw) * side)),
     );
     const blend = 1 - Math.exp(-dt / 0.026);
     const x = cameraX + (targetX - cameraX) * blend,
       y = cameraY + (targetY - cameraY) * blend;
-    cameraX = inPillar(x, cameraY) ? current.x : x;
-    cameraY = inPillar(cameraX, y) ? current.y : y;
+    cameraX = (wide ? !canStand(deck.basin,x,cameraY) : inPillar(x,cameraY)) ? current.x : x;
+    cameraY = (wide ? !canStand(deck.basin,cameraX,y) : inPillar(cameraX,y)) ? current.y : y;
     p.x = cameraX;
     p.y = cameraY;
+    if (wide) { p.layout=deck.basin; chart($("districtChart"),p,deck.basin); }
     p.moving = Math.hypot(current.ex - previous.ex, current.ey - previous.ey) > 1;
     p.walking = Math.hypot(current.x - previous.x, current.y - previous.y) > 1;
     p.first = firstFrame;

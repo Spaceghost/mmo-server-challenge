@@ -344,6 +344,8 @@ def palace():
                 p.grid[x + dx, y + dy] = water
     from parlors import furnish
     furnish(p, cabin, engine, garden)
+    from basin import furnish_districts
+    furnish_districts(p, engine, garden, cabin)
     # The two native views and the tip transports share this physical cast.
     from crew import crew
     p.staff = []
@@ -465,7 +467,7 @@ def geometry(p):
 
 
 def navigation(p):
-    cells = [q for q, s in p.grid.items() if s.walk]
+    cells = [q for q, s in p.grid.items() if s.walk and q not in p.district_cells]
     x0 = min(x for x, y in cells)
     y0 = min(y for x, y in cells)
     w = max(x for x, y in cells) - x0 + 1

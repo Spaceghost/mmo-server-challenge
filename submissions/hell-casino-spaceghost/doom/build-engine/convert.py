@@ -1,4 +1,4 @@
-"""Convert the shipped Hellboat WAD into a native Build v7 board and tile library."""
+"""Convert the shipped Hellboat WAD into a native Build board and tile library."""
 from collections import defaultdict
 from functools import cache
 import gzip
@@ -89,7 +89,11 @@ def board(data, tile):
         xs, ys = zip(*(vertices[v] for v in loop))
         return min(xs) <= spawn_x < max(xs) and min(ys) <= spawn_y < max(ys)
     spawn_sector = next(i for i, loop in enumerate(loops) if contains_spawn(loop))
-    out = bytearray(struct.pack("<iiiihhH",7,spawn_x*16,-spawn_y*16,-(sectors[spawn_sector][0]+41)*256,
+    # JFBuild's v8 uses the same records and raises the sector/wall counts.
+    if len(sectors)>4096 or len(order)>16384:
+        raise ValueError("MAP01 exceeds JFBuild v8 board limits")
+    version = 8 if len(sectors)>1024 or len(order)>8192 else 7
+    out = bytearray(struct.pack("<iiiihhH",version,spawn_x*16,-spawn_y*16,-(sectors[spawn_sector][0]+41)*256,
                                 round(-angle*2048/360)%2048,spawn_sector,len(sectors)))
     for (floor, ceil, flat, top, light, _, tag), (first, count) in zip(sectors, ranges):
         shade = max(0,(232-light)//8)

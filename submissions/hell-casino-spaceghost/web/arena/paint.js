@@ -1,6 +1,7 @@
 // Only private round sprites are composited over the two native sector renderers.
 import { mobTile } from "./cast-art.js";
 import { cast, mobHeight } from "./cast.js";
+import { wallDepth, cacheNames } from "./district.js";
 import { slabDistance } from "./geometry.js";
 import { guns } from "./roster.js";
 let sheets;
@@ -34,6 +35,7 @@ function tile(ctx, sheet, index, x, y, size, mirror = false) {
   );
   ctx.restore();
 }
+const drownedNames = ["Bilge revenant","Drowned runner","Lantern wight","Quay watchman","Drowned marshal","Silt wraith"];
 const tones = {
   ice: "#96ecff",
   expand: "#ffad58",
@@ -93,7 +95,7 @@ export function ringPainter(canvas, preview = false) {
       bright = moon ? "#b0f4e7" : "#ffd897",
       dark = moon ? "#29546a" : "#733d36";
     // Draw just the missing geometry on machines without a splat renderer.
-    if (!glass) {
+    if (!glass && !p.layout) {
       for (const z of [-106, 106])
         for (const h of [2, 11, 19]) line([-146, z, h], [146, z, h], bright, h === 11 ? 2 : 1);
       for (const x of [-146, 146])
@@ -120,6 +122,8 @@ export function ringPainter(canvas, preview = false) {
         }
       }
     }
+    const obstruction=(dx,dy)=>p.layout ? wallDepth(p.layout,p.x,p.y,dx,dy) :
+      Math.min(slabDistance(p.x,p.y,dx,dy,-78),slabDistance(p.x,p.y,dx,dy,78));
     depths.fill(-1);
     function behindCover(pt, width, paint) {
       // Restrict billboards to unobstructed columns even when only one shoulder is visible.
@@ -133,7 +137,7 @@ export function ringPainter(canvas, preview = false) {
           const slope = (u + 0.5 - 320) / 320,
             dx = sn + cs * slope,
             dy = cs - sn * slope;
-          depths[u] = Math.min(slabDistance(p.x, p.y, dx, dy, -78), slabDistance(p.x, p.y, dx, dy, 78));
+          depths[u] = obstruction(dx,dy);
         }
         const blocked = u === hi || depths[u] < pt.depth;
         if (blocked) {
@@ -145,7 +149,25 @@ export function ringPainter(canvas, preview = false) {
       paint();
       c.restore();
     }
-    const rival = !p.mobs && project(p.ex, p.ey, 0);
+    if (p.layout && !preview) {
+      const stakes = p.layout.CACHE.flatMap(([x,y],i)=>p.caches & (1<<i) ? [[x,y,p.site===3 ? "Medicine" : p.site===4 ? "Watch lamp" : cacheNames[i],"#ffc56c"]] : []);
+      if (p.site===2) stakes.push([0,0,"Extraction lift","#8af2d9"]);
+      if (p.drop) stakes.push([p.dropX,p.dropY,"Dropped freight","#ffdb78"]);
+      for (const [x,y,label,tone] of stakes) {
+        const pt=project(x,y,34);
+        if (!pt || pt.depth>660 || pt.x<0 || pt.x>640 ||
+            wallDepth(p.layout,p.x,p.y,x-p.x,y-p.y)<=1) continue;
+        const size=Math.max(4,Math.min(18,1500/pt.depth));
+        c.fillStyle=tone; c.beginPath(); c.moveTo(pt.x,pt.y-size); c.lineTo(pt.x+size*.66,pt.y);
+        c.lineTo(pt.x,pt.y+size); c.lineTo(pt.x-size*.66,pt.y); c.fill();
+        if (pt.depth<360) {
+          c.font="bold 12px Georgia"; c.textAlign="center"; const w=c.measureText(label).width+12;
+          c.fillStyle="#101f22e6"; c.fillRect(pt.x-w/2,pt.y-size-20,w,16);
+          c.fillStyle=tone; c.fillText(label,pt.x,pt.y-size-8); c.textAlign="start";
+        }
+      }
+    }
+    const rival = !p.mobs && p.hasRival!==false && project(p.ex, p.ey, 0);
     if (rival && rival.x > -320 && rival.x < 960) {
       const short = !!(p.rivalFlags & 2),
         size = Math.min(850, ((short ? 25 : p.rivalFlags & 4 ? 67 : 54) * 320) / rival.depth);
@@ -187,6 +209,7 @@ export function ringPainter(canvas, preview = false) {
         if (pt && pt.x > -550 && pt.x < 1190) actors.push({ pt, m });
       }
       for (const shot of p.projectiles) {
+        if (shot.gun<0) continue;
         const pt = project(shot.x, shot.y, shot.z);
         if (pt) actors.push({ pt, shot });
       }
@@ -206,9 +229,9 @@ export function ringPainter(canvas, preview = false) {
           Math.abs(pt.x - 320) < size * 0.27 &&
           foot >= 200 &&
           foot - size <= 200 &&
-          Math.min(slabDistance(p.x, p.y, sn, cs, -78), slabDistance(p.x, p.y, sn, cs, 78)) >= pt.depth
+          obstruction(sn,cs) >= pt.depth
         )
-          targetName = actor.name;
+          targetName = p.site===3 ? drownedNames[m.kind] : actor.name;
         const frame = m.hurt ? 3 : m.tell ? 2 : !quiet && Math.floor(m.stride / 10) % 2 ? 1 : 0;
         behindCover(pt, size, () => {
           c.fillStyle = "#0b121999";
@@ -217,7 +240,7 @@ export function ringPainter(canvas, preview = false) {
           c.fill();
           if (m.chilled) spark(c, pt.x, foot - size * 0.45, size * 0.47, "#9bdfff");
           if (!m.hp) c.globalAlpha = Math.min(1, m.hurt / 5);
-          mobTile(c, m.kind, frame, pt.x, foot, size);
+          mobTile(c, m.kind, frame, pt.x, foot, size, p.site===3);
           if (m.tell)
             spark(
               c,

@@ -12,15 +12,30 @@ Walk up to a table from any open aisle. The floor opens onto Crown Keep’s sand
 
 ### The Furnace Club and the Glasshouse
 
-Head aft on the port side for the **Furnace Club**. Beyond the iron doorway, boarders are waiting on Doom’s boiler floor. Head forward to starboard for the **Glasshouse**. Its silver doorway looks out onto Moonwake in JFBuild, the engine used by Duke Nukem 3D. Walk through to play **Boarding Party** or **Last Lantern**. Turning or stepping sideways changes what you can see on the other side. Walk back to the same parlor when you’re ready. The **Engine doorways** register can guide you there.
+Head aft on the port side for the **Furnace Club**. Beyond the iron doorway, boarders are waiting on Doom’s boiler floor. Head forward to starboard for the **Glasshouse**. Its silver doorway looks onto the lamps of Dead Letter Quay in JFBuild, a port of the Build engine used by Duke Nukem 3D. In Last Lantern, survive a minute or relight three of the four watch lamps. Walk through to play **Boarding Party** or **Last Lantern**. Turning or stepping sideways changes what you can see on the other side. Walk back to the same parlor when you’re ready. The **Engine doorways** register can guide you there.
 
 ![Walking from the Furnace Club into Doom and through the Glasshouse doorway into JFBuild](doom/proof/duke-portals.gif)
 
-The parlors have 24 River Bells machines and six tables for single-zero roulette, Over and Under, and High Card. Walk up, press **E** or **Take a seat**, then choose a one-chip wager. The server draws the result and settles your rack. For a duel, ask Isidore or Pearl for the fight card. Both players join the same ring with the same stake. Seated guests can finish their hands in peace.
+The parlors have 24 River Bells machines and six tables for single-zero roulette, Over and Under, and High Card. Walk up, press **E** or **Take a seat**, then wager 1, 5, 10 or 25 play chips from your score. The reels, wheel, dice and card faces show the server’s settled outcome. For a duel, ask Isidore or Pearl for the fight card. Both players join the same ring with the same stake. Seated guests can finish their hands in peace.
+
+### The coliseum quays
+
+| Walk through | What pays |
+| --- | --- |
+| **Bonded Freight** at the Orpheum | Land at one of six berths in a two-player extraction run. Each marked consignment is worth two chips. Carry it to the central lift to bank it. A downed passenger drops their freight for the survivor to recover. |
+| **Dead Letter Quay** at Silver Service | Enter a solo zombie hunt with a full life meter and zero buy-in. Three confirmed kills earn one chip, with ten seconds between payouts. Waves grow every twenty seconds. Each gold medicine locker restores up to 25 life once per hunt. Leaving or getting overrun preserves the rack and card case. |
+
+Both districts span 2,048 × 1,536 Doom map units. The freight sheds have terraced loading bays. Iron footbridges cross the flooded slips at Dead Letter Quay. The chart follows your position through each district. Both native renderers share the same cover, guns and scoring server.
+
+Open **Passage register → Captured cards** to equip a card before entering a pit or starting the Midnight Passage. Net parlor wins, winning blackjack hands and completed poker victories against the house or another passenger award cards. The first capture equips itself. A repeat capture, a successful extraction or a paying hunt trains the card by one XP, up to 15. Clubs add damage, diamonds absorb it, hearts restore life, and spades give a quicker stride. Jacks through aces give an extra point of power. The Passage grants one or two extra oil according to card power.
+
+Your browser can reclaim its card case after reconnecting. The server retains up to 4,096 departed cases in memory until it restarts. Each new boarding still starts with the game’s 100-chip rack.
+
+![A captured hand, the freight run, the roulette wheel and the drowned crew on the native quays](doom/proof/coliseum-quays.gif)
 
 To play with a friend, open **Passage register → Invite a friend**. The link includes your current salon and annex. Both browsers need access to the game host.
 
-To tour the whole **Build-engine Hellboat**, open the passage register and choose **Walk to the Build-engine Hellboat**. The starboard gauge board in the paddlewheel gallery opens onto all 758 sectors of the packet. The chairs, games and splat scenery work there. Choose **Return to the original deck** in the register to switch back in place. [Build map and screenshot](doom/README.md#the-build-engine-hellboat)
+To tour the whole **Build-engine Hellboat**, open the passage register and choose **Walk to the Build-engine Hellboat**. The starboard gauge board in the paddlewheel gallery opens onto all 1,061 sectors of the packet. The chairs, games and splat scenery work there. Choose **Return to the original deck** in the register to switch back in place. [Build map and screenshot](doom/README.md#the-build-engine-hellboat)
 
 ## The fighting rings
 
@@ -109,7 +124,7 @@ Sixteen UDP ports share the simulation. A worker owns a port’s recipients whil
 
 Poker settlement runs on the simulation thread once per table decision. Occupied tables receive a one-second deadline check. A command has an 11-byte application payload and changed tables send a private 56-byte state payload per seat. Both poker variants share that rules engine. Blackjack takes a six-byte decision and returns a private 64-byte snapshot on the same reliable path. Only revealed cards leave the server. Blackjack adds no periodic table updates. The WebRTC gateway has no wallet, cards or route to that engine. [Poker evaluation](poker.nelua) · [Table rules](tables.nelua) · [Room and transport implementation](server.nelua)
 
-Arena input and state use reliable game extensions `0xAC` and `0xAD` on the existing bridge. The server pairs exact room names, annexes, landings, rings and stakes, holds the two wagers and settles the round once. It simulates movement, cover, aim, projectiles and health at 20 Hz. Each fighter receives a private 48-byte state payload at 10 Hz while the round is live. An empty list costs a single check per tick. [Server simulation](arena.h) · [Weapon definitions](arsenal.h) · [Three-browser check](checks/arena.mjs)
+Arena input and state use reliable game extensions `0xAC` and `0xAD` on the existing bridge. The server pairs exact room names, annexes, landings, rings and stakes, holds the two wagers and settles the round once. It simulates movement, cover, aim, projectiles and health at 20 Hz. Duelists receive a private 48-byte state payload at 10 Hz. The extraction district uses 60 bytes. A hunt adds eight bytes for each live mob, up to 156 bytes for twelve. Only enrolled passengers receive these updates. An empty list costs a single check per tick. [Server simulation](arena.h) · [Weapon definitions](arsenal.h) · [Three-browser check](checks/arena.mjs)
 
 ## Independent WebRTC deployment
 
@@ -131,12 +146,14 @@ Floor speech reaches passengers within 150 units on the same landing. Tournament
 
 The official bridge carries reliable `0xAA` requests (scope byte followed by text) and `0xAB` deliveries (scope, little-endian sender ID, one-byte name length, alias, text). Scope 0 addresses the promenade and scope 1 addresses the sender’s current table. In WebRTC deployment, floor speech travels over the ordered, reliable `chat-v1` channel on the same peer connection as lobby movement. The gateway uses its own room, annex, landing and seat state. The game server routes table speech in both deployments.
 
-Parlor rounds use one optional reliable `0xAE` request with a session sequence, game and bet. The `0xAF` reply carries the draw and payout. The server debits and credits the existing rack once and sends its balance through the usual `0xA1` update. Only a guest placing a wager touches the parlor turn state.
+Parlor rounds use one optional reliable `0xAE` request with a session sequence, game, bet and optional stake. The six-byte legacy payload stakes one chip. The `0xAF` reply carries the draw and payout multiplier. The server debits and credits the existing rack once and sends its balance through the usual `0xA1` update. A private `0xB0` request equips a captured card or reclaims its case. `0xB1` returns the owner’s 122-byte collection after a capture, equipment change, reclaim or earned XP. Card cases allocate on the first win.
 
 ## Reproducing checks
 
 ```sh
 node checks/deck.mjs
+gcc -std=gnu11 -O2 -Wall -Wextra -Werror checks/quays.c -lm -o build/check-quays
+./build/check-quays
 node checks/tip-flags.mjs
 nelua --release checks/rules.nelua
 gcc -std=c11 -O2 -ffp-contract=off checks/terrain.c -lm -o build/check-terrain
@@ -161,4 +178,4 @@ node checks/frame-pacing.mjs https://your-webrtc-deployment.example/ auto
 node checks/staircase.mjs https://your-webrtc-deployment.example/
 ```
 
-The deck check traverses the binary BSP and verifies all three table sectors and the passage anchors. The rules check enumerates all 2,598,960 five-card hands and plays 128 poker runs and 2,048 seeded blackjack runs. It checks each poker oath, all four keepsakes, changing house laws, and single settlement. The tournament check uses four real WebSocket/UDP sessions at each table, plays a hand, applies simultaneous upgrades and settles a tournament after a disconnect. For performance, the official referee judges five-minute holds. The accompanying shootout records the earlier server implementations and the separately tested production rendering codec. [Server shootout](research/shootout/README.md) · [Fanout measurements and capacity model](research/fanout/README.md)
+The deck check traverses the binary BSP and verifies all three table sectors and the passage anchors. The rules check enumerates all 2,598,960 five-card hands and plays 128 poker runs and 2,048 seeded blackjack runs. It checks each poker oath, all four keepsakes, changing house laws, and single settlement. The tournament check uses four real WebSocket/UDP sessions at each table, plays a hand, applies simultaneous upgrades and settles a tournament after a disconnect. For the quays, run `node checks/quays.mjs <hosted-game-url>` with the salon location gateway active. Two guests wager, capture a card, extract freight and verify the wallet after a hunt. For performance, the official referee judges five-minute holds. The accompanying shootout records the earlier server implementations and the separately tested production rendering codec. [Server shootout](research/shootout/README.md) · [Fanout measurements and capacity model](research/fanout/README.md)

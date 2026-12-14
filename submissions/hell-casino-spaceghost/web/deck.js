@@ -21,6 +21,7 @@ export function deckLayout(wad) {
   return {
     units,
     places,
+    basin: JSON.parse(new TextDecoder().decode(lump("HCBASIN"))),
     anchors,
     nav,
     stations: games ? JSON.parse(new TextDecoder().decode(wad.getLumpData(games))) : [],
