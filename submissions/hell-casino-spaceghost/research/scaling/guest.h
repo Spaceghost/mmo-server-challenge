@@ -23,6 +23,9 @@ typedef struct {
     float hot_x, hot_y, waypoint_x, waypoint_y, dir_x, dir_y;
     unsigned has_waypoint, in_circle, steer_tick;
 #endif
+#ifdef CROWD_RAMP
+    uint32_t destination, slack, trip, pause_until, strolling;
+#endif
     unsigned chasing, last_use, move_epoch, speaks, next_chat, pending_chat;
     uint64_t chat_attempts, chat_lines, chat_echoes, chat_rejects;
     uint64_t ends, gaps, partial, bytes, records, results, errors;
@@ -155,6 +158,12 @@ static float unit(uint32_t n) {
     n ^= n >> 16;
     return (n >> 8) * (1.f / 16777216.f);
 }
+static void choose_offset(Guest *g, unsigned seed) {
+    float angle = 6.2831853f * unit(seed + 15647);
+    float radius = 300 * sqrtf(unit(seed + 187321));
+    g->offset_x = radius * cosf(angle);
+    g->offset_y = radius * sinf(angle);
+}
 static void guest_init(Guest *g, unsigned i, unsigned chase_percent) {
     g->index = i;
     g->speaks = unit(i+811) * 100 < chat_percent;
@@ -163,22 +172,72 @@ static void guest_init(Guest *g, unsigned i, unsigned chase_percent) {
     g->seq = g->received = 1;
     g->last_tx = g->last_use = (unsigned)-100;
     g->chasing = unit(i + 1241) * 100 < chase_percent;
-    float angle = 6.2831853f * unit(i + 15647);
-    float radius = 300 * sqrtf(unit(i + 187321));
-    g->offset_x = radius * cosf(angle);
-    g->offset_y = radius * sinf(angle);
+    choose_offset(g, i);
+#ifdef CROWD_RAMP
+    g->strolling = unit(i + 1241) >= 0.8f;
+#endif
     g->target_x = 100 + 9800 * unit(i + 4204);
     g->target_y = 100 + 9800 * unit(i + 654321);
 }
+#ifdef CROWD_RAMP
+extern int score_walk_goal(float x, float y, uint64_t seed, uint32_t *destination,
+                           uint32_t *slack, float *to_x, float *to_y);
+
+/* Approximate the referee's two non-chasing roles. Idle players occasionally
+ * take a short walk. Wanderers follow a sequence of shared waypoint fields.
+ * All steps use normal MOVE packets. No client writes a server position. */
+static void walk(Guest *g, unsigned step, float *dx, float *dy) {
+    *dx = *dy = 0;
+    if (step < g->pause_until) return;
+    unsigned draw = g->index + step * 0x9e3779b9u;
+    if (g->has_waypoint) {
+        float x = g->waypoint_x - g->x, y = g->waypoint_y - g->y;
+        if (x*x + y*y < 36) {
+            g->has_waypoint = 0;
+            if (g->strolling) {
+                g->pause_until = step + (unsigned)(100 * unit(draw + 1));
+                return;
+            }
+        }
+    }
+    if (!g->has_waypoint) {
+        if (g->strolling) {
+            if (unit(draw) >= 0.002f) return;
+            float angle = 6.2831853f * unit(draw + 1241);
+            float d = 30 + 120 * unit(draw + 654321);
+            g->waypoint_x = fminf(9950, fmaxf(50, g->x + d*cosf(angle)));
+            g->waypoint_y = fminf(9950, fmaxf(50, g->y + d*sinf(angle)));
+        } else {
+            uint64_t seed = ((uint64_t)g->index << 32) | g->trip;
+            int next = score_walk_goal(g->x, g->y, seed, &g->destination, &g->slack,
+                                       &g->waypoint_x, &g->waypoint_y);
+            if (next <= 0) {
+                ++g->trip;
+                g->destination = 0;
+                g->pause_until = step + (unsigned)((next ? 40 : 100) * unit(draw + 1));
+                return;
+            }
+        }
+        g->has_waypoint = 1;
+    }
+    *dx = g->waypoint_x - g->x;
+    *dy = g->waypoint_y - g->y;
+}
+#endif
 static int guest_direction(Guest *g, unsigned step, float *out_x, float *out_y) {
     unsigned epoch = (step + (g->index & 3)) / 4;
     float dx = g->target_x - g->x;
     float dy = g->target_y - g->y;
 #ifdef CROWD_STOCK_NAV
-    if (g->chasing) {
+    int steer = g->chasing;
+#ifdef CROWD_RAMP
+    if (!g->chasing) walk(g, step, &dx, &dy);
+    steer = 1;
+#endif
+    if (steer) {
         if (g->steer_tick == step) return 0;
         g->steer_tick = step;
-        if (!g->in_circle) {
+        if (g->chasing && !g->in_circle) {
             float ex = g->waypoint_x - g->x, ey = g->waypoint_y - g->y;
             if (!g->has_waypoint || ex*ex + ey*ey < 36) {
                 g->has_waypoint = score_chase_goal(g->x, g->y, g->hot_x, g->hot_y,
@@ -354,6 +413,9 @@ static void guest_frames(Guest *g, const uint8_t *p, unsigned n, int measured, u
                 g->has_waypoint = g->in_circle = 0;
                 g->hot_x = f32(b + 4);
                 g->hot_y = f32(b + 8);
+#endif
+#ifdef CROWD_RAMP
+                choose_offset(g, g->index + (u32(b) / 1200) * 0x9e3779b9u);
 #endif
                 g->target_x = f32(b + 4) + g->offset_x;
                 g->target_y = f32(b + 8) + g->offset_y;

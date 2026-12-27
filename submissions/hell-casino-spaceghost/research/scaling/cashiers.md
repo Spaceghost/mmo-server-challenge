@@ -1,6 +1,29 @@
 # Traffic between cashier exchanges
 
-Hell Casino boards parties of up to twelve at reception desks within 3,500 units of the chip cart. The desks are 400 units apart. Every eligible desk takes one party per round. The cart visits nine public 175 × 175-unit exchanges. Both layers share sight lines, and every point on the floor is reachable on foot. [Challenge terrain rules](https://github.com/arjaythedev/mmo-server-challenge/blob/6df619e9f5155a57cbf3c3f9f25cf39c335bbe8f/docs/CORE.md#terrain)
+The cart visits sixteen public 100 × 100-unit exchanges. Their centers lie at 500, 3,500, 6,500 and 9,500 on both axes. Layer 0 covers the entire floor. Each exchange adds a layer 1 platform. Both layers share sight lines. The cart still follows the [seeded challenge rules](../../../../docs/CORE.md#terrain).
+
+Reception desks are 400 units apart, at salon centers. Each desk between 1,500 and 4,800 units from the cart takes one party of up to twelve before the next round begins. Individual guests start within twelve units of the desk on each axis. The first arrivals leave space around the cashier. Across the five measured jumps in the [28,000-player replay](README.md#the-28000-player-replay), all 11,162 chasers reached their destinations in time.
+
+### Route comparison
+
+To separate geometry from CPU tuning, the [route driver](cashier_routes.rs) followed the referee’s flow field with 256 chasers for four jumps on each of 48 seeds. It sampled each unordered pair every 20 ticks. The weight is four for a pair at most 50 units apart and one for a pair farther out through 150 units, reflecting the two update frequencies. The mean sums the sixty samples in each leg. The peak columns use the busiest sample of each leg.
+
+| Map | Mean weight per leg | 95th percentile peak | Worst peak | Fewest arrivals |
+| --- | ---: | ---: | ---: | ---: |
+| PR #3 `f71818a` | 689,678 | 20,584 | 23,353 | 256 |
+| Sixteen exchanges | 671,805 | 19,482 | 21,236 | 256 |
+
+This measures the pressure on the visibility index for the same starting distribution and target offsets. The full replay also includes boarding, other players, names and packet framing. Use the [reproduction commands](#reproduction) with seed stream 8314097216627.
+
+A second comparison used a fresh stream of 72 seeds (114139878248533281) and the same four jumps per seed. The 100 × 100 exchanges had a 95th-percentile peak of 19,272. Halving the platform height gave 19,331, and halving its width gave 19,435. Insetting the outer rows and columns by 25, 50 or 150 units raised the worst observed peak from 21,226 to at least 25,882. The square exchanges kept the best 95th-percentile peak and at least 2,900 units between consecutive stops in this sample.
+
+A third comparison tested 39 layouts on 24 further seeds (stream 278015811232250), including single rows, single columns, reduced grids and square widths from 25 to 250 units. All 256 chasers arrived on each of the 3,744 legs. Shrinking the sixteen exchanges to 25 × 25 trimmed four units from the 95th-percentile peak (18,683 versus 18,687), but raised the worst peak from 19,192 to 19,658 and left very little room to walk on a platform. The shipping layout keeps the 100-unit square. Some smaller grids sent the cart only a few units on a jump. Those change the walking challenge.
+
+In a separate test I used a flow field for each map to compare 152 approaches with railings, forks and offset piers against the open floor. A screen of 16 legs per map put the best peak on a route that left 20 of 256 chasers outside the target on one leg. On a fresh 192 legs each (seed stream 15383429312559), the open floor had a 95th-percentile peak of 19,118. The best of four alternatives with all chasers arriving had a peak of 19,137 and 0.7% more total weight. The final floor keeps every walkway open. The reproduction driver below compares **open** floors only.
+
+## Earlier nine-exchange layout
+
+The comparisons below used the previous nine public 175 × 175-unit exchanges and a 3,500-unit boarding radius unless the table specifies another configuration.
 
 ## Fixed-load comparison
 
@@ -125,17 +148,10 @@ taskset -c 2,3 ../../target/release/tide-bot --host 127.0.0.1 --port 27680 \
   --terrain terrain.txt --count 2500 --threads 2 --warmup instant --secs 300 --out build/stock-hold.json
 ```
 
-The optional in-process replay links the chasers to the upstream referee’s walking planner. Run it from a challenge checkout with Rust and GCC. The competition build and runtime use only files in the submission directory.
+The optional in-process replay links the chasers to the upstream referee’s walking planner. Run the [driver build](build_nav.py) from a challenge checkout with Python 3, Rust and GCC. It gets the paths of the referee's dependencies from Cargo. The competition build and runtime use only files in the submission directory.
 
 ```sh
-mkdir -p build/stock-nav
-cp research/scaling/stock_nav.rs ../../crates/bot/src/nav.rs build/stock-nav/
-cargo build --manifest-path ../../Cargo.toml --target-dir build/referee --release --locked -p tide -p tide-bot
-rustc --edition=2021 --crate-name scorepath --crate-type=cdylib -C opt-level=3 -C lto=thin \
-  -L dependency=build/referee/release/deps --extern tide=build/referee/release/libtide.rlib \
-  build/stock-nav/stock_nav.rs -o build/stock-nav/libscorepath.so
-gcc -std=gnu11 -O3 -ffp-contract=off -Wall -Wextra -Werror -shared -fPIC -DCROWD_STOCK_NAV \
-  research/scaling/replay.c -Lbuild/stock-nav -Wl,-rpath,'$ORIGIN' -lscorepath -ldl -lm -o build/stock-nav/replay.so
+python3 -B research/scaling/build_nav.py
 taskset -c 0-3 env PORT=27616 BIND_ADDRESS=127.0.0.1 HOTSPOT_SEED=594494449 REPLAY_CLOCK=1 \
   CROWD=22500 CHASE_PERCENT=40 WARM_TICKS=2400 SAMPLE_TICKS=6000 \
   CASINO_REFERENCE_MAP="$PWD/terrain.txt" LD_PRELOAD="$PWD/build/stock-nav/replay.so" ./build/hellcasino
@@ -144,10 +160,7 @@ taskset -c 0-3 env PORT=27616 BIND_ADDRESS=127.0.0.1 HOTSPOT_SEED=594494449 REPL
 For the current live UDP tests, use the same terminals with `--count 4000 --secs 300`. The first hotspot and bot seeds were 2701103229 and 2492942619. The second pair used 1839242640 and 292739942. Set HOTSPOT_SEED in the server environment to match each referee run. To repeat the route model from the submission directory, build the referee libraries as above, then run the following commands.
 
 ```sh
-git show 5c5de38:submissions/hell-casino-spaceghost/terrain.txt > build/stock-nav/prior-terrain.txt
-cp research/scaling/cashier_routes.rs build/stock-nav/
-rustc --edition=2021 -C opt-level=3 -C lto=thin -L dependency=build/referee/release/deps \
-  --extern tide=build/referee/release/libtide.rlib build/stock-nav/cashier_routes.rs -o build/stock-nav/routes
+git show f71818a:submissions/hell-casino-spaceghost/terrain.txt > build/stock-nav/prior-terrain.txt
 build/stock-nav/routes 48 4 8314097216627 build/stock-nav/prior-terrain.txt terrain.txt > build/stock-nav/pairs.csv
 gcc -std=c11 -O2 -Wall -Wextra -Werror -ffp-contract=off checks/terrain.c -lm -o build/check-terrain
 ./build/check-terrain

@@ -160,13 +160,13 @@ end
 print('Both oaths change the resolved street in both varieties of poker.')
 
 local game = require 'game'
--- Each complete round visits every in-range desk, even with repeated draws.
+-- Each complete round visits every eligible desk, even with repeated draws.
 local function check_rounds(x: float64, y: float64)
   local count: cint
   for row: cint = 0, 24 do
     for col: cint = 0, 24 do
       local dx, dy = 200 + 400 * col - x, 200 + 400 * row - y
-      if dx*dx + dy*dy <= 3500*3500 then count = count + 1 end
+      if dx*dx + dy*dy >= 1500*1500 and dx*dx + dy*dy <= 4800*4800 then count = count + 1 end
     end
   end
   assert(count > 0)
@@ -181,7 +181,7 @@ local function check_rounds(x: float64, y: float64)
       local index = (cint(py) // 400) * 25 + cint(px) // 400
       assert(not visited[index]); visited[index] = true
       local dx, dy = px-x, py-y
-      assert(dx*dx + dy*dy <= 3500*3500)
+      assert(dx*dx + dy*dy >= 1500*1500 and dx*dx + dy*dy <= 4800*4800)
     end
   end
 end

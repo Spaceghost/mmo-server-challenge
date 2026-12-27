@@ -10,5 +10,5 @@ if [ -z "${CC:-}" ] && ! command -v gcc >/dev/null 2>&1; then
 fi
 "$cc" -O3 -pthread -Wall -Wextra -Werror -c linux.c -o build/linux.o
 "${NELUA:-nelua}" --no-cache --binary --release --cc="$cc" \
-  --cflags="-I. -fwrapv -fno-strict-aliasing -ffp-contract=off" \
+  --cflags="-O3 -I. -fwrapv -fno-strict-aliasing -ffp-contract=off" \
   --ldflags="build/linux.o -pthread -lcrypto -lm" -o build/hellcasino server.nelua

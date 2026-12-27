@@ -15,7 +15,8 @@
 #include <time.h>
 #include "capacity.h"
 
-enum { PORTS = 16, BATCH = 64, MTU = 1400, MIN_PARALLEL_PLAYERS = 64 };
+enum { PORTS = 16, BATCH = 64, MTU = 1400, MIN_PARALLEL_PLAYERS = 64,
+       NET_RX_BATCH = 64, RX_LIMIT = 4096 };
 static int fds[PORTS];
 static unsigned char secret[32];
 typedef struct {
@@ -24,11 +25,27 @@ typedef struct {
     struct iovec iov[NET_RX_BATCH];
     struct mmsghdr msg[NET_RX_BATCH];
 } Batch;
-static Batch rx;
+/* Keep only received bytes for the ordered pass on the simulation thread.
+ * The worst-case reservation is virtual. A 40-byte MOVE costs 40 bytes. */
+typedef struct {
+    int count, consumed, bytes;
+    Incoming packets[RX_LIMIT];
+    uint8_t data[RX_LIMIT * MTU];
+} Inbox;
+typedef struct {
+    Batch batch;
+    pthread_mutex_t lock;
+    Inbox *filling;
+    Inbox halves[2];
+} InputPort;
+static InputPort rx[PORTS];
+static Inbox *received[PORTS];
+static int receiver_count, receiver_ids[PORTS], receivers_started;
 
 /* A snapshot occupies up to 255 segments (nseg is u8). Blocks stay owned
  * until sendmmsg returns. Four blocks bound outstanding work on each port. */
-enum { MAX_SEGMENTS = 255, ARENA_PARTS = 256, CLIENTS = 128, DEPTH = 4, GSO_PARTS = 46 };
+enum { MAX_SEGMENTS = 255, ARENA_PARTS = 256, CLIENTS = 128, DEPTH = 4, GSO_PARTS = 46,
+       INLINE_FLUSH = 128 * 1024 };
 typedef struct { uint64_t peer; int first, count; } Delivery;
 typedef struct TxBlock {
     uint8_t payload[ARENA_PARTS * MTU];
@@ -46,7 +63,8 @@ typedef struct {
 typedef union { struct cmsghdr alignment; char data[CMSG_SPACE(sizeof(uint16_t))]; } Control;
 typedef struct {
     struct sockaddr_in addresses[BATCH];
-    struct iovec iov[BATCH];
+    struct iovec iov[2 * ARENA_PARTS];
+    int used;
     struct mmsghdr msg[BATCH];
     Control controls[BATCH];
     int count, gso;
@@ -59,14 +77,19 @@ typedef struct {
 static PortQueue tx[PORTS];
 static Sender senders[PORTS];
 static int sender_count, async_started;
+static int share_rows;
 static void start_senders(void);
 static void prepare(Batch *batch, int index, int size);
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t ready = PTHREAD_COND_INITIALIZER, finished = PTHREAD_COND_INITIALIZER;
-static unsigned generation;
 static int worker_count, outstanding, worker_ids[PORTS];
-static atomic_int next_port;
+/* One ticket per socket. A worker owns its port's packet builder and
+ * reliable storage until it returns the ticket at the end of the queue.
+ * Short turns keep a busy socket from extending the whole tick. */
+typedef struct { int port, start; } Turn;
+static Turn turns[PORTS];
+static unsigned head, tail;
 static PortJob port_job;
 /* Fanout publishes this tick's deadline to its workers. Senders use the
  * copy in their own block, including when it crosses a tick boundary. */
@@ -77,46 +100,55 @@ void net_tick_start(uint64_t deadline) {
     capacity_peak(&tick_start_lag, deadline, net_now());
 }
 
+/* Count unfinished sockets, not threads. A late worker need not wake up
+ * just to acknowledge a tick already completed by the other workers.
+ * Enter and leave holding lock. Each callback runs outside the lock. */
 static void claim_ports(int worker) {
-    int port;
-    while ((port = atomic_fetch_add_explicit(&next_port, 1, memory_order_relaxed)) < PORTS)
-        port_job(worker, port);
+    while (head != tail) {
+        Turn turn = turns[head++ % PORTS];
+        pthread_mutex_unlock(&lock);
+        int next = port_job(worker, turn.port, turn.start);
+        pthread_mutex_lock(&lock);
+        if (next) turns[tail++ % PORTS] = (Turn){turn.port, next};
+        else if (--outstanding == 0) pthread_cond_signal(&finished);
+    }
 }
 
 static void *worker_loop(void *arg) {
     const int worker = *(const int *)arg;
-    unsigned observed = 0;
     pthread_mutex_lock(&lock);
     for (;;) {
-        while (observed == generation) pthread_cond_wait(&ready, &lock);
-        observed = generation;
-        pthread_mutex_unlock(&lock);
+        while (head == tail) pthread_cond_wait(&ready, &lock);
         claim_ports(worker);
-        pthread_mutex_lock(&lock);
-        if (--outstanding == 0) pthread_cond_signal(&finished);
     }
     return NULL;
+}
+
+static void dispatch(PortJob job, int parallel) {
+    if (worker_count == 1 || !parallel) {
+        for (int port = 0; port < PORTS; ++port) {
+            int start = 0;
+            do { start = job(0, port, start); } while (start);
+        }
+        return;
+    }
+    pthread_mutex_lock(&lock);
+    port_job = job;
+    outstanding = PORTS;
+    head = 0;
+    tail = PORTS;
+    for (int i = 0; i < PORTS; ++i) turns[i] = (Turn){i, 0};
+    pthread_cond_broadcast(&ready);
+    claim_ports(0);
+    while (outstanding) pthread_cond_wait(&finished, &lock);
+    pthread_mutex_unlock(&lock);
 }
 
 void net_fanout(PortJob job, int online) {
     atomic_store_explicit(&capacity_online, (unsigned)online, memory_order_relaxed);
     atomic_fetch_add_explicit(&capacity_ticks, 1, memory_order_relaxed);
     if (online >= 512 && sender_count && !async_started) start_senders();
-    if (worker_count == 1 || online < MIN_PARALLEL_PLAYERS) {
-        for (int port = 0; port < PORTS; ++port) job(0, port);
-        return;
-    }
-    pthread_mutex_lock(&lock);
-    port_job = job;
-    outstanding = worker_count - 1;
-    atomic_store_explicit(&next_port, 0, memory_order_relaxed);
-    ++generation;
-    pthread_cond_broadcast(&ready);
-    pthread_mutex_unlock(&lock);
-    claim_ports(0);
-    pthread_mutex_lock(&lock);
-    while (outstanding) pthread_cond_wait(&finished, &lock);
-    pthread_mutex_unlock(&lock);
+    dispatch(job, online >= MIN_PARALLEL_PLAYERS);
 }
 
 static uint64_t env_uint(const char *name, uint64_t fallback, uint64_t max) {
@@ -134,6 +166,30 @@ static uint64_t env_uint(const char *name, uint64_t fallback, uint64_t max) {
 
 uint64_t world_seed(void) { return env_uint("HOTSPOT_SEED", 42, UINT64_MAX); }
 
+static void prepare_output(int port) {
+    PortQueue *q = &tx[port];
+    Transmit *io = &q->io;
+    io->gso = 1;
+    /* Reuse the address, iovec and ancillary storage for each batch slot. */
+    for (int j = 0; j < BATCH; ++j) {
+        io->addresses[j].sin_family = AF_INET;
+        struct msghdr *h = &io->msg[j].msg_hdr;
+        h->msg_name = &io->addresses[j];
+        h->msg_namelen = sizeof io->addresses[j];
+        h->msg_control = io->controls[j].data;
+        h->msg_controllen = sizeof io->controls[j].data;
+        struct cmsghdr *c = CMSG_FIRSTHDR(h);
+        c->cmsg_level = IPPROTO_UDP;
+        c->cmsg_type = UDP_SEGMENT;
+        c->cmsg_len = CMSG_LEN(sizeof(uint16_t));
+    }
+    q->current = &q->blocks[0];
+    for (int i = 0; i < DEPTH; ++i) {
+        q->blocks[i].port = port;
+        if (i) { q->blocks[i].next = q->free; q->free = &q->blocks[i]; }
+    }
+}
+
 int net_open(void) {
     int base = (int)env_uint("PORT", 7000, 65520);
     if (!base || getrandom(secret, sizeof secret, 0) != sizeof secret) return -1;
@@ -150,41 +206,27 @@ int net_open(void) {
             perror("bind UDP");
             return -1;
         }
-        int size = 4 << 20;
+        int size = 16 << 20;
         setsockopt(fds[i], SOL_SOCKET, SO_RCVBUF, &size, sizeof size);
         setsockopt(fds[i], SOL_SOCKET, SO_SNDBUF, &size, sizeof size);
+        /* Every datagram already fits the challenge MTU. Keep Linux from
+         * allocating IPv4 fragment IDs on the high packet rate path. */
+        int discovery = IP_PMTUDISC_DO;
+        setsockopt(fds[i], IPPROTO_IP, IP_MTU_DISCOVER, &discovery, sizeof discovery);
     }
-    for (int i = 0; i < NET_RX_BATCH; ++i) prepare(&rx, i, MTU);
     for (int port = 0; port < PORTS; ++port) {
-        PortQueue *q = &tx[port];
-        Transmit *io = &q->io;
-        io->gso = 1;
-        /* Reuse the address, iovec and ancillary storage for each batch slot. */
-        for (int j = 0; j < BATCH; ++j) {
-            io->addresses[j].sin_family = AF_INET;
-            struct msghdr *h = &io->msg[j].msg_hdr;
-            h->msg_name = &io->addresses[j];
-            h->msg_namelen = sizeof io->addresses[j];
-            h->msg_iov = &io->iov[j];
-            h->msg_iovlen = 1;
-            h->msg_control = io->controls[j].data;
-            h->msg_controllen = sizeof io->controls[j].data;
-            struct cmsghdr *c = CMSG_FIRSTHDR(h);
-            c->cmsg_level = IPPROTO_UDP;
-            c->cmsg_type = UDP_SEGMENT;
-            c->cmsg_len = CMSG_LEN(sizeof(uint16_t));
-        }
-        q->current = &q->blocks[0];
-        for (int i = 0; i < DEPTH; ++i) {
-            q->blocks[i].port = port;
-            if (i) { q->blocks[i].next = q->free; q->free = &q->blocks[i]; }
-        }
+        for (int i = 0; i < NET_RX_BATCH; ++i) prepare(&rx[port].batch, i, MTU);
+        if (pthread_mutex_init(&rx[port].lock, NULL)) return -1;
+        received[port] = &rx[port].halves[0];
+        rx[port].filling = &rx[port].halves[1];
+        prepare_output(port);
     }
     cpu_set_t cpus;
     int available = sched_getaffinity(0, sizeof cpus, &cpus) == 0 ? CPU_COUNT(&cpus) : 1;
     worker_count = (int)env_uint("FANOUT_WORKERS", available > PORTS ? PORTS : available, PORTS);
-    int default_senders = available <= 2 ? 0 : (available > 8 ? 8 : available);
-    sender_count = (int)env_uint("FANOUT_SENDERS", default_senders, PORTS);
+    receiver_count = (int)env_uint("FANOUT_RECEIVERS", available >= 4 ? 2 : 0, PORTS);
+    sender_count = (int)env_uint("FANOUT_SENDERS", 0, PORTS);
+    share_rows = !sender_count && env_uint("FANOUT_GATHER", 1, 1);
     if (worker_count < 1) { fputs("Invalid FANOUT_WORKERS\n", stderr); return -1; }
     for (int worker = 1; worker < worker_count; ++worker) {
         pthread_t thread;
@@ -208,24 +250,141 @@ static void prepare(Batch *b, int i, int size) {
     }};
 }
 
-int net_read(int port) {
-    return recvmmsg(fds[port], rx.msg, NET_RX_BATCH, MSG_DONTWAIT, NULL);
+/* Each socket has one reader. The kernel can fill the scratch batch
+ * while the main thread swaps the two inboxes. */
+static int receive_batch(int port, int limit) {
+    Batch *b = &rx[port].batch;
+    if (limit <= 0) return 0;
+    if (limit > NET_RX_BATCH) limit = NET_RX_BATCH;
+    int n;
+    do n = recvmmsg(fds[port], b->msg, limit, MSG_DONTWAIT, NULL);
+    while (n < 0 && errno == EINTR);
+    return n > 0 ? n : 0;
 }
 
-uint8_t *net_bytes(int i) { return rx.bytes[i]; }
-int net_size(int i) {
-    return rx.msg[i].msg_hdr.msg_flags & MSG_TRUNC ? 0 : (int)rx.msg[i].msg_len;
+/* Rejected packets also consume the per-tick budget. */
+static void save_batch(int port, Inbox *in, int n) {
+    Batch *b = &rx[port].batch;
+    in->consumed += n;
+    if (n && in->consumed == RX_LIMIT)
+        atomic_fetch_add_explicit(&rx_budget_hits, 1, memory_order_relaxed);
+    for (int i = 0; i < n; ++i) {
+        unsigned size = b->msg[i].msg_len;
+        if (!size || size > MTU || (b->msg[i].msg_hdr.msg_flags & MSG_TRUNC)) continue;
+        uint64_t peer = ((uint64_t)b->addr[i].sin_addr.s_addr << 16) | b->addr[i].sin_port;
+        uint8_t *dst = in->data + in->bytes;
+        memcpy(dst, b->bytes[i], size);
+        in->packets[in->count++] = (Incoming){peer, dst, (int)size};
+        in->bytes += (int)size;
+    }
 }
-uint64_t net_peer(int i) {
-    return ((uint64_t)rx.addr[i].sin_addr.s_addr << 16) | rx.addr[i].sin_port;
+
+static void reset_inbox(Inbox *in) {
+    in->count = in->consumed = in->bytes = 0;
+}
+
+static int collect_port(int worker, int port, int start) {
+    (void)worker;
+    (void)start;
+    Inbox *in = received[port];
+    reset_inbox(in);
+    int n;
+    do {
+        n = receive_batch(port, RX_LIMIT - in->consumed);
+        save_batch(port, in, n);
+    } while (n == NET_RX_BATCH && in->consumed < RX_LIMIT);
+    return 0;
+}
+
+/* On large worlds, drain the next tick while the current one is going
+ * out. A receiver never touches a player, session, or published inbox.
+ * Visit each of its sockets before taking a second batch from a busy one. */
+static void *receiver_loop(void *arg) {
+    int first = *(int *)arg;
+    int space[PORTS];
+    for (int port = first; port < PORTS; port += receiver_count) space[port] = RX_LIMIT;
+    for (;;) {
+        int more = 0;
+        for (int port = first; port < PORTS; port += receiver_count) {
+            InputPort *p = &rx[port];
+            /* A swap gives us an empty inbox, so the previously observed
+             * space is a safe lower bound. Refresh it after a full inbox. */
+            int n = receive_batch(port, space[port]);
+            if (!n && space[port]) continue;
+            pthread_mutex_lock(&p->lock);
+            save_batch(port, p->filling, n);
+            space[port] = RX_LIMIT - p->filling->consumed;
+            pthread_mutex_unlock(&p->lock);
+            more |= n == NET_RX_BATCH && space[port];
+        }
+        if (!more) nanosleep(&(struct timespec){.tv_nsec = 2000000}, NULL);
+    }
+    return NULL;
+}
+
+void net_collect(int online) {
+    if (!receivers_started) {
+        dispatch(collect_port, online >= 1024);
+        if (online < 2048 || !receiver_count) return;
+        for (int i = 0; i < receiver_count; ++i) {
+            pthread_t thread;
+            receiver_ids[i] = i;
+            int err = pthread_create(&thread, NULL, receiver_loop, &receiver_ids[i]);
+            if (err) { fprintf(stderr, "UDP receiver: %s\n", strerror(err)); exit(1); }
+            pthread_detach(thread);
+        }
+        receivers_started = 1;
+        return;
+    }
+    for (int port = 0; port < PORTS; ++port) {
+        InputPort *p = &rx[port];
+        Inbox *next = received[port];
+        reset_inbox(next);
+        pthread_mutex_lock(&p->lock);
+        received[port] = p->filling;
+        p->filling = next;
+        pthread_mutex_unlock(&p->lock);
+    }
+}
+Incoming *net_input(int port) { return received[port]->packets; }
+int net_received(int port) { return received[port]->count; }
+
+/* Give the device a chance to drain a transiently full queue without
+ * blocking every other socket behind a long timeout. */
+static int retry_send(int *attempts) {
+    if (errno == EINTR) return 1;
+    if ((errno == EAGAIN || errno == ENOBUFS) && ++*attempts <= 2) {
+        atomic_fetch_add_explicit(&tx_retries, 1, memory_order_relaxed);
+        sched_yield();
+        return 1;
+    }
+    return 0;
+}
+
+/* A single message may contain many segments and shared slices. Count the
+ * unsent suffix in wire datagrams to compare GSO and ordinary sends. */
+static unsigned datagrams(struct msghdr *h) {
+    if (!h->msg_controllen) return 1;
+    uint16_t width;
+    memcpy(&width, CMSG_DATA(CMSG_FIRSTHDR(h)), sizeof width);
+    size_t bytes = 0;
+    for (size_t j = 0; j < h->msg_iovlen; ++j) bytes += h->msg_iov[j].iov_len;
+    return (unsigned)((bytes + width - 1) / width);
 }
 
 /* A route or device may reject GSO after the socket is open. Replay that
  * message as ordinary datagrams, including in a partially sent batch. */
 static void send_separately(int fd, struct msghdr header) {
-    const struct iovec *packed = header.msg_iov;
-    char *data = packed->iov_base;
-    size_t left = packed->iov_len;
+    atomic_fetch_add_explicit(&gso_fallbacks, 1, memory_order_relaxed);
+    /* Restore any shared slices to their holes in the reserved slab. */
+    char *data = header.msg_iov[0].iov_base;
+    size_t left = header.msg_iov[0].iov_len;
+    for (size_t i = 1; i < header.msg_iovlen; ++i) {
+        const struct iovec *v = &header.msg_iov[i];
+        if (data + left != v->iov_base) memcpy(data+left, v->iov_base, v->iov_len);
+        left += v->iov_len;
+    }
+    header.msg_iovlen = 1;
     uint16_t width;
     memcpy(&width, CMSG_DATA(CMSG_FIRSTHDR(&header)), sizeof width);
     header.msg_control = NULL;
@@ -234,7 +393,12 @@ static void send_separately(int fd, struct msghdr header) {
         size_t n = left < width ? left : width;
         struct iovec piece = {data, n};
         header.msg_iov = &piece;
-        if (sendmsg(fd, &header, MSG_DONTWAIT) < 0 && errno == EINTR) continue;
+        int attempts = 0;
+        while (sendmsg(fd, &header, MSG_DONTWAIT) < 0) {
+            if (retry_send(&attempts)) continue;
+            atomic_fetch_add_explicit(&tx_unsent, 1, memory_order_relaxed);
+            break;
+        }
         left -= n;
         data += n;
     }
@@ -242,20 +406,29 @@ static void send_separately(int fd, struct msghdr header) {
 
 static void flush_messages(int port) {
     Transmit *b = &tx[port].io;
-    int i = 0;
+    int i = 0, attempts = 0;
     while (i < b->count) {
         int n = sendmmsg(fds[port], &b->msg[i], b->count - i, MSG_DONTWAIT);
-        if (n > 0) { i += n; continue; }
-        if (n < 0 && errno == EINTR) continue;
-        if (n < 0 && (errno == EAGAIN || errno == ENOBUFS)) break;
+        if (n > 0) { i += n; attempts = 0; continue; }
+        if (!n) errno = EAGAIN;
+        if (retry_send(&attempts)) continue;
+        if (errno == EAGAIN || errno == ENOBUFS) {
+            unsigned lost = 0;
+            for (; i < b->count; ++i) lost += datagrams(&b->msg[i].msg_hdr);
+            atomic_fetch_add_explicit(&tx_unsent, lost, memory_order_relaxed);
+            break;
+        }
         if (b->msg[i].msg_hdr.msg_controllen) {
             if (errno == EINVAL || errno == EOPNOTSUPP || errno == ENOPROTOOPT || errno == EIO || errno == EMSGSIZE)
                 b->gso = 0;
             send_separately(fds[port], b->msg[i].msg_hdr);
+        } else {
+            atomic_fetch_add_explicit(&tx_unsent, 1, memory_order_relaxed);
         }
         ++i;
+        attempts = 0;
     }
-    b->count = 0;
+    b->count = b->used = 0;
 }
 
 static int message(int port, uint64_t peer, uint16_t width) {
@@ -275,15 +448,34 @@ static void pack_messages(int port, uint64_t peer, WireSegment *parts, int count
     while (count) {
         if (b->count == BATCH) flush_messages(port);
         int n = 1;
+        int shared = parts[0].shared != NULL;
         /* Every non-final GSO segment must have exactly this width. */
         while (b->gso && n < count && n < GSO_PARTS && parts[n-1].size >= width - 80) {
             int size = parts[n-1].size;
             if (size < width) memset(parts[n-1].bytes + size, 0, (size_t)(width-size));
+            shared |= parts[n].shared != NULL;
             ++n;
         }
         int idx = message(port, peer, n > 1 ? (uint16_t)width : 0);
         size_t length = (size_t)(n - 1) * width + parts[n - 1].size;
-        b->iov[idx] = (struct iovec){parts[0].bytes, length};
+        struct msghdr *header = &b->msg[idx].msg_hdr;
+        struct iovec *start = &b->iov[b->used];
+        header->msg_iov = start;
+        if (!shared) {
+            b->iov[b->used++] = (struct iovec){parts[0].bytes, length};
+        } else {
+            uint8_t *base = parts[0].bytes;
+            for (int j = 0; j < n; ++j) {
+                if (!parts[j].shared) continue;
+                uint8_t *body = parts[j].bytes + 30;
+                b->iov[b->used++] = (struct iovec){base, (size_t)(body-base)};
+                b->iov[b->used++] = (struct iovec){parts[j].shared, 105*13};
+                base = body + 105*13;
+            }
+            uint8_t *end = parts[0].bytes + length;
+            if (end > base) b->iov[b->used++] = (struct iovec){base, (size_t)(end-base)};
+        }
+        header->msg_iovlen = (size_t)(&b->iov[b->used] - start);
         parts += n;
         count -= n;
     }
@@ -368,7 +560,8 @@ void net_flush_port(int port) {
 static TxBlock *reserve_block(int port, int space) {
     PortQueue *q = &tx[port];
     if (q->current && (q->current->cursor + space > ARENA_PARTS ||
-                       q->current->count == CLIENTS))
+                       q->current->count == CLIENTS ||
+                       (!q->sender && (q->current->bytes >= INLINE_FLUSH || q->current->count >= BATCH))))
         flush_block(port);
     if (!q->current) {
         Sender *s = q->sender;
@@ -380,6 +573,10 @@ static TxBlock *reserve_block(int port, int space) {
     }
     return q->current;
 }
+
+/* Asynchronous senders can still be using a block next tick. Only
+ * in-thread sends finish before the position table is rebuilt. */
+int net_can_share(void) { return share_rows; }
 
 WireSegment *net_segments(int port, int rows, uint32_t pending) {
     /* Each pending reliable chunk fits in one part. After that prefix, each
@@ -405,6 +602,7 @@ void net_send(int port, uint64_t peer, const uint8_t *bytes, int size) {
     TxBlock *block = reserve_block(port, 1);
     WireSegment *part = &block->parts[block->cursor];
     part->bytes = &block->payload[block->bytes];
+    part->shared = NULL;
     memcpy(part->bytes, bytes, size);
     part->size = size;
     net_send_snapshot(port, peer, part, 1);

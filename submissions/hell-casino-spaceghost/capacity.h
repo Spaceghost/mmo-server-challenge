@@ -22,6 +22,12 @@
  * upstream runner retains stderr for each hold, along with its ENA counters. */
 static atomic_uint capacity_ticks, capacity_online;
 static atomic_uint_fast64_t tick_start_lag, final_ready_lag, final_queue_wait, final_flush_lag;
+/* Count exceptional paths only. A successful batched send needs no atomics. */
+static atomic_uint_fast64_t rx_budget_hits, tx_retries, tx_unsent, gso_fallbacks;
+
+static unsigned long long capacity_take(atomic_uint_fast64_t *counter) {
+    return atomic_exchange_explicit(counter, 0, memory_order_relaxed);
+}
 
 static void capacity_peak(atomic_uint_fast64_t *peak, uint64_t start, uint64_t end) {
     uint_fast64_t elapsed = end > start ? end - start : 0;
@@ -172,13 +178,15 @@ static void *sample_capacity(void *arg) {
             fprintf(stderr, "capacity dev=%s players=%u ticks_Hz=%.2f seconds=%.2f tx_Gbps=%.3f tx_sample_peak_Gbps=%.3f "
                 "tx_kpps=%.1f user_cores=%.2f system_cores=%.2f peak_RSS_MiB=%.1f "
                 "end_unix=%lld ticks_since_start=%u start_late_max_ms=%.2f final_ready_max_ms=%.2f "
-                "final_queue_max_ms=%.2f final_flush_max_ms=%.2f ena_bw_out_delta=%lld ena_pps_delta=%lld\n",
+                "final_queue_max_ms=%.2f final_flush_max_ms=%.2f ena_bw_out_delta=%lld ena_pps_delta=%lld "
+                "rx_budget_hits=%llu tx_retries=%llu tx_unsent=%llu gso_fallbacks=%llu\n",
                 device, online, (ticks-start_ticks)/seconds, seconds, (bytes-start_bytes)*8e-9/seconds, peak,
                 (packets-start_packets)*1e-3/seconds,
                 (capacity_seconds(after.ru_utime)-capacity_seconds(before.ru_utime))/seconds,
                 (capacity_seconds(after.ru_stime)-capacity_seconds(before.ru_stime))/seconds,
                 after.ru_maxrss / 1024.0, (long long)time(NULL), ticks, start_lag, ready_lag,
-                queue_wait, flush_lag, bandwidth_delta, pps_delta);
+                queue_wait, flush_lag, bandwidth_delta, pps_delta, capacity_take(&rx_budget_hits),
+                capacity_take(&tx_retries), capacity_take(&tx_unsent), capacity_take(&gso_fallbacks));
         }
         start_ticks = ticks;
         start = now;

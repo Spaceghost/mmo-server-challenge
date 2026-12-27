@@ -96,7 +96,8 @@ try {
   await until(() => clerk.cart && guest.cart, "the exchange location");
   for (const p of [clerk, guest]) {
     // A passenger may be up to 12 units from the desk on each axis.
-    assert.ok(Math.hypot(p.spawn[0] - p.cart[0], p.spawn[1] - p.cart[1]) <= 3500 + Math.hypot(12, 12));
+    const distance = Math.hypot(p.spawn[0] - p.cart[0], p.spawn[1] - p.cart[1]);
+    assert.ok(distance >= 1500 - Math.hypot(12, 12) && distance <= 4800 + Math.hypot(12, 12));
   }
   const rows = readFileSync(new URL("../terrain.txt", import.meta.url), "utf8").trimEnd().split(/\r?\n/).slice(2);
   const platform = (col, row) => rows[row]?.[col] === "3";

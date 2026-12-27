@@ -1,13 +1,62 @@
-/* During small replays, compare every directed pair with both players' exact
- * post-move TICK_END. This oracle does not use the server's spatial index. */
+/* Compare each observer with every post-move TICK_END, independently of the
+ * server's spatial index. Audit everyone in a small room or sample observers
+ * across the admission order and all sixteen sockets in a large one. */
 typedef struct {
     uint32_t named, seen, inside, outside, retired, leave_due;
     float x, y;
 } Pair;
-static Pair *pairs;
+static Pair **pairs;
 static unsigned *owners;
-static uint64_t comparisons;
+static unsigned observers, observing_chasers;
+static uint64_t comparisons, near_checks, far_checks;
 static _Atomic uint64_t audit_errors;
+static void audit_start(unsigned viewers) {
+    if (!viewers)
+        return;
+    if (viewers > 512 || viewers > count) {
+        fprintf(stderr, "Use AUDIT_VIEWERS between 1 and min(512, CROWD) for a sample.\n");
+        abort();
+    }
+    pairs = calloc(count, sizeof *pairs);
+    owners = calloc(65536, sizeof *owners);
+    if (!pairs || !owners)
+        abort();
+    observers = viewers;
+    for (unsigned k = 0; k < viewers; ++k) {
+        unsigned first = count * k / viewers, stop = count * (k + 1) / viewers;
+        unsigned i = first + (stop - first) / 2;
+        if (single_port == 16 && stop - first >= 16) {
+            i -= 8;
+            i += (k - i) & 15; /* guest i is on port i % 16 */
+        }
+        pairs[i] = calloc(count, sizeof **pairs);
+        if (!pairs[i]) abort();
+        observing_chasers += guests[i].chasing;
+    }
+}
+
+/* Run once at the tick boundary. Clearing rows and columns concurrently
+ * in the sixteen input callbacks would race at their intersections. */
+static void audit_reconnect(unsigned tick) {
+    if (!pairs || tick != reconnect_step)
+        return;
+    for (unsigned i = 0; i < count; ++i) {
+        if (!pairs[i]) continue;
+        if (i % reconnect_stride == 0 && guests[i].stage == 3) {
+            memset(pairs[i], 0, count * sizeof **pairs);
+            continue;
+        }
+        for (unsigned j = 0; j < count; j += reconnect_stride) {
+            if (guests[j].stage != 3) continue;
+            Pair *v = &pairs[i][j];
+            if (v->named == guests[j].session) {
+                v->retired = v->named;
+                v->leave_due = tick + 4;
+            }
+            v->inside = v->outside = v->seen = 0;
+        }
+    }
+}
 static void audit_error(const char *why, unsigned observer, uint32_t subject, uint32_t tick) {
     if (audit_errors++ < 6)
         fprintf(stderr, "tick %u observer %u subject %u: %s\n", tick, observer, subject, why);
@@ -18,10 +67,10 @@ static Pair *pair_for(Guest *p, uint32_t id, uint32_t tick) {
         audit_error("unknown session", p->index, id, tick);
         return NULL;
     }
-    return &pairs[p->index * count + j - 1];
+    return &pairs[p->index][j - 1];
 }
 static void audit_frame(Guest *p, uint8_t op, const uint8_t *b, unsigned size, uint32_t tick) {
-    if (!pairs)
+    if (!pairs || !pairs[p->index])
         return;
     if (op == 0x84 && size >= 5) {
         uint32_t id = u32(b);
@@ -33,7 +82,7 @@ static void audit_frame(Guest *p, uint8_t op, const uint8_t *b, unsigned size, u
             uint32_t id = u32(b + 6 + 4 * i);
             /* A reconnected guest may already own the low bits of a different ID. */
             if (reconnect_step && tick >= reconnect_step && tick <= reconnect_step + 4) {
-                Pair *row = &pairs[p->index * count];
+                Pair *row = pairs[p->index];
                 for (unsigned j = 0; j < count; j++) {
                     if (row[j].retired == id) {
                         row[j].retired = 0;
@@ -69,11 +118,11 @@ static void audit_tick(uint32_t tick) {
         Guest *p = &guests[i];
         if (p->stage >= 2)
             owners[p->session % 65536] = i + 1;
-        if (p->stage != 3 || p->last_tick != tick)
+        if (!pairs[i] || p->stage != 3 || p->last_tick != tick)
             continue;
         for (unsigned j = 0; j < count; j++) {
             Guest *q = &guests[j];
-            Pair *v = &pairs[i * count + j];
+            Pair *v = &pairs[i][j];
             if (v->retired && tick >= v->leave_due) {
                 audit_error("disconnected session still visible", i, v->retired, tick);
                 v->retired = 0;
@@ -83,8 +132,10 @@ static void audit_tick(uint32_t tick) {
             float dx = p->x - q->x, dy = p->y - q->y, d2 = dx * dx + dy * dy;
             v->inside = d2 <= 150 * 150 ? v->inside + 1 : 0;
             v->outside = d2 > 155 * 155 ? v->outside + 1 : 0;
-            if (v->seen == tick && (v->x != q->x || v->y != q->y || d2 > 155 * 155))
+            if (v->seen == tick && (v->named != q->session || v->x != q->x || v->y != q->y || d2 > 155 * 155))
                 audit_error("inexact or out-of-range position", i, q->session, tick);
+            near_checks += d2 <= 50 * 50;
+            far_checks += d2 > 50 * 50 && v->inside >= 4;
             if ((d2 <= 50 * 50 && v->seen != tick) || (v->inside >= 4 && tick - v->seen >= 4))
                 audit_error("missed near or far deadline", i, q->session, tick);
             if (v->outside >= 4 && v->named == q->session)

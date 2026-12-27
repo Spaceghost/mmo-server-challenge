@@ -21,11 +21,12 @@ static void put32(unsigned char *p, uint32_t x) {
     x = htole32(x);
     memcpy(p, &x, 4);
 }
-static void encode(int worker, int port) {
+static int encode(int worker, int port, int start) {
     (void)worker;
-    for (unsigned j = 0; j < GROUPS; j++) {
+    for (unsigned j = start; j < GROUPS; j++) {
         WireSegment *s = net_segments(port, 0, 0);
         s->size = 42;
+        s->shared = NULL;
         memset(s->bytes, 0, 42);
         s->bytes[0] = 5;
         put32(s->bytes + 1, 65536u + j * 16 + port);
@@ -39,6 +40,7 @@ static void encode(int worker, int port) {
         net_send_snapshot(port, peers[j], s, 1);
     }
     net_flush_port(port);
+    return 0;
 }
 static void pin(int first_cpu, int stop) {
     cpu_set_t cpus;

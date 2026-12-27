@@ -6,11 +6,68 @@ mod nav;
 use nav::{Nav, Step};
 use std::cell::RefCell;
 use std::sync::{Arc, OnceLock};
-use tide::map::{Field, TerrainMap};
+use tide::map::{Field, TerrainMap, FAR};
+use tide::rng::SplitMix64;
 
 static NAV: OnceLock<Arc<Nav>> = OnceLock::new();
 thread_local! {
     static FIELD: RefCell<Option<(u32, u32, Field)>> = const { RefCell::new(None) };
+}
+
+fn navigation() -> &'static Nav {
+    NAV.get_or_init(|| {
+        let map = match std::env::var("CASINO_REFERENCE_MAP") {
+            Ok(file) => TerrainMap::load(&file).expect("read referee map"),
+            Err(_) => TerrainMap::open(),
+        };
+        map.validate().expect("valid referee map");
+        let seed = std::env::var("HOTSPOT_SEED").unwrap().parse().unwrap();
+        Nav::new(map, seed, 1)
+    })
+}
+
+/// Choose the closest of four random destinations more than eight cells away,
+/// then follow that field, keeping the same arrival tolerance for the trip.
+/// Return 1 for another waypoint, 0 on arrival and -1 if no trip was found.
+///
+/// # Safety
+/// All four output pointers must be valid and distinct. The caller keeps
+/// target and slack between steps and resets target to zero after each trip.
+#[no_mangle]
+pub unsafe extern "C" fn score_walk_goal(
+    x: f32,
+    y: f32,
+    seed: u64,
+    target: *mut u32,
+    slack: *mut u32,
+    to_x: *mut f32,
+    to_y: *mut f32,
+) -> i32 {
+    let nav = navigation();
+    if *target == 0 {
+        let mut rng = SplitMix64(seed);
+        let cell = TerrainMap::cell_of(x, y);
+        let best = (0..4)
+            .map(|_| rng.below(nav.waypoints.len() as u32) as usize)
+            .map(|i| (nav.waypoints[i].1.get(cell, 0), i))
+            .filter(|&(d, _)| d > 8 && d < FAR)
+            .min_by_key(|&(d, _)| d);
+        let Some((_, index)) = best else {
+            return -1;
+        };
+        *target = 1 + index as u32;
+        *slack = rng.below(8);
+    }
+    let field = &nav.waypoints[*target as usize - 1].1;
+    match nav.plan(field, x, y, 0, *slack as u16) {
+        Step::Arrived => 0,
+        Step::Goto(a, b) => {
+            *to_x = a;
+            *to_y = b;
+            1
+        }
+        Step::Switch(_) | Step::Lost => std::process::abort(),
+    }
 }
 
 /// Return the referee's next walking waypoint on the common floor. Both tested
@@ -27,15 +84,7 @@ pub unsafe extern "C" fn score_chase_goal(
     to_x: *mut f32,
     to_y: *mut f32,
 ) -> i32 {
-    let nav = NAV.get_or_init(|| {
-        let map = match std::env::var("CASINO_REFERENCE_MAP") {
-            Ok(file) => TerrainMap::load(&file).expect("read referee map"),
-            Err(_) => TerrainMap::open(),
-        };
-        map.validate().expect("valid referee map");
-        let seed = std::env::var("HOTSPOT_SEED").unwrap().parse().unwrap();
-        Nav::new(map, seed, 1)
-    });
+    let nav = navigation();
     FIELD.with(|slot| {
         let mut current = slot.borrow_mut();
         let key = (hot_x.to_bits(), hot_y.to_bits());

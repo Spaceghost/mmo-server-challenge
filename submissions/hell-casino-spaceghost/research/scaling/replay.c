@@ -13,20 +13,36 @@
 #include "guest.h"
 
 static Guest *guests;
-static FILE *position_trace;
+static FILE *position_trace, *tick_trace;
+static uint64_t tick_cpu_start, last_decode, last_input, tick_cpu_total;
 static float (*positions)[2];
 static unsigned count, warm, sample, step, base, cursor[16], joined_limit;
-static uint64_t start, cpu_start, wall_start, *elapsed, *compute, io_time[16], reading;
+/* By default client i uses socket i % 16. A single busy socket with
+ * empty neighbours exercises the first and last group boundaries. */
+static unsigned single_port = 16;
+static unsigned guest_port(unsigned i) {
+    return single_port < 16 ? single_port : i % 16;
+}
+static unsigned guest_index(unsigned port, unsigned ordinal) {
+    if (single_port < 16) return port == single_port ? ordinal : count;
+    return ordinal * 16 + port;
+}
+static uint64_t start, cpu_start, wall_start, *elapsed, *compute, io_time[16];
 typedef struct {
     uint64_t bytes, datagrams;
 } Traffic;
 static struct __attribute__((aligned(64))) {
     Traffic value;
+    uint64_t input_cpu;
+#ifdef CROWD_RAMP
+    uint64_t warm_bytes, warm_slots;
+#endif
 } per_port[16];
+#include "send_order.h"
 static Traffic window[20], rate, peak;
 static uint64_t peak_ipv4, peak_port_ipv4_bytes;
 static uint64_t total_ipv4_bytes, peak_tick_ipv4_bytes, baseline_backlog, peak_baseline_backlog;
-static void record_rate(void) {
+static Traffic record_rate(void) {
     Traffic current = {0};
     for (unsigned port = 0; port < 16; port++) {
         uint64_t port_ipv4 = per_port[port].value.bytes + 28 * per_port[port].value.datagrams;
@@ -50,7 +66,7 @@ static void record_rate(void) {
     rate.datagrams = rate.datagrams - window[i].datagrams + current.datagrams;
     window[i] = current;
     if (step - warm + 1 < 20)
-        return;
+        return current;
     uint64_t ipv4 = rate.bytes + 28 * rate.datagrams;
     if (rate.bytes > peak.bytes)
         peak.bytes = rate.bytes;
@@ -58,8 +74,11 @@ static void record_rate(void) {
         peak.datagrams = rate.datagrams;
     if (ipv4 > peak_ipv4)
         peak_ipv4 = ipv4;
+    return current;
 }
-static int ports[1024], reject_gso, replay_clock;
+static int ports[1024], reject_gso, replay_clock, transient_errors;
+static unsigned attempts[16];
+static uint64_t decode_cpu[16];
 static int (*system_clock)(clockid_t, struct timespec *);
 #ifdef CROWD_FORWARD_UDP
 enum { PEER_ADDRESS = 0x7f421604, PEER_PORT = 17300 }; /* 127.66.22.4 */
@@ -68,6 +87,7 @@ static struct __attribute__((aligned(64))) {
     uint64_t bytes, calls, messages, samples, cpu_ns;
     uint32_t random;
 } sends[16];
+#endif
 
 static uint64_t thread_cpu_ns(void) {
     struct timespec ts;
@@ -76,6 +96,7 @@ static uint64_t thread_cpu_ns(void) {
     return (uint64_t)ts.tv_sec * UINT64_C(1000000000) + ts.tv_nsec;
 }
 
+#ifdef CROWD_FORWARD_UDP
 /* Port workers have exclusive access to their own counters. Time one call
  * in eight so the clock reads do not dominate the shorter send batches. */
 static void forward_batch(unsigned port, int fd, struct mmsghdr *ms, unsigned n, int flags) {
@@ -115,6 +136,7 @@ static void report_sends(void) {
     fprintf(stderr, "wire bytes=%llu calls=%llu msgs=%llu sampled=%llu sampled_cpu_ns=%llu\n",
             (unsigned long long)bytes, (unsigned long long)calls, (unsigned long long)messages,
             (unsigned long long)samples, (unsigned long long)cpu_ns);
+    printf(",\"sent_payload_bytes\":%llu", (unsigned long long)bytes);
 }
 #else
 enum { PEER_ADDRESS = INADDR_LOOPBACK, PEER_PORT = 10000 };
@@ -126,6 +148,20 @@ static unsigned setting(const char *name, unsigned fallback) {
     const char *s = getenv(name);
     return s ? (unsigned)strtoul(s, NULL, 10) : fallback;
 }
+#ifdef CROWD_RAMP
+/* The official hold starts a fresh server, then adds 1,000 clients each
+ * minute. Model three seconds before the first connections and a 32-thread
+ * generator accepting 25 per thread per second. Allow three more seconds
+ * for the last group and ten seconds of settling before measuring the hold. */
+enum { FIRST = 60, GROUP = 1000, MINUTE = 1200, PER_TICK = 40, SETTLE = 260 };
+static unsigned population(unsigned tick) {
+    if (tick < FIRST) return 0;
+    unsigned t = tick - FIRST;
+    unsigned arrivals = (t % MINUTE + 1) * PER_TICK;
+    unsigned total = t / MINUTE * GROUP + (arrivals < GROUP ? arrivals : GROUP);
+    return total < count ? total : count;
+}
+#endif
 /* Fix the clock that seeds the game and its spawn stream for paired runs.
  * The fixture measures elapsed work with the host's monotonic raw clock. */
 int clock_gettime(clockid_t clock, struct timespec *time) {
@@ -149,33 +185,55 @@ __attribute__((constructor)) static void init(void) {
     replay_clock = setting("REPLAY_CLOCK", 0);
     /* The deterministic oracle advances one tick only after every client callback.
      * Inline delivery joins the port workers at the production tick barrier. */
-    if (setenv("FANOUT_SENDERS", "0", 1))
+    if (setenv("FANOUT_SENDERS", "0", 1) || setenv("FANOUT_RECEIVERS", "0", 1))
         abort();
     count = setting("CROWD", 20000);
+#ifdef CROWD_RAMP
+    if (!count || count > 65000 || getenv("WARM_TICKS") || setting("RECONNECT_TICK", 0) ||
+        setting("TIGHT_CROWD", 0) || setting("CHASE_PERCENT", 40) != 40) {
+        fputs("ramp.so chooses its own warmup, roles and arrivals. Set only CROWD (1..65000) and SAMPLE_TICKS to adjust the load.\n", stderr);
+        abort();
+    }
+    warm = FIRST + ((count - 1) / GROUP) * MINUTE + SETTLE;
+    sample = setting("SAMPLE_TICKS", 6000);
+#else
     warm = setting("WARM_TICKS", 2400);
     sample = setting("SAMPLE_TICKS", 1200);
+#endif
     base = setting("PORT", 19600);
+#ifndef CROWD_FORWARD_UDP
+    if (getenv("SINGLE_PORT")) {
+        single_port = setting("SINGLE_PORT", 16);
+        if (single_port >= 16 || count > 4096) {
+            fputs("Choose SINGLE_PORT in 0..15 with at most 4096 clients.\n", stderr);
+            abort();
+        }
+    }
+#endif
     if (!count || count > 65000 || !sample || warm < 1)
         abort();
     guests = calloc(count, sizeof *guests);
+    if (setting("TRACK_ORDER", 0)) {
+        departures = calloc(count, sizeof *departures);
+        if (!departures) abort();
+    }
+    const char *ticks = getenv("CROWD_TICK_TRACE");
+    if (ticks) {
+        tick_trace = fopen(ticks, "w");
+        if (!tick_trace) abort();
+        fputs("tick,payload_bytes,datagrams,elapsed_ns,process_ns,decode_ns,input_ns\n", tick_trace);
+    }
     const char *trace_path = getenv("CROWD_POSITION_TRACE");
     if (trace_path) {
         position_trace = fopen(trace_path, "wb");
         positions = calloc(count, sizeof *positions);
         if (!position_trace || !positions) abort();
     }
-    if (setting("AUDIT", 0)) {
-        if (count > 512)
-            abort();
-        pairs = calloc((size_t)count * count, sizeof *pairs);
-        owners = calloc(65536, sizeof *owners);
-        if (!pairs || !owners)
-            abort();
-    }
     reject_gso = setting("REJECT_GSO", 0);
+    transient_errors = setting("TRANSIENT_ERRORS", 0);
 #ifdef CROWD_FORWARD_UDP
-    if (reject_gso) {
-        fputs("Use the in-process replay to force a UDP segmentation failure.\n", stderr);
+    if (reject_gso || transient_errors) {
+        fputs("Use the in-process replay to force a UDP send failure.\n", stderr);
         abort();
     }
 #endif
@@ -194,9 +252,14 @@ __attribute__((constructor)) static void init(void) {
         if (tight)
             guests[i].offset_x = guests[i].offset_y = 0;
     }
+    audit_start(setting("AUDIT", 0) ? count : setting("AUDIT_VIEWERS", 0));
     for (unsigned i = 0; i < 1024; i++)
         ports[i] = -1;
+#ifdef CROWD_RAMP
+    joined_limit = population(0);
+#else
     joined_limit = count < 100 ? count : 100;
+#endif
     start = ns_now();
 }
 static unsigned port_number(int fd) {
@@ -218,9 +281,10 @@ int recvmmsg(int fd, struct mmsghdr *ms, unsigned max, int flags, struct timespe
     (void)flags;
     (void)ts;
     uint64_t t = ns_now();
+    uint64_t before = step >= warm ? thread_cpu_ns() : 0;
     unsigned port = port_number(fd), n = 0;
     while (n < max) {
-        unsigned i = cursor[port] * 16 + port;
+        unsigned i = guest_index(port, cursor[port]);
         if (i >= joined_limit)
             break;
         ++cursor[port];
@@ -233,17 +297,6 @@ int recvmmsg(int fd, struct mmsghdr *ms, unsigned max, int flags, struct timespe
             memset(&guests[i], 0, sizeof guests[i]);
             guest_init(&guests[i], i, chase_percent);
             guests[i].nonce += count;
-            if (pairs) {
-                memset(&pairs[i * count], 0, count * sizeof *pairs);
-                for (unsigned j = 0; j < count; j++) {
-                    Pair *v = &pairs[j * count + i];
-                    if (v->named == old) {
-                        v->retired = old;
-                        v->leave_due = step + 4;
-                    }
-                    v->inside = v->outside = v->seen = 0;
-                }
-            }
             data[0] = 6;
             w32(data + 1, old);
             size = 5;
@@ -254,38 +307,43 @@ int recvmmsg(int fd, struct mmsghdr *ms, unsigned max, int flags, struct timespe
         struct sockaddr_in *peer = m->msg_name;
         *peer = (struct sockaddr_in){.sin_family = AF_INET,
                                      .sin_addr.s_addr = htonl(PEER_ADDRESS),
-                                     .sin_port = htons(PEER_PORT + i / 16)};
+                                     .sin_port = htons(PEER_PORT + (single_port < 16 ? i : i / 16))};
         m->msg_flags = 0;
         ms[n++].msg_len = size;
     }
-    reading += ns_now() - t;
+    /* Generating moves and finding routes is work done by the test clients.
+     * Time it on the calling thread so parallel input sweeps add correctly. */
+    if (before) per_port[port].input_cpu += thread_cpu_ns() - before;
+    io_time[port] += ns_now() - t;
     if (!n) {
         errno = EAGAIN;
         return -1;
     }
     return (int)n;
 }
+static uint64_t gathered_bytes[16];
 static void receive(unsigned port, struct msghdr *m) {
     struct sockaddr_in *address = m->msg_name;
-    unsigned index = ((unsigned)ntohs(address->sin_port) - PEER_PORT) * 16 + port;
+    unsigned index = guest_index(port, (unsigned)ntohs(address->sin_port) - PEER_PORT);
     if (index >= count || !m->msg_iovlen)
         abort();
-    if (m->msg_iovlen > 1) {
-        struct cmsghdr *segment = CMSG_FIRSTHDR(m);
-        if (!segment || segment->cmsg_type != UDP_SEGMENT)
-            abort();
-        if (step >= warm) {
-            for (size_t i = 0; i < m->msg_iovlen; i++)
-                per_port[port].value.bytes += m->msg_iov[i].iov_len;
-            per_port[port].value.datagrams += m->msg_iovlen;
-        }
-        for (size_t i = 0; i < m->msg_iovlen; i++)
-            guest_input(&guests[index], m->msg_iov[i].iov_base, m->msg_iov[i].iov_len,
-                        step >= warm);
-        return;
-    }
-    unsigned remaining = m->msg_iov[0].iov_len, width = remaining;
+    unsigned remaining = m->msg_iov[0].iov_len;
     uint8_t *p = m->msg_iov[0].iov_base;
+    /* A GSO segment can span the private header and a shared row slice.
+     * Reconstruct the kernel's byte stream before checking UDP boundaries. */
+    uint8_t joined[65536];
+    if (m->msg_iovlen > 1) {
+        remaining = 0;
+        p = joined;
+        for (size_t i = 0; i < m->msg_iovlen; ++i) {
+            const struct iovec *v = &m->msg_iov[i];
+            if (v->iov_len > sizeof joined - remaining) abort();
+            memcpy(p + remaining, v->iov_base, v->iov_len);
+            remaining += v->iov_len;
+        }
+        if (step >= warm) gathered_bytes[port] += remaining;
+    }
+    unsigned width = remaining;
     if (m->msg_controllen) {
         struct cmsghdr *c = CMSG_FIRSTHDR(m);
         if (c->cmsg_type != UDP_SEGMENT)
@@ -294,9 +352,15 @@ static void receive(unsigned port, struct msghdr *m) {
     }
     if (!width)
         abort();
+#ifdef CROWD_RAMP
+    unsigned welcomed = guests[index].stage == 3;
+    if (step < warm) per_port[port].warm_bytes += remaining;
+#endif
     if (step >= warm) {
         per_port[port].value.bytes += remaining;
         per_port[port].value.datagrams += (remaining + width - 1) / width;
+        if (departures)
+            departures[index].offset = per_port[port].value.bytes + 28 * per_port[port].value.datagrams;
     }
     while (remaining) {
         unsigned n = remaining < width ? remaining : width;
@@ -304,19 +368,33 @@ static void receive(unsigned port, struct msghdr *m) {
         remaining -= n;
         p += n;
     }
+#ifdef CROWD_RAMP
+    /* Count expected player ticks from WELCOME regardless of delivery. */
+    if (step < warm && !welcomed && guests[index].stage == 3)
+        per_port[port].warm_slots += warm - step;
+#endif
 }
 int sendmmsg(int fd, struct mmsghdr *ms, unsigned n, int flags) {
     (void)flags;
     uint64_t t = ns_now();
     unsigned port = port_number(fd);
+    if (transient_errors && step >= warm && attempts[port] < 2) {
+        errno = attempts[port]++ ? ENOBUFS : EAGAIN;
+        return -1;
+    }
 #ifdef CROWD_FORWARD_UDP
     if (step >= warm)
         forward_batch(port, fd, ms, n, flags);
 #endif
+    /* Measure assembling iovecs in the test client separately from the
+     * actual Linux send and the server's snapshot builder. */
+    uint64_t before = step >= warm ? thread_cpu_ns() : 0;
     for (unsigned i = 0; i < n; i++) {
-        if (reject_gso && ms[i].msg_hdr.msg_controllen) {
-            if (i)
-                return (int)i;
+        if (reject_gso && ms[i].msg_hdr.msg_controllen &&
+            (reject_gso == 1 || ms[i].msg_hdr.msg_iovlen > 1)) {
+            if (before) decode_cpu[port] += thread_cpu_ns() - before;
+            io_time[port] += ns_now() - t;
+            if (i) return (int)i;
             ++fallback_count;
             errno = EOPNOTSUPP;
             return -1;
@@ -327,6 +405,7 @@ int sendmmsg(int fd, struct mmsghdr *ms, unsigned n, int flags) {
             bytes += ms[i].msg_hdr.msg_iov[j].iov_len;
         ms[i].msg_len = bytes;
     }
+    if (before) decode_cpu[port] += thread_cpu_ns() - before;
     io_time[port] += ns_now() - t;
     return (int)n;
 }
@@ -372,6 +451,10 @@ int clock_nanosleep(clockid_t clk, int flags, const struct timespec *abs, struct
     (void)abs;
     (void)rem;
     uint64_t now = ns_now(), work = now - start, sink = 0;
+    /* Exclude the observer, send-order histogram and trace I/O below.
+     * Input generation and decoding inside the tick are timed separately. */
+    uint64_t used_cpu = step >= warm ? process_ns() - tick_cpu_start : 0;
+    tick_cpu_total += used_cpu;
     audit_tick(step);
 #ifdef CROWD_STOCK_NAV
     if (step >= warm && guests[0].last_tick % 1200 == 1179) {
@@ -391,13 +474,29 @@ int clock_nanosleep(clockid_t clk, int flags, const struct timespec *abs, struct
         io_time[p] = 0;
     }
     if (step >= warm) {
+        if (departures) sample_order();
         if (position_trace) record_positions();
-        record_rate();
+        Traffic sent = record_rate();
+        if (tick_trace) {
+            uint64_t decoded = 0, input = 0;
+            for (int p = 0; p < 16; ++p) {
+                decoded += decode_cpu[p];
+                input += per_port[p].input_cpu;
+            }
+            fprintf(tick_trace, "%u,%llu,%llu,%llu,%llu,%llu,%llu\n", guests[0].last_tick,
+                    (unsigned long long)sent.bytes, (unsigned long long)sent.datagrams,
+                    (unsigned long long)work, (unsigned long long)used_cpu,
+                    (unsigned long long)(decoded - last_decode),
+                    (unsigned long long)(input - last_input));
+            last_decode = decoded;
+            last_input = input;
+        }
         elapsed[step - warm] = work;
-        compute[step - warm] = sink + reading;
+        compute[step - warm] = sink;
     }
     if (++step == warm + sample) {
         if (position_trace && fclose(position_trace)) abort();
+        if (tick_trace && fclose(tick_trace)) abort();
         double cpu_ms_per_tick = (process_ns() - cpu_start) / (1e6 * sample);
         uint64_t bytes = 0, ends = 0, gaps = 0, partial = 0, errors = 0, records = 0, uses = 0,
                  late = 0, sum = 0;
@@ -444,15 +543,44 @@ int clock_nanosleep(clockid_t clk, int flags, const struct timespec *abs, struct
                total_ipv4_bytes * 20.0 * 8e-9 / sample, (unsigned long long)peak_tick_ipv4_bytes,
                (unsigned long long)peak_port_ipv4_bytes, (unsigned long long)peak_baseline_backlog);
         printf(",\"wall_seconds\":%.3f", wall_seconds);
+#ifdef CROWD_RAMP
+        uint64_t ramp_bytes = bytes, ramp_slots = (uint64_t)count * sample;
+        for (unsigned p = 0; p < 16; ++p) {
+            ramp_bytes += per_port[p].warm_bytes;
+            ramp_slots += per_port[p].warm_slots;
+        }
+        printf(",\"ramp_and_hold_bytes\":%llu,\"ramp_and_hold_slots\":%llu,"
+               "\"ramp_and_hold_bytes_per_player_s\":%.1f",
+               (unsigned long long)ramp_bytes, (unsigned long long)ramp_slots,
+               ramp_bytes * 20.0 / ramp_slots);
+#endif
 #ifdef CROWD_FORWARD_UDP
         /* Real elapsed time for the same datagrams checked by the clients.
          * The rolling peaks above describe the game's nominal 20 Hz clock. */
         printf(",\"loopback_payload_gbps\":%.3f", bytes * 8e-9 / wall_seconds);
+        report_sends();
 #endif
         struct rusage usage;
         if (!getrusage(RUSAGE_SELF, &usage))
             printf(",\"peak_rss_kib\":%ld", usage.ru_maxrss);
-        puts("}");
+        uint64_t gathered = 0, decoded = 0, input = 0;
+        for (unsigned j = 0; j < 16; ++j) {
+            gathered += gathered_bytes[j];
+            decoded += decode_cpu[j];
+            input += per_port[j].input_cpu;
+        }
+        if (departures) report_order();
+        double server_cpu = (double)tick_cpu_total - input - decoded;
+        printf(",\"server_cpu_ms_per_tick\":%.3f", server_cpu * 1e-6 / sample);
+        printf(",\"input_cpu_ms_per_tick\":%.3f", input * 1e-6 / sample);
+        if (pairs)
+            printf(",\"observers\":%u,\"observing_chasers\":%u,\"pair_checks\":%llu,"
+                   "\"near_checks\":%llu,\"far_checks\":%llu,\"audit_errors\":%llu",
+                   observers, observing_chasers, (unsigned long long)comparisons,
+                   (unsigned long long)near_checks, (unsigned long long)far_checks,
+                   (unsigned long long)audit_errors);
+        printf(",\"gathered_payload_bytes\":%llu,\"decode_cpu_ms_per_tick\":%.3f}\n",
+               (unsigned long long)gathered, decoded * 1e-6 / sample);
         if (reject_gso)
             fprintf(stderr, "%u GSO fallbacks\n", fallback_count);
         if (pairs)
@@ -478,9 +606,6 @@ int clock_nanosleep(clockid_t clk, int flags, const struct timespec *abs, struct
                 (unsigned long long)tip_sum, (unsigned long long)tip_xor,
                 (unsigned long long)tips[0], (unsigned long long)tips[1], (unsigned long long)tips[2]);
 #endif
-#ifdef CROWD_FORWARD_UDP
-        report_sends();
-#endif
         fflush(stdout);
         _Exit(online != count || ends != (uint64_t)count * sample || gaps || partial || errors ||
               audit_errors || (reject_gso && !fallback_count));
@@ -488,13 +613,18 @@ int clock_nanosleep(clockid_t clk, int flags, const struct timespec *abs, struct
     if (step % 600 == 0) {
         fprintf(stderr, "replay tick %u of %u\n", step, warm + sample);
     }
+    audit_reconnect(step);
+#ifdef CROWD_RAMP
+    joined_limit = population(step);
+#else
     if (joined_limit < count) {
         joined_limit += 100;
         if (joined_limit > count)
             joined_limit = count;
     }
+#endif
     memset(cursor, 0, sizeof cursor);
-    reading = 0;
+    if (step >= warm) tick_cpu_start = process_ns();
     start = ns_now();
     if (step == warm) {
         cpu_start = process_ns();

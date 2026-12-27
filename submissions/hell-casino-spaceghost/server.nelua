@@ -16,14 +16,13 @@ local parlor = require 'parlor'
 local Bytes = @*[0]uint8
 
 local function net_open(): cint <cimport, nodecl> end
-local NET_RX_BATCH: cint <cimport, nodecl>
-local function net_read(port: cint): cint <cimport, nodecl> end
-local function net_bytes(index: cint): Bytes <cimport, nodecl> end
-local function net_size(index: cint): cint <cimport, nodecl> end
-local function net_peer(index: cint): uint64 <cimport, nodecl> end
+local Incoming: type <cimport, nodecl> = @record{peer: uint64, bytes: Bytes, size: cint}
+local function net_collect(online: cint) <cimport, nodecl> end
+local function net_input(port: cint): *[0]Incoming <cimport, nodecl> end
+local function net_received(port: cint): cint <cimport, nodecl> end
 local function net_send(port: cint, peer: uint64, bytes: Bytes, size: cint) <cimport, nodecl> end
 local function net_flush_port(port: cint) <cimport, nodecl> end
-local function net_fanout(job: function(cint, cint), online: cint) <cimport, nodecl> end
+local function net_fanout(job: function(cint, cint, cint): cint, online: cint) <cimport, nodecl> end
 local function net_cookie(port: cint, peer: uint64, nonce: uint64, epoch: uint64): uint64 <cimport, nodecl> end
 local function casino_load_terrain(): cint <cimport, nodecl> end
 local function casino_layer_allowed(x: float32, y: float32, layer: uint8): cint <cimport, nodecl> end
@@ -33,6 +32,10 @@ local function world_seed(): uint64 <cimport, nodecl> end
 local function net_now(): uint64 <cimport, nodecl> end
 local function net_wait(deadline: uint64) <cimport, nodecl> end
 local function net_tick_start(deadline: uint64) <cimport, nodecl> end
+local function getenv(name: cstring): cstring <cimport, nodecl> end
+local function strcmp(left: cstring, right: cstring): cint <cimport, nodecl> end
+local function fflush(stream: pointer): cint <cimport, cinclude'<stdio.h>'> end
+local skip_snapshot: boolean
 local function get_float(bytes: Bytes): float32 <cimport'wire_read_float', nodecl> end
 local function put_float(bytes: Bytes, value: float32) <cimport'wire_write_float', nodecl> end
 local function malloc(size: csize): pointer <cimport, nodecl> end
@@ -42,6 +45,7 @@ local function free(mem: pointer) <cimport, nodecl> end
 local function memcpy(dst: pointer, src: pointer, size: csize): pointer <cimport, nodecl> end
 local function sqrtf(n: float32): float32 <cimport, nodecl> end
 local function isfinite(n: float32): boolean <cimport, nodecl> end
+local function warm_session(p: pointer) <cimport, nodecl> end
 local function first_set_bit(bits: uint32): cint <cimport, nodecl> end
 local function cos(n: float64): float64 <cimport, nodecl> end
 local function sin(n: float64): float64 <cimport, nodecl> end
@@ -49,14 +53,15 @@ local function exit(code: cint) <cimport, nodecl> end
 
 local chat = require 'chat'
 local CAPACITY <comptime> = 65536
-local GAME_CELL_SIZE <comptime> = 32
-local CELL_SIZE <comptime> = 2 * GAME_CELL_SIZE
-local SUBDIVISIONS <comptime> = 4
-local SUBCELL_SIZE <comptime> = CELL_SIZE // SUBDIVISIONS
-local SUBCELLS <comptime> = SUBDIVISIONS * SUBDIVISIONS
-local GAME_GRID <comptime> = 10000 // GAME_CELL_SIZE + 1
+local CELL_SIZE <comptime> = 32
+-- A sparse strip has one bucket per game cell. Crowded strips get
+-- eight narrow x buckets per cell so more of a circle copies as a run.
+local FINE_BITS <comptime> = 3
+local DENSE_ROW <comptime> = 192
 local GRID <comptime> = 10000 // CELL_SIZE + 1
-local REL_QUEUE <comptime> = 64
+-- A newcomer can need more than 64 chunks of names at a busy landing.
+-- Only the eight inline slots live in every session. Grow on demand.
+local REL_QUEUE <comptime> = 128
 local REORDER <comptime> = 32
 local TICK_NS <comptime> = 50000000
 local STATE_STRIDE <comptime> = 21 + 9 + 105*13
@@ -86,7 +91,7 @@ local Player = @record{
   popped: boolean, hit: boolean, last_pop: uint32, last_hit: uint32,
   aimed: boolean, aim_id: uint32, aim_tick: uint32, name: [16]uint8, name_len: cint
 }
-local WireSegment: type <cimport, nodecl> = @record{size: cint, bytes: Bytes}
+local WireSegment: type <cimport, nodecl> = @record{size: cint, bytes: Bytes, shared: Bytes}
 local Segment = @WireSegment
 local function net_segments(port: cint, rows: cint, pending: uint32): *[0]Segment <cimport, nodecl> end
 local function net_send_snapshot(port: cint, peer: uint64, parts: *Segment, count: cint) <cimport, nodecl> end
@@ -98,6 +103,9 @@ local chat_limits: [CAPACITY]ChatLimit
 local chat_inbox: [256]ChatMessage
 local chat_count: cint
 local players: [CAPACITY]Player
+-- INFO is immutable until a slot is reused. Its first byte holds the length
+-- (the longest possible frame is 24 bytes including the u16 length).
+local introductions: [CAPACITY][24]uint8
 local active: [CAPACITY]cint
 local active_count: cint
 local free_slots: [CAPACITY]cint
@@ -115,41 +123,53 @@ local retired_count: [5]cint
 local retired_next: [5][CAPACITY]cint
 local retired_head: [5][40*40]cint
 local ordered_ids: [CAPACITY]uint32
-local Coordinates = @record{x: [CAPACITY]float32, y: [CAPACITY]float32}
+-- The last SIMD load of a strip can cross its end by up to seven elements.
+-- The mask drops those lanes. Keep padding on both arrays even when full.
+local Coordinates = @record{x: [CAPACITY+7]float32, y: [CAPACITY+7]float32}
 local ordered_now: Coordinates
 local ordered_previous: Coordinates
-local cell_start: [GRID * GRID + 1]cint
-local Bounds = @record{x0: float32, x1: float32, y0: float32, y1: float32}
-local occupied: [GRID * GRID]Bounds
-local previous_occupied: [GRID * GRID]Bounds
--- The prefix index maps any horizontal interval to its nonempty cells.
--- Each run carries the row range and the bounds needed by both visibility passes.
-local CellRun = @record{first: cint, stop: cint, bin: cint, bounds: Bounds, previous_bounds: Bounds}
-local run_start: [GRID * GRID + 1]cint
-local cell_runs: [CAPACITY]CellRun
-local subcell_end: [GRID * GRID * SUBCELLS]cint
-local player_subcell: [CAPACITY]cint
+local Strip = @record{base: cint, shift: cint}
+local strips: [GRID]Strip
+local strip_count: [GRID]cint
+local cell_start: [(GRID * GRID << FINE_BITS) + 1]cint
+local bucket: [CAPACITY]cint
 local active_order: [CAPACITY]cint
-local fresh_head: [GRID * GRID]cint
+local fresh_head: [GRID]cint
 local fresh_next: [CAPACITY]cint
-local fresh_bins: [CAPACITY]cint
-local fresh_bins_count: cint
 local peer_head: [CAPACITY]cint
 local peer_next: [CAPACITY]cint
 -- Every thirteenth byte stays zero for the game-defined flags.
-local ordered_rows: [CAPACITY*13]uint8
+-- The gatherer may read three bytes beyond the final 13-byte record.
+local ordered_rows: [CAPACITY*13 + 3]uint8
 local order_index: [CAPACITY]cint
-local port_head: [16]cint
-local port_next: [CAPACITY]cint
-local sorted_ports: [CAPACITY]uint8
+-- Stable groups bound how far walking can move a recipient through the
+-- transmit queue. The high bits of the group key select one of 16 ports.
+local SEND_GROUPS <comptime> = 16
+local send_group: [CAPACITY]uint8
+local next_seat: [16]uint8
+-- The ranges partition a single list. Even if every guest connects to
+-- the same socket, their combined size cannot exceed CAPACITY.
+local port_slots: [CAPACITY]uint16
+local port_start: [17]cint
+local TURN_SIZE <comptime> = 128
 -- Each dispatch worker owns its own stamps and UDP segmentation scratch.
-local RowSpan: type <cimport, nodecl> = @record{start: cint, selection: uint32}
-local RowCursor: type <cimport, nodecl> = @record{index: cint, skip: cint, rest: uint32}
-local function write_spans(dst: Bytes, rows: Bytes, spans: *RowSpan, cursor: *RowCursor, needed: cint) <cimport, nodecl> end
-local function __builtin_popcount(bits: uint32): cint <cimport, nodecl> end
+local RowSpan: type <cimport, nodecl> = @record{start: cint, count: cint}
+local RowCursor: type <cimport, nodecl> = @record{index: cint, skip: cint, edge: cint}
+local function take_blocks(spans: *RowSpan, count: cint, blocks: *cint, limit: cint): cint <cimport, nodecl> end
+local function net_can_share(): cint <cimport, nodecl> end
+local share_rows: boolean
+local function write_spans(dst: Bytes, rows: Bytes, spans: *RowSpan, edges: *uint16, edge_count: cint, cursor: *RowCursor, needed: cint) <cimport, nodecl> end
+local function prepare_edges() <cimport, nodecl> end
+local function append_eight(out: *uint16, start: cuint, mask: cuint) <cimport, nodecl> end
+local function expand_mask(out: *uint16, start: cint, mask: uint32): cint <cimport, nodecl> end
+local SHORT <comptime> = 4
 local Fanout = @record{
   known: [CAPACITY//64]uint64, touched: [CAPACITY//64]uint16, touched_count: cint,
-  spans: [CAPACITY]RowSpan, span_count: cint, row_count: cint,
+  blocks: [CAPACITY//105]cint, large: boolean,
+  -- Every subject belongs to one span or edge. Spans have at least
+  -- SHORT+1 records. The last partial edge vector can overstore seven lanes.
+  spans: [CAPACITY//(SHORT+1)]RowSpan, span_count: cint, row_count: cint,
+  edges: [CAPACITY+7]uint16, edge_count: cint,
   departed: [256]uint32, departure_count: cint, packets: *[0]Segment, discard: Segment, discard_bytes: [1400]uint8,
   packet_count: cint, stride: cint, overflow: boolean
 }
@@ -159,7 +179,6 @@ local hotspot_rng = world_seed()
 local use_rng: uint64 = net_now()
 local casino_rng: uint64 = net_now() ~ 0xA341316C_u64
 local joins: uint32
-local next_survey_phase: [16]uint8
 local supper_chairs: uint32
 local last_winner: [16]uint8
 local last_winner_n: uint8
@@ -223,16 +242,17 @@ end
 
 -- Main-thread ingress and per-port replication occupy different phases.
 -- Short replies and full reliable chunks return to separate pools on their port.
-local spare_chunks: [16][2][256]*Chunk
-local spare_count: [16][2]cint
+local SPARES <comptime> = 2048
+local ChunkPool = @record{count: cint, chunks: [SPARES]*Chunk}
+local spares: [16][2]ChunkPool
 local function take_chunk(port: cint, needed: cint): *Chunk
   local pool: cint = 0
   local capacity: cint = SMALL_CHUNK
   if needed > SMALL_CHUNK then pool, capacity = 1, REL_MAX end
-  local n = spare_count[port][pool]
-  if n ~= 0 then
-    spare_count[port][pool] = n-1
-    return spare_chunks[port][pool][n-1]
+  local spare = &spares[port][pool]
+  if spare.count ~= 0 then
+    spare.count = spare.count-1
+    return spare.chunks[spare.count]
   end
   local chunk = (@*Chunk)(malloc(#Chunk+csize(capacity)))
   if chunk ~= nilptr then chunk.capacity = capacity end
@@ -243,9 +263,10 @@ local function return_chunk(port: cint, chunk: *Chunk)
   if chunk == nilptr then return end
   local pool: cint = 0
   if chunk.capacity > SMALL_CHUNK then pool = 1 end
-  local n = spare_count[port][pool]
-  if n == 256 then free(chunk); return end
-  spare_chunks[port][pool][n], spare_count[port][pool] = chunk, n+1
+  local spare = &spares[port][pool]
+  if spare.count == SPARES then free(chunk); return end
+  spare.chunks[spare.count] = chunk
+  spare.count = spare.count+1
 end
 
 -- Most sessions need only the inline window. Preserve sequence numbers
@@ -284,11 +305,11 @@ local function commit_reliable(p: *Player)
   p.staged_size = 0
 end
 
-local function queue(p: *Player, op: uint8, payload: cint): Bytes
-  if p.staged_size + payload + 3 > REL_MAX then commit_reliable(p) end
+local function reserve_frame(p: *Player, size: cint): Bytes
+  if p.staged_size + size > REL_MAX then commit_reliable(p) end
   if p.closing then return nilptr end
   -- Promote a short staging buffer without splitting its numbered message.
-  local needed = p.staged_size + payload + 3
+  local needed = p.staged_size + size
   local chunk = p.storage.staged
   if chunk == nilptr or needed > chunk.capacity then
     local next = take_chunk(p.port, needed)
@@ -300,8 +321,14 @@ local function queue(p: *Player, op: uint8, payload: cint): Bytes
     p.storage.staged, chunk = next, next
   end
   local out = Bytes(&chunk.bytes[p.staged_size])
-  frame(out, op, payload)
   p.staged_size = needed
+  return out
+end
+
+local function queue(p: *Player, op: uint8, payload: cint): Bytes
+  local out = reserve_frame(p, payload+3)
+  if out == nilptr then return nilptr end
+  frame(out, op, payload)
   return Bytes(&out[3])
 end
 
@@ -777,20 +804,11 @@ local function cell(x: float32): cint
   return cint(x * (1.0_f32 / CELL_SIZE))
 end
 
-local function game_cell(x: float32): cint
-  return cint(x * (1.0_f32 / GAME_CELL_SIZE))
-end
-
--- Chat admission and nearest-player tie ordering use 32-unit cells. Each
--- occupies four consecutive subcells, including at the edge of the map.
+-- One prefix lookup translates a strip of cells to consecutive wire rows.
 local function game_cell_range(x: cint, y: cint): (cint, cint)
-  local bin = (y // 2) * GRID + x // 2
-  local first, stop = cell_start[bin], cell_start[bin+1]
-  if first == stop then return first, stop end
-  local quadrant = (y % 2) * 2 + x % 2
-  local start = bin * SUBCELLS + quadrant * 4
-  if quadrant < 3 then stop = subcell_end[start+4] end
-  return subcell_end[start], stop
+  local strip = &strips[y]
+  local bin = strip.base + (x << strip.shift)
+  return cell_start[bin], cell_start[bin+(1 << strip.shift)]
 end
 
 -- Consult the spatial index for an ordinary USE. The sparse list owned by
@@ -798,13 +816,13 @@ end
 local function nearest_guest(p: *Player): uint32
   local best: float32 = 150*150
   local target: uint32 = 0
-  local cx, cy = game_cell(p.x), game_cell(p.y)
+  local cx, cy = cell(p.x), cell(p.y)
   -- Search the current cell first. Most crowded-floor queries finish there.
-  for ring: cint = 0, (150 + GAME_CELL_SIZE - 1) // GAME_CELL_SIZE do
+  for ring: cint = 0, (150 + CELL_SIZE - 1) // CELL_SIZE do
     for y: cint = cy-ring, cy+ring do
-      if y < 0 or y >= GAME_GRID then continue end
+      if y < 0 or y >= GRID then continue end
       for x: cint = cx-ring, cx+ring do
-        if x < 0 or x >= GAME_GRID or (x > cx-ring and x < cx+ring and y > cy-ring and y < cy+ring) then continue end
+        if x < 0 or x >= GRID or (x > cx-ring and x < cx+ring and y > cy-ring and y < cy+ring) then continue end
         local first, stop = game_cell_range(x, y)
         local winner_order: cint = -1
         for i: cint = first, stop-1 do
@@ -823,8 +841,8 @@ local function nearest_guest(p: *Player): uint32
         end
       end
     end
-    local x0, x1 = p.x-(cx-ring)*GAME_CELL_SIZE, (cx+ring+1)*GAME_CELL_SIZE-p.x
-    local y0, y1 = p.y-(cy-ring)*GAME_CELL_SIZE, (cy+ring+1)*GAME_CELL_SIZE-p.y
+    local x0, x1 = p.x-(cx-ring)*CELL_SIZE, (cx+ring+1)*CELL_SIZE-p.x
+    local y0, y1 = p.y-(cy-ring)*CELL_SIZE, (cy+ring+1)*CELL_SIZE-p.y
     if x0*x0 >= best and x1*x1 >= best and y0*y0 >= best and y1*y1 >= best then break end
   end
   return target
@@ -869,11 +887,19 @@ local function join(p: *Player, name: Bytes, size: cint)
   end
   p.name_len = length
   p.joined = true
+  local slot = cint(p.id % CAPACITY)
+  local intro = Bytes(&introductions[slot][0])
+  frame(intro, 0x84, 5 + length)
+  write_le(Bytes(&intro[3]), p.id, 4)
+  intro[7] = uint8(length)
+  memcpy(&intro[8], &p.name[0], csize(length))
   p.born = tick
-  -- IDs allocated together often share an ingress port. Spread that port's
-  -- wider surveys across four ticks and keep each guest's phase for the session.
-  p.survey_phase = (next_survey_phase[p.port] + p.port) % 4
-  next_survey_phase[p.port] = (next_survey_phase[p.port] + 1) % 4
+  -- Assign four consecutive guests on this port to the same group,
+  -- one for each survey phase. Keep both choices for the session.
+  local seat = next_seat[p.port]
+  p.survey_phase = (seat + p.port) % 4
+  send_group[slot] = uint8(p.port * SEND_GROUPS + seat // 4)
+  next_seat[p.port] = (seat + 1) % (4 * SEND_GROUPS)
   if joins % 12 == 0 then salon_x, salon_y = game.boarding_desk(draw(&use_rng)) end
   joins = joins + 1
   p.x, p.y = game.spawn_axis(salon_x, draw(&use_rng)), game.spawn_axis(salon_y, draw(&use_rng))
@@ -1141,26 +1167,21 @@ local function remove_player(slot: cint)
   free_count = free_count + 1
 end
 
-local function expand_bounds(box: *Bounds, x: float32, y: float32)
-  if x < box.x0 then box.x0 = x end
-  if x > box.x1 then box.x1 = x end
-  if y < box.y0 then box.y0 = y end
-  if y > box.y1 then box.y1 = y end
-end
-
 local function move_and_index()
   history_index = (history_index+1)%5
   if retired_count[history_index] > 0 then
     for i:cint=0,40*40-1 do retired_head[history_index][i]=0 end
     retired_count[history_index]=0
   end
-  for port: cint = 0, 15 do port_head[port] = -1 end
-  if active_count == 0 then return end
+  if active_count == 0 then
+    for port: cint = 0, 16 do port_start[port] = 0 end
+    return
+  end
+  local cursor: [16 * SEND_GROUPS]cint
   local previous = &history[(history_index+1)%5] -- four ticks behind this sample
-  for i: cint = 0, fresh_bins_count-1 do fresh_head[fresh_bins[i]] = 0 end
-  fresh_bins_count = 0
-  for bin: cint = 0, GRID * GRID - 1 do cell_start[bin] = 0 end
-  for k: cint = 0, GRID * GRID * SUBCELLS - 1 do subcell_end[k] = 0 end
+  for y: cint = 0, GRID-1 do
+    fresh_head[y], strip_count[y] = 0, 0
+  end
   local i: cint = 0
   while i < active_count do
     local slot = active[i]
@@ -1179,66 +1200,51 @@ local function move_and_index()
         elseif p.dy ~= 0 and casino_layer_allowed(p.x, ty, p.layer) ~= 0 then
           p.y = ty
         end
-        local bin = cell(p.y) * GRID + cell(p.x)
+        local y = cell(p.y)
         points[slot] = (@Point){id=p.id, x=p.x, y=p.y}
         history[history_index][slot] = points[slot]
-        local sx = cint(p.x * (1.0_f32 / SUBCELL_SIZE)) % SUBDIVISIONS
-        local sy = cint(p.y * (1.0_f32 / SUBCELL_SIZE)) % SUBDIVISIONS
-        -- Keep each 32-unit gameplay cell contiguous within its enclosing cell.
-        local quadrant = (sy // 2) * 2 + sx // 2
-        local subcell = bin * SUBCELLS + quadrant * 4 + (sy % 2) * 2 + sx % 2
+        local group = send_group[slot]
+        cursor[group] = cursor[group] + 1
         active_order[slot] = i
-        player_subcell[slot] = subcell
-        subcell_end[subcell] = subcell_end[subcell] + 1
-
-        -- Arrivals are announced through fresh_head. Their current coordinates
-        -- keep the old bounding box conservative alongside returning players.
-        local old = &previous[slot]
-        local ox, oy = p.x, p.y
-        if old.id == p.id then ox, oy = old.x, old.y end
-        if cell_start[bin] == 0 then
-          occupied[bin] = (@Bounds){x0=p.x, x1=p.x, y0=p.y, y1=p.y}
-          previous_occupied[bin] = (@Bounds){x0=ox, x1=ox, y0=oy, y1=oy}
-        else
-          expand_bounds(&occupied[bin], p.x, p.y)
-          expand_bounds(&previous_occupied[bin], ox, oy)
-        end
-        cell_start[bin] = cell_start[bin] + 1
+        strip_count[y] = strip_count[y] + 1
         if tick - p.born < 4 then
-          if fresh_head[bin] == 0 then
-            fresh_bins[fresh_bins_count] = bin
-            fresh_bins_count = fresh_bins_count+1
-          end
-          fresh_next[slot], fresh_head[bin] = fresh_head[bin], slot + 1
+          fresh_next[slot], fresh_head[y] = fresh_head[y], slot + 1
         end
       end
       i = i + 1
     end
   end
-  -- Within each cell, adjacent 16-unit subcells give edge selections longer
-  -- contiguous wire runs. Keep the coarse ranges for queries and chat.
-  local total, runs: cint = 0, 0
-  for bin: cint = 0, GRID * GRID - 1 do
-    local count = cell_start[bin]
-    run_start[bin], cell_start[bin] = runs, total
-    if count > 0 then
-      cell_runs[runs] = (@CellRun){first=total, stop=total+count, bin=bin,
-                                   bounds=occupied[bin], previous_bounds=previous_occupied[bin]}
-      runs = runs + 1
-      for k: cint = bin * SUBCELLS, (bin + 1) * SUBCELLS - 1 do
-        total = total + subcell_end[k]
-        subcell_end[k] = total
-      end
+  -- Counting sort, using the tight index only where there is a crowd.
+  -- The prefix at the next strip's base is also the end of this one.
+  local bins: cint = 0
+  for y: cint = 0, GRID-1 do
+    local shift: cint = 0
+    if strip_count[y] >= DENSE_ROW then shift = FINE_BITS end
+    strips[y] = (@Strip){base=bins, shift=shift}
+    bins = bins + (GRID << shift)
+  end
+  for j: cint = 0, bins do cell_start[j] = 0 end
+  for j: cint = 0, active_count-1 do
+    local slot = active[j]
+    local q = &points[slot]
+    if q.id ~= 0 then
+      local strip = &strips[cell(q.y)]
+      local bin = strip.base + (cint(q.x) >> (5-strip.shift))
+      bucket[slot] = bin
+      cell_start[bin] = cell_start[bin]+1
     end
   end
-  cell_start[GRID*GRID] = total
-  run_start[GRID*GRID] = runs
+  local total: cint = 0
+  for j: cint = 0, bins do
+    total = total + cell_start[j]
+    cell_start[j] = total
+  end
   for j: cint = active_count-1, 0, -1 do
     local slot = active[j]
     if points[slot].id ~= 0 then
-      local subcell = player_subcell[slot]
-      local index = subcell_end[subcell]-1
-      subcell_end[subcell] = index
+      local bin = bucket[slot]
+      local index = cell_start[bin]-1
+      cell_start[bin] = index
       order_index[slot] = index
       ordered_ids[index] = points[slot].id
       ordered_now.x[index], ordered_now.y[index] = points[slot].x, points[slot].y
@@ -1249,18 +1255,30 @@ local function move_and_index()
         -- A new generation has no previous membership anywhere on the map.
         ordered_previous.x[index], ordered_previous.y[index] = -10000, -10000
       end
-      sorted_ports[index] = uint8(players[slot].port)
       local row = Bytes(&ordered_rows[13*index])
       write_le(row, points[slot].id, 4)
       put_float(Bytes(&row[4]), points[slot].x)
       put_float(Bytes(&row[8]), points[slot].y)
     end
   end
-  -- Walk recipients in spatial order so nearby viewers reuse the same cell rows.
-  for index:cint=0,total-1 do
-    local slot = cint(ordered_ids[index] % CAPACITY)
-    local port = sorted_ports[index]
-    port_next[slot], port_head[port] = port_head[port], slot
+  -- A single prefix sum gives the ranges of both ports and groups.
+  -- Preserve spatial order within a group to reuse the same source rows.
+  local pos: cint = 0
+  for port: cint = 0, 15 do
+    port_start[port] = pos
+    for i: cint = 0, SEND_GROUPS - 1 do
+      local group = port * SEND_GROUPS + i
+      local n = cursor[group]
+      cursor[group] = pos
+      pos = pos + n
+    end
+  end
+  port_start[16] = pos
+  for index: cint = 0, total-1 do
+    local slot = ordered_ids[index] % CAPACITY
+    local group = send_group[slot]
+    port_slots[cursor[group]] = uint16(slot)
+    cursor[group] = cursor[group]+1
   end
 end
 
@@ -1300,8 +1318,8 @@ local function dispatch_chat()
         if q ~= nilptr and q.table_slot == msg.seat then chat_to(q,p,msg) end
       end
     elseif on_promenade(p) then
-      local x0, x1 = game_cell(clamp(p.x-150)), game_cell(clamp(p.x+150))
-      local y0, y1 = game_cell(clamp(p.y-150)), game_cell(clamp(p.y+150))
+      local x0, x1 = cell(clamp(p.x-150)), cell(clamp(p.x+150))
+      local y0, y1 = cell(clamp(p.y-150)), cell(clamp(p.y+150))
       local visits: cint = 0
       for y: cint = y0, y1 do
         for x: cint = x0, x1 do
@@ -1350,12 +1368,11 @@ local function reserve_visible(p: *Player, n: cint): boolean
   return true
 end
 
-local function info(p: *Player, q: *Player)
-  local b = queue(p, 0x84, 5 + q.name_len)
-  if b == nilptr then return end
-  write_le(b, q.id, 4)
-  b[4] = uint8(q.name_len)
-  memcpy(Bytes(&b[5]), Bytes(&q.name[0]), csize(q.name_len))
+local function info(p: *Player, slot: cint)
+  local intro = &introductions[slot]
+  local size: cint = 2 + intro[0]
+  local b = reserve_frame(p, size)
+  if b ~= nilptr then memcpy(b, &intro[0], csize(size)) end
 end
 
 local function distance2(p: *Player, q: *Point): float32
@@ -1363,20 +1380,27 @@ local function distance2(p: *Player, q: *Point): float32
   return dx * dx + dy * dy
 end
 
--- Save a run or a sparse mask until INFO is committed. Each span selects at
--- least one distinct subject, so CAPACITY spans cover the largest possible view.
+-- Commit INFO before sending positions. Keep the long interior runs
+-- intact for sharing, with small fragments gathered together at the front.
 local function append_rows(w: *Fanout, first: cint, stop: cint)
   if first >= stop then return end
   local n = stop-first
   w.row_count = w.row_count + n
+  if n <= SHORT then
+    append_eight(&w.edges[w.edge_count], cuint(first), 255)
+    w.edge_count = w.edge_count + n
+    return
+  end
+  if n >= 105 then w.large = true end
   if w.span_count > 0 then
     local last = &w.spans[w.span_count-1]
-    if last.start >= 0 and last.start+cint(last.selection) == first then
-      last.selection = last.selection + uint32(n)
+    if last.start+last.count == first then
+      if last.count + n >= 105 then w.large = true end
+      last.count = last.count + n
       return
     end
   end
-  w.spans[w.span_count] = (@RowSpan){start=first, selection=uint32(n)}
+  w.spans[w.span_count] = (@RowSpan){start=first, count=n}
   w.span_count = w.span_count + 1
 end
 
@@ -1396,22 +1420,10 @@ local function append_mask(w: *Fanout, base: cint, bits: uint32)
   if (bits & carry) == 0 then
     append_rows(w, base+first, base+first_set_bit(carry))
   else
-    w.spans[w.span_count] = (@RowSpan){start=~base, selection=bits}
-    w.span_count = w.span_count + 1
-    w.row_count = w.row_count + __builtin_popcount(bits)
+    local n = expand_mask(&w.edges[w.edge_count], base, bits)
+    w.edge_count = w.edge_count + n
+    w.row_count = w.row_count + n
   end
-end
-
--- Bound only the occupied portion of a cell. This lets a tight group at
--- the edge of a survey use the same bulk copy as a whole interior cell.
-local function axis_bounds(v: float32, low: float32, high: float32): (float32, float32)
-  local l, h = low-v, v-high
-  local near = l
-  if h > near then near = h end
-  if near < 0 then near = 0 end
-  local far = -l
-  if -h > far then far = -h end
-  return near*near, far*far
 end
 
 -- Each viewer only needs the freshly announced sessions still alive at this
@@ -1447,18 +1459,12 @@ end
 
 -- Both coordinate samples are in today's wire order. A passenger entering
 -- or leaving the survey changes exactly one bit, even across a cell boundary.
-local function survey_dense(w: *Fanout, p: *Player, center: *Point, first: cint, stop: cint, own: cint,
-                            full: boolean, possible: boolean, old_full: boolean, old_possible: boolean)
+local function crossing(w: *Fanout, p: *Player, center: *Point, first: cint, stop: cint, own: cint)
   for base: cint = first, stop-1, 32 do
     local count = stop-base
     if count > 32 then count = 32 end
-    local all = 0xffffffff_u32 >> (32-count)
-    local now: uint32 = 0
-    local old: uint32 = 0
-    if full then now = all
-    elseif possible then now = visibility.mask(&ordered_now.x[base], &ordered_now.y[base], count, p.x, p.y, 150) end
-    if old_full then old = all
-    elseif old_possible then old = visibility.mask(&ordered_previous.x[base], &ordered_previous.y[base], count, center.x, center.y, 150) end
+    local now = visibility.mask(&ordered_now.x[base], &ordered_now.y[base], count, p.x, p.y, 150)
+    local old = visibility.mask(&ordered_previous.x[base], &ordered_previous.y[base], count, center.x, center.y, 150)
     if own >= base and own < base+count then
       local others = ~(1_u32 << (own-base))
       now, old = now & others, old & others
@@ -1468,13 +1474,34 @@ local function survey_dense(w: *Fanout, p: *Player, center: *Point, first: cint,
     while entered ~= 0 do
       local id = ordered_ids[base+first_set_bit(entered)]
       local slot = id % CAPACITY
-      if not was_announced(w, slot) then info(p, &players[slot]) end
+      if not was_announced(w, slot) then info(p, slot) end
       entered = entered & (entered-1)
     end
     local left = old & ~now
     while left ~= 0 do
       queue_departure(w, p, ordered_ids[base+first_set_bit(left)])
       left = left & (left-1)
+    end
+  end
+end
+
+-- Inside a complete run only the OLD sample can change a membership.
+-- Outside today's possible extent it can only produce a departure.
+local function history_edge(w: *Fanout, p: *Player, center: *Point, first: cint, stop: cint, inside: boolean)
+  for base: cint = first, stop-1, 32 do
+    local count = stop-base
+    if count > 32 then count = 32 end
+    local changed = visibility.mask(&ordered_previous.x[base], &ordered_previous.y[base], count, center.x, center.y, 150)
+    if inside then changed = (~changed) & (0xffffffff_u32 >> (32-count)) end
+    while changed ~= 0 do
+      local id = ordered_ids[base+first_set_bit(changed)]
+      if inside then
+        local slot = id%CAPACITY
+        if not was_announced(w, slot) then info(p, slot) end
+      else
+        queue_departure(w, p, id)
+      end
+      changed = changed & (changed-1)
     end
   end
 end
@@ -1516,87 +1543,124 @@ local function previous_members(w: *Fanout, p: *Player, previous: *[CAPACITY]Poi
   end
 end
 
+-- For a horizontal strip, return the largest possible and smallest
+-- guaranteed half-widths of the circle. Round outwards for f32 boundaries.
+local function chord(cy: float32, y: cint, radius: float32, travel: float32): (float32, float32)
+  local dy = cy - float32(y*CELL_SIZE + CELL_SIZE//2)
+  if dy < 0 then dy = -dy end
+  local near, far = dy-CELL_SIZE//2, dy+CELL_SIZE//2
+  if near < 0 then near = 0 end
+  local outer, inner = radius+travel+0.02_f32, radius-travel-0.02_f32
+  local possible, full: float32 = 0, 0
+  if near < outer then possible = sqrtf(outer*outer-near*near) end
+  if far < inner then full = sqrtf(inner*inner-far*far) end
+  return possible, full
+end
+
+local function fine(x: float32): cint
+  return cint(clamp(x) * (float32(1 << FINE_BITS)/CELL_SIZE))
+end
+
 local function survey(w: *Fanout, p: *Player)
-  local first_view = p.born == tick
   local own_slot = cint(p.id % CAPACITY)
   local age: cint = 0
-  if not first_view then age = cint(tick-p.survey_tick) end
+  if p.born ~= tick then age = cint(tick-p.survey_tick) end
   local previous = &history[(history_index+5-age)%5]
   local center = &previous[own_slot]
   previous_members(w, p, previous, center, age)
-  -- A subject can move at most five units per tick, or ten relative to its
-  -- viewer. The extra unit covers cumulative f32 rounding at the map edges.
-  local reach: float32 = 151+10*age
-
-  local safe: float32 = 149-5*age
-  local possible: float32 = 151+5*age
-  local safe2, possible2 = safe*safe, possible*possible
-  -- For a full four-tick survey the bounds use the actual old coordinates
-  -- of the subjects in each current cell. Other ages use the movement bound.
-  if age == 4 then safe2, possible2 = 150*150, 150*150 end
   local own = order_index[own_slot]
-  local x0, x1 = cell(clamp(p.x-reach)), cell(clamp(p.x+reach))
-  for y: cint = cell(clamp(p.y-reach)), cell(clamp(p.y+reach)) do
-    local row = y*GRID
-    for k: cint = run_start[row+x0], run_start[row+x1+1]-1 do
-      local group = &cell_runs[k]
-      local bin, first, stop = group.bin, group.first, group.stop
-      local box = &group.bounds
-      local xlo, xhi = axis_bounds(p.x,box.x0,box.x1)
-      local ylo, yhi = axis_bounds(p.y,box.y0,box.y1)
-      if xlo+ylo > reach*reach then continue end
-      local old_box = box
-      if age == 4 then old_box = &group.previous_bounds end
-      local pxlo, pxhi = axis_bounds(center.x,old_box.x0,old_box.x1)
-      local pylo, pyhi = axis_bounds(center.y,old_box.y0,old_box.y1)
-      if xlo+ylo > 150*150 and (first_view or pxlo+pylo > possible2) then continue end
-      -- Everyone in this cell fits inside both survey circles even after
-      -- travel. Copy all rows and inspect only subjects born between surveys.
-      if not first_view and xhi+yhi <= 150*150 and pxhi+pyhi <= safe2 then
-        append_except_self(w, first, stop, own)
-        local link = fresh_head[bin]
-        while link ~= 0 do
-          local slot = link-1
-          local q = &points[slot]
-          if tick-players[slot].born < uint32(age) and slot ~= own_slot and
-             not was_announced(w, slot) then info(p, &players[slot]) end
-          link = fresh_next[slot]
-        end
-        continue
-      end
-      -- Decide membership once for entire interior/exterior cells. Only
-      -- the perimeter and cells with arrivals need subject history lookups.
-      local previously_full = not first_view and pxhi+pyhi <= safe2 and fresh_head[bin] == 0
-      local previously_possible = not first_view and pxlo+pylo <= possible2
-      if age == 4 and stop-first >= 8 then
-        survey_dense(w, p, center, first, stop, own, xhi+yhi <= 150*150, xlo+ylo <= 150*150,
-                     previously_full, previously_possible)
-        continue
-      end
+
+  if age < 4 then
+    -- A new passenger can have one short survey before joining the
+    -- four-tick rotation. Only that survey needs arbitrary history.
+    local reach: float32 = 151+10*age
+    local x0, x1 = cell(clamp(p.x-reach)), cell(clamp(p.x+reach))+1
+    for y: cint = cell(clamp(p.y-reach)), cell(clamp(p.y+reach)) do
+      local strip = &strips[y]
+      local first = cell_start[strip.base + (x0 << strip.shift)]
+      local stop = cell_start[strip.base + (x1 << strip.shift)]
       local run = first
       for i: cint = first, stop-1 do
         local id = ordered_ids[i]
         local slot = cint(id % CAPACITY)
-        local inside = visibility.band(ordered_now.x[i]-p.x, ordered_now.y[i]-p.y) >= 2
-        local show = false
-        if i ~= own then
-          local marked = was_announced(w, slot)
-          local old_core = previously_full or (previously_possible and inside_previous_radius(previous, center, id))
-          if inside then
-            show = true
-            if not (marked or old_core) then info(p, &players[slot]) end
-          elseif old_core then queue_departure(w, p, id) end
-        end
-        if not show then
+        local dx, dy = ordered_now.x[i]-p.x, ordered_now.y[i]-p.y
+        local show = i ~= own and dx*dx+dy*dy <= 150*150
+        local old = age ~= 0 and i ~= own and inside_previous_radius(previous, center, id)
+        if show then
+          if not old and not was_announced(w, slot) then info(p, slot) end
+        else
+          if old then queue_departure(w, p, id) end
           append_rows(w, run, i)
           run = i+1
         end
       end
       append_rows(w, run, stop)
     end
+  else
+    -- Each passenger can move at most 20 units in four ticks. The
+    -- 171-unit box about the old center covers both views with slack.
+    local x0, x1 = cell(clamp(center.x-171)), cell(clamp(center.x+171))+1
+    for y: cint = cell(clamp(center.y-171)), cell(clamp(center.y+171)) do
+      local strip = &strips[y]
+      local row = strip.base
+      if strip.shift == 0 then
+        local lo, hi = cell_start[row+x0], cell_start[row+x1]
+        if lo ~= hi then crossing(w, p, center, lo, hi, own) end
+        continue
+      end
+      local past, safe = chord(center.y,y,150,20)
+      local first = cell_start[row+fine(center.x-past)]
+      local stop = cell_start[row+fine(center.x+past)+1]
+      if first == stop then continue end
+      local outer, inner = chord(p.y,y,150,0)
+      if outer == 0 then
+        history_edge(w, p, center, first, stop, false)
+        continue
+      end
+      local low = cell_start[row+fine(p.x-outer)]
+      local high = cell_start[row+fine(p.x+outer)+1]
+      history_edge(w, p, center, first, low, false)
+      history_edge(w, p, center, high, stop, false)
+      local a, b = cell_start[row+fine(p.x-inner)+1], cell_start[row+fine(p.x+inner)]
+      if a >= b then
+        crossing(w, p, center, low, high, own)
+      else
+        crossing(w, p, center, low, a, own)
+        append_except_self(w, a, b, own)
+        local l = cell_start[row+fine(center.x-safe)+1]
+        local r = cell_start[row+fine(center.x+safe)]
+        if l < a then l = a end
+        if r > b then r = b end
+        if l >= r then
+          history_edge(w, p, center, a, b, true)
+        else
+          history_edge(w, p, center, a, l, true)
+          history_edge(w, p, center, r, b, true)
+          -- New arrivals have no history even in the common interior.
+          local link = fresh_head[y]
+          while link ~= 0 do
+            local slot = link-1
+            local index = order_index[slot]
+            if index >= l and index < r and not was_announced(w, slot) then info(p, slot) end
+            link = fresh_next[slot]
+          end
+        end
+        crossing(w, p, center, b, high, own)
+      end
+    end
   end
   leave(p, (@*[0]uint32)(&w.departed[0]), w.departure_count)
   p.visible_size, p.survey_tick = 0, tick
+end
+
+local function near_edge(w: *Fanout, p: *Player, first: cint, stop: cint, own: cint)
+  for base: cint = first, stop-1, 32 do
+    local count = stop-base
+    if count > 32 then count = 32 end
+    local bits = visibility.mask(&ordered_now.x[base], &ordered_now.y[base], count, p.x, p.y, 50)
+    if own >= base and own < base+count then bits = bits & ~(1_u32 << (own-base)) end
+    append_mask(w, base, bits)
+  end
 end
 
 local function nearby(w: *Fanout, p: *Player)
@@ -1608,48 +1672,43 @@ local function nearby(w: *Fanout, p: *Player)
     if points[slot].id == id then mark_announced(w, slot) end
   end
   local own = order_index[p.id % CAPACITY]
-  local x0, x1 = cell(clamp(p.x-50)), cell(clamp(p.x+50))
-  for y: cint = cell(clamp(p.y-50)), cell(clamp(p.y+50)) do
-    local row = y*GRID
-    for k: cint = run_start[row+x0], run_start[row+x1+1]-1 do
-      local group = &cell_runs[k]
-      local bin, first, stop = group.bin, group.first, group.stop
-      local box = &group.bounds
-      local xlo, xhi = axis_bounds(p.x,box.x0,box.x1)
-      local ylo, yhi = axis_bounds(p.y,box.y0,box.y1)
-      if xlo+ylo > 50*50 then continue end
-      if xhi+yhi <= 50*50 then
-        append_except_self(w, first, stop, own)
-      elseif stop-first >= 8 then
-        for base: cint = first, stop-1, 32 do
-          local count = stop-base
-          if count > 32 then count = 32 end
-          local bits = visibility.mask(&ordered_now.x[base], &ordered_now.y[base], count, p.x, p.y, 50)
-          if own >= base and own < base+count then bits = bits & ~(1_u32 << (own-base)) end
-          append_mask(w, base, bits)
-        end
+  -- An f32 subtraction can round a point just outside the search box
+  -- back onto the 50-unit circle. Only the exact mask decides inclusion.
+  local reach = 50.02_f32
+  local x0, x1 = cell(clamp(p.x-reach)), cell(clamp(p.x+reach))+1
+  for y: cint = cell(clamp(p.y-reach)), cell(clamp(p.y+reach)) do
+    local strip = &strips[y]
+    local row = strip.base
+    if strip.shift == 0 then
+      local first, stop = cell_start[row+x0], cell_start[row+x1]
+      if first == stop then continue end
+      near_edge(w, p, first, stop, own)
+    else
+      local outer, inner = chord(p.y,y,50,0)
+      local first = cell_start[row+fine(p.x-outer)]
+      local stop = cell_start[row+fine(p.x+outer)+1]
+      if first == stop then continue end
+      local a = cell_start[row+fine(p.x-inner)+1]
+      local b = cell_start[row+fine(p.x+inner)]
+      if a >= b then
+        near_edge(w, p, first, stop, own)
       else
-        local run = first
-        for i: cint = first, stop-1 do
-          local dx, dy = ordered_now.x[i]-p.x, ordered_now.y[i]-p.y
-          if i == own or dx*dx+dy*dy > 50*50 then
-            append_rows(w, run, i); run = i+1
-          end
-        end
-        append_rows(w, run, stop)
+        near_edge(w, p, first, a, own)
+        append_except_self(w, a, b, own)
+        near_edge(w, p, b, stop, own)
       end
-      local link = fresh_head[bin]
-      while link ~= 0 do
-        local slot = link-1
-        local q = &points[slot]
-        if tick-players[slot].born < tick-p.survey_tick and
-            not was_announced(w, slot) and distance2(p, q) <= 50*50 then
-          if not reserve_visible(p, p.visible_size+1) then return end
-          info(p, &players[slot])
-          p.visible[p.visible_size] = q.id; p.visible_size = p.visible_size+1
-        end
-        link = fresh_next[slot]
+    end
+    local link = fresh_head[y]
+    while link ~= 0 do
+      local slot = link-1
+      local q = &points[slot]
+      if tick-players[slot].born < tick-p.survey_tick and
+          not was_announced(w, slot) and distance2(p, q) <= 50*50 then
+        if not reserve_visible(p, p.visible_size+1) then return end
+        info(p, slot)
+        p.visible[p.visible_size] = q.id; p.visible_size = p.visible_size+1
       end
+      link = fresh_next[slot]
     end
   end
 end
@@ -1670,7 +1729,7 @@ local function open_segment(w: *Fanout): *Segment
     w.overflow = true
     s.bytes = Bytes(&w.discard_bytes[0])
   end
-  s.size = 21
+  s.size, s.shared = 21, nilptr
   s.bytes[19], s.bytes[20] = 0, 0
   return s
 end
@@ -1679,7 +1738,7 @@ local function emit_reliable(w: *Fanout, p: *Player): *Segment
   local s = open_segment(w)
   local nrel: uint16 = 0
   -- Budget retries after a stall. New reliable INFO always precedes the state
-  -- that refers to it. Every full 64-chunk queue fits in four retry budgets.
+  -- that refers to it. New chunks never spend the retransmission budget.
   local retry_budget: cint = 24*1024
   for seq: uint32 = p.acked, p.next_out - 1 do
     local chunk = p.storage.outgoing[seq & p.storage.out_mask]
@@ -1709,6 +1768,14 @@ local function emit_state(w: *Fanout, s: *Segment): (*Segment, Bytes)
   local cursor: RowCursor
   local tail: Bytes = nilptr
   local remaining = w.row_count
+  local shared, next_block: cint = 0, 0
+  if share_rows and w.large then
+    -- Keep enough records to finish a reliable prefix in-place. Every
+    -- subsequent complete STATE has a private header and 105 shared rows.
+    local prefix: cint = 0
+    if s.size > 21 and s.size+22 <= 1400 then prefix = (1400 - s.size - 9) // 13 end
+    shared = take_blocks(&w.spans[0], w.span_count, &w.blocks[0], (remaining-prefix)//105)
+  end
   while remaining > 0 do
     if s.size + 22 > 1400 then s = open_segment(w) end
     local count = (1400 - s.size - 9) // 13
@@ -1717,7 +1784,13 @@ local function emit_state(w: *Fanout, s: *Segment): (*Segment, Bytes)
     frame(header, 0x82, 6 + 13 * count)
     write_le(Bytes(&header[3]), tick, 4)
     write_le(Bytes(&header[7]), uint64(count), 2)
-    write_spans(&header[9], &ordered_rows[0], &w.spans[0], &cursor, count)
+    if next_block < shared and count == 105 then
+      s.shared = Bytes(&ordered_rows[13*w.blocks[next_block]])
+      next_block = next_block+1
+    else
+      write_spans(&header[9], &ordered_rows[0], &w.spans[0],
+                  &w.edges[0], w.edge_count, &cursor, count)
+    end
     s.size = s.size + 9 + 13 * count
     remaining = remaining - count
     tail = header
@@ -1808,35 +1881,64 @@ local function emit_snapshot(w: *Fanout, p: *Player)
   net_send_snapshot(p.port, p.peer, &w.packets[0], w.packet_count)
 end
 
--- Each port's recipients and transmit queue have exactly one writer per tick.
+-- Each port's recipients and transmit queue have exactly one writer at a time.
 -- The world grid, identity, position and name fields are read-only until the join.
-local function replicate_port(worker: cint, port: cint) <cattribute 'HELL_FANOUT_ATTRIBUTES'>
+local function replicate_port(worker: cint, port: cint, start: cint): cint <cattribute 'HELL_FANOUT_ATTRIBUTES'>
   local w = &fanout[worker]
-  local slot = port_head[port]
-  while slot >= 0 do
+  if start == 0 then start = port_start[port] end
+  local stop = port_start[port+1]
+  if stop > start + TURN_SIZE then stop = start + TURN_SIZE end
+  for index: cint = start, stop-1 do
+    if index+4 < stop then
+      -- Both arrays have the same slot. Fetch the reliable lane without
+      -- waiting for the Player cache line that holds its storage pointer.
+      local next_slot = port_slots[index+4]
+      warm_session(&players[next_slot])
+      warm_session(&session_storage[next_slot])
+    end
+    local slot = port_slots[index]
     local p = &players[slot]
     for i: cint = 0, w.touched_count-1 do w.known[w.touched[i]] = 0 end
     w.touched_count = 0
-    w.row_count, w.span_count = 0, 0
+    w.row_count, w.span_count, w.edge_count, w.large = 0, 0, 0, false
     if p.born == tick or (tick + p.survey_phase) % 4 == 0 then
       survey(w, p)
     else
       nearby(w, p)
     end
-    emit_snapshot(w, p)
-    slot = port_next[slot]
+    -- A skipped snapshot still advances the four-tick membership history.
+    -- Keep reliable events queued for the next send without marking them sent.
+    if skip_snapshot then commit_reliable(p) else emit_snapshot(w, p) end
   end
+  if stop < port_start[port+1] then return stop end
   net_flush_port(port)
+  return 0
 end
 
+prepare_edges()
 if casino_load_terrain() == 0 or net_open() ~= 0 then exit(1) end
+share_rows = net_can_share() ~= 0
 for i: cint = 0, CAPACITY - 1 do
   free_slots[i], available_matches[i], available_rings[i] = CAPACITY-1-i, CAPACITY-1-i, CAPACITY-1-i
 end
 match_free, ring_free = CAPACITY, CAPACITY
+-- Experimental only. The core requires a TICK_END for every player every tick.
+local option = getenv("TICK_END_SKIP")
+local allow_skip = option ~= nilptr and strcmp(option, "1") == 0
+if allow_skip then
+  print("Experimental TICK_END_SKIP enabled. Late ticks may omit snapshots.")
+  fflush(nilptr)
+end
 local deadline = net_now()
 while true do
   net_tick_start(deadline)
+  -- Shed at most one consecutive snapshot when a full tick behind.
+  -- Movement, actions, clock, joins and all other simulation work still run.
+  skip_snapshot = allow_skip and not skip_snapshot and active_count > 0 and net_now() >= deadline + TICK_NS
+  if skip_snapshot then
+    print("Skipped snapshot at tick", tick)
+    fflush(nilptr)
+  end
   if tick % 1200 == 0 then
     advance_hotspot()
     game.open_desks(hotspot_x, hotspot_y)
@@ -1847,15 +1949,14 @@ while true do
     end
   end
   local epoch = deadline // 30000000000_u64
+  -- Drain sockets in parallel, then apply commands in deterministic port
+  -- order. Every action still observes one shared ledger and spatial index.
+  net_collect(active_count)
   for port: cint = 0, 15 do
-    -- Bound ingress per socket so continuous traffic cannot starve simulation.
-    for batch: cint = 1, 4096//NET_RX_BATCH do
-      local n = net_read(port)
-      if n <= 0 then break end
-      for i: cint = 0, n - 1 do
-        on_packet(port, net_peer(i), net_bytes(i), net_size(i), epoch)
-      end
-      if n < NET_RX_BATCH then break end
+    local packets = net_input(port)
+    for i: cint = 0, net_received(port) - 1 do
+      local msg = &packets[i]
+      on_packet(port, msg.peer, msg.bytes, msg.size, epoch)
     end
   end
   service_tables()

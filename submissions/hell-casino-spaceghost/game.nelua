@@ -5,7 +5,10 @@ local game = @record{}
 -- Boarding parties visit each available reception desk once per round.
 local DESK_SPACING: cint <comptime> = 400
 local DESKS_ACROSS: cint <comptime> = 10000 // DESK_SPACING
-local BOARDING_RADIUS: cint <comptime> = 3500
+-- Spread parties across the open floor. Leave the crowd room to move and
+-- keep the walk to the chip cart below one minute even from a corner.
+local CLEARANCE: cint <comptime> = 1500
+local BOARDING_RADIUS: cint <comptime> = 4800
 -- An inclusive diameter spans at most this many desk coordinates on each axis.
 local DESK_WINDOW: cint <comptime> = 2 * BOARDING_RADIUS // DESK_SPACING + 1
 local boarding_desks: [DESK_WINDOW * DESK_WINDOW]uint16
@@ -17,7 +20,8 @@ function game.open_desks(x: float64, y: float64)
     if dy * dy <= BOARDING_RADIUS * BOARDING_RADIUS then
       for col: cint = 0, DESKS_ACROSS - 1 do
         local dx = DESK_SPACING // 2 + DESK_SPACING * col - x
-        if dx * dx + dy * dy <= BOARDING_RADIUS * BOARDING_RADIUS then
+        local d2 = dx*dx + dy*dy
+        if d2 >= CLEARANCE * CLEARANCE and d2 <= BOARDING_RADIUS * BOARDING_RADIUS then
           boarding_desks[desk_count] = uint16(row * DESKS_ACROSS + col)
           desk_count = desk_count + 1
         end

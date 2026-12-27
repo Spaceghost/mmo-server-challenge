@@ -1,0 +1,101 @@
+"""Run after build.sh and research/scaling/build_nav.py on Linux."""
+
+import csv
+import json
+import os
+import subprocess
+import tempfile
+from pathlib import Path
+
+
+entry = Path(__file__).resolve().parents[1]
+driver = (entry / "build/stock-nav/ramp.so").resolve(strict=True)
+
+
+def trial(directory, count, ticks, workers, single_port=None):
+    trace = directory / "ticks.csv"
+    viewers = count if count <= 512 else 32
+    result = subprocess.run(
+        [entry / "build/hellcasino"],
+        cwd=entry,
+        env={
+            "BIND_ADDRESS": "127.0.0.1",
+            "PORT": os.getenv("PORT", "28848"),
+            "HOTSPOT_SEED": "718494030",
+            "REPLAY_CLOCK": "1",
+            "CROWD": str(count),
+            "SAMPLE_TICKS": str(ticks),
+            "FANOUT_WORKERS": str(workers),
+            **({"SINGLE_PORT": str(single_port)} if single_port is not None else {}),
+            "CASINO_REFERENCE_MAP": str(entry / "terrain.txt"),
+            "LD_PRELOAD": str(driver),
+            "CROWD_TICK_TRACE": str(trace),
+            "TRACK_ORDER": "1",
+            "AUDIT": "1" if count <= 512 else "0",
+            "AUDIT_VIEWERS": str(viewers),
+        },
+        stdout=subprocess.PIPE,
+        check=True,
+        timeout=240,
+    )
+    stats = json.loads(result.stdout)
+    assert stats["online"] == count and stats["tick_ends"] == count * ticks
+    assert stats["incomplete"] == stats["tick_gaps"] == stats["errors"] == 0
+    assert stats["audit_errors"] == 0 and stats["observers"] == viewers
+    assert stats["pair_checks"] >= viewers * (count - 1) * ticks
+    if count > 512:
+        assert 0 < stats["observing_chasers"] < viewers
+        assert 0 < stats["near_checks"] < stats["pair_checks"]
+        assert 0 < stats["far_checks"] < stats["pair_checks"]
+    warm = 320 + ((count - 1) // 1000) * 1200
+    assert stats["warm_ticks"] == warm
+    # The first HELLO follows three seconds of setup. The handshake takes
+    # two more ticks. Each subsequent group of forty adds one tick of delay.
+    slots = sum(warm + ticks - 62 - (i // 1000) * 1200 - (i % 1000) // 40
+                for i in range(count))
+    assert stats["ramp_and_hold_slots"] == slots
+    rate = 20 * stats["ramp_and_hold_bytes"] / slots
+    assert abs(rate - stats["ramp_and_hold_bytes_per_player_s"]) <= 0.051
+    with trace.open() as stream:
+        rows = list(csv.DictReader(stream))
+    assert [int(r["tick"]) for r in rows] == list(range(warm, warm + ticks))
+    traffic = [(int(r["payload_bytes"]), int(r["datagrams"])) for r in rows]
+    hold = 20 * sum(b for b, _ in traffic) / (count * ticks)
+    assert abs(hold - stats["bytes_per_player_s"]) <= 0.051
+    wire = [b + 28 * n for b, n in traffic]
+    if single_port is not None:
+        assert stats["peak_port_ipv4_bytes_per_tick"] == max(wire)
+    peak = max(sum(wire[i - 20:i]) for i in range(20, ticks + 1))
+    assert abs(peak * 8e-9 - stats["peak_ipv4_gbps"]) <= 0.00051
+    for key in ("input", "decode"):
+        cpu = sum(int(r[key + "_ns"]) for r in rows) / (ticks * 1e6)
+        assert abs(cpu - stats[key + "_cpu_ms_per_tick"]) <= 0.00051
+    server = sum(int(r["process_ns"]) - int(r["input_ns"]) - int(r["decode_ns"])
+                 for r in rows) / (ticks * 1e6)
+    assert abs(server - stats["server_cpu_ms_per_tick"]) <= 0.00051
+    assert stats["order_samples"] == count * ticks
+    order = tuple(stats[f"order_p{p}_pct"] for p in (50, 95, 99))
+    assert 0 <= order[0] <= order[1] <= order[2] <= 100
+    if count == 1:
+        assert order == (0, 0, 0)
+    elif count > 1000:
+        assert order[2] > 0
+    return (traffic, order, stats["state_records"], stats["ramp_and_hold_bytes"],
+            stats["pair_checks"], stats["near_checks"], stats["far_checks"])
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as tmp:
+        for n, duration in [(1, 20), (241, 1500), (1000, 75), (1001, 125), (2678, 1260)]:
+            serial = trial(Path(tmp), n, duration, 1)
+            parallel = trial(Path(tmp), n, duration, 4)
+            assert serial == parallel, f"Delivery diverged at {n} players"
+            print(f"Population {n:,}. One and four workers agree on every tick.")
+        # The last index in a turn can also be the last index on the socket.
+        # Keep all preceding or following ranges empty and check both sides
+        # of the 128-recipient boundary.
+        for port, n in [(0, 127), (7, 128), (15, 129), (15, 385)]:
+            serial = trial(Path(tmp), n, 120, 1, port)
+            parallel = trial(Path(tmp), n, 120, 4, port)
+            assert serial == parallel, f"Delivery diverged on socket {port}"
+            print(f"All {n} clients on socket {port} received every tick.")

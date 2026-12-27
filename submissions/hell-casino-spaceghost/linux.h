@@ -2,13 +2,15 @@
 #define METEOR_LINUX_H
 #include <stdint.h>
 #include <string.h>
-#define NET_RX_BATCH 64
 int net_open(void);
-int net_read(int port);
-uint8_t *net_bytes(int index);
-int net_size(int index);
-uint64_t net_peer(int index);
-typedef struct { int size; uint8_t *bytes; } WireSegment;
+typedef struct { uint64_t peer; uint8_t *bytes; int size; } Incoming;
+void net_collect(int online);
+Incoming *net_input(int port);
+int net_received(int port);
+/* A shared segment has a private 30-byte header followed by exactly
+ * 105 records from the immutable position table. */
+typedef struct { int size; uint8_t *bytes, *shared; } WireSegment;
+int net_can_share(void);
 WireSegment *net_segments(int port, int rows, uint32_t pending);
 void net_send_snapshot(int port, uint64_t peer, WireSegment *parts, int count);
 void net_send(int port, uint64_t peer, const uint8_t *bytes, int size);
@@ -48,55 +50,90 @@ static inline void wire_write_float(uint8_t *dst, float value) {
     wire_write_le(dst, bits, 4);
 }
 
-/* Fixed sizes keep short edge runs inline. Long interior runs use libc. */
-static inline void copy_wire_rows(uint8_t *dst, const uint8_t *src, int rows) {
-    switch (rows) {
-    case 1: memcpy(dst, src, 13); break;
-    case 2: memcpy(dst, src, 26); break;
-    case 3: memcpy(dst, src, 39); break;
-    case 4: memcpy(dst, src, 52); break;
-    default: memcpy(dst, src, (size_t)rows * 13); break;
+/* Each bit mask describes up to 32 consecutive subjects along the edge of
+ * a visibility circle. Expand eight bits at a time to ascending row indices.
+ * This table belongs to the simulation translation unit. Fill it once
+ * before starting the fanout workers, then share it read-only. */
+static uint16_t row_offsets[256][8];
+static inline void prepare_edges(void) {
+    for (unsigned mask = 0; mask < 256; ++mask) {
+        int n = 0;
+        for (unsigned bit = 0; bit < 8; ++bit)
+            if (mask & (1u << bit)) row_offsets[mask][n++] = (uint16_t)bit;
     }
 }
 
-/* Negative starts encode a sparse 32-row mask at the complemented offset.
- * A cursor survives packet boundaries; complete runs go straight from the
- * authoritative row buffer to the destination's final UDP payload. */
-typedef struct { int start; uint32_t selection; } RowSpan;
-typedef struct { int index, skip; uint32_t rest; } RowCursor;
+/* Store all eight lanes, advancing only by the number of selected rows.
+ * Any unused indices get overwritten. Fanout reserves seven spare slots. */
+static inline void append_eight(uint16_t *out, unsigned start, unsigned mask) {
+    uint16_t lanes[8];
+    for (int i = 0; i < 8; ++i) lanes[i] = (uint16_t)(start + row_offsets[mask][i]);
+    memcpy(out, lanes, sizeof lanes);
+}
+static inline int expand_mask(uint16_t *out, int start, uint32_t mask) {
+    int n = 0;
+    do {
+        unsigned byte = mask & 255u;
+        append_eight(out + n, (unsigned)start, byte);
+        n += __builtin_popcount(byte);
+        mask >>= 8;
+        start += 8;
+    } while (mask);
+    return n;
+}
 
-static inline void write_spans(uint8_t *dst, const uint8_t *rows,
-                               const RowSpan *spans, RowCursor *cursor, int needed) {
+typedef struct { int start, count; } RowSpan;
+typedef struct { int index, skip, edge; } RowCursor;
+
+/* Move packet-sized runs to the front of the available full datagrams.
+ * Keep the remainders contiguously for the ordinary writer. */
+static inline int take_blocks(RowSpan *spans, int count, int *blocks, int limit) {
+    int used = 0, full = 0;
+    for (int i = 0; i < count; ++i) {
+        RowSpan span = spans[i];
+        while (span.count >= 105 && full < limit) {
+            blocks[full++] = span.start;
+            span.start += 105;
+            span.count -= 105;
+        }
+        if (span.count) spans[used++] = span;
+    }
+    return full;
+}
+
+/* A cursor survives packet boundaries. Gather scattered rows together
+ * before the remaining long runs. The immutable row table has three spare
+ * bytes. Inside a packet each following row overwrites the previous
+ * 16-byte copy's last three bytes. The final copy is always exactly 13. */
+static inline void write_spans(uint8_t *dst, const uint8_t *rows, const RowSpan *spans,
+                               const uint16_t *edges, int count, RowCursor *cursor, int needed) {
+    if (needed > 0 && cursor->edge < count) {
+        int n = count - cursor->edge;
+        if (n > needed) n = needed;
+        const uint16_t *ids = edges + cursor->edge;
+        for (int i = 0; i < n - 1; ++i)
+            memcpy(dst + i * 13, rows + ids[i] * 13, 16);
+        memcpy(dst + (n - 1) * 13, rows + ids[n - 1] * 13, 13);
+        cursor->edge += n;
+        dst += n * 13;
+        needed -= n;
+    }
     while (needed > 0) {
         RowSpan span = spans[cursor->index];
-        int n;
-        if (span.start >= 0) {
-            int available = (int)span.selection - cursor->skip;
-            n = available < needed ? available : needed;
-            copy_wire_rows(dst, rows + (size_t)(span.start + cursor->skip) * 13, n);
-            cursor->skip += n;
-            if (cursor->skip == (int)span.selection) {
-                ++cursor->index;
-                cursor->skip = 0;
-            }
-        } else {
-            uint32_t mask = cursor->rest ? cursor->rest : span.selection;
-            const uint8_t *base = rows + (size_t)(~span.start) * 13;
-            n = 0;
-            do {
-                unsigned bit = __builtin_ctz(mask);
-                mask &= mask - 1;
-                memcpy(dst + (size_t)n * 13, base + (size_t)bit * 13, 13);
-                ++n;
-            } while (mask && n < needed);
-            cursor->rest = mask;
-            if (!mask) ++cursor->index;
+        int n = span.count - cursor->skip;
+        if (n > needed) n = needed;
+        memcpy(dst, rows + (span.start + cursor->skip) * 13, (size_t)n * 13);
+        cursor->skip += n;
+        if (cursor->skip == span.count) {
+            ++cursor->index;
+            cursor->skip = 0;
         }
-        dst += (size_t)n * 13;
+        dst += n * 13;
         needed -= n;
     }
 }
-typedef void (*PortJob)(int worker, int port);
+/* Return the next recipient index, or zero when this port is drained. */
+typedef int (*PortJob)(int worker, int port, int start);
 void net_fanout(PortJob job, int online);
 void net_tick_start(uint64_t deadline);
 void net_flush_port(int port);

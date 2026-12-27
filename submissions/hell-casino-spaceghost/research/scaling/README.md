@@ -1,5 +1,279 @@
 # Hell Casino under load
 
+## The 28,000-player replay
+
+The last published [Hell Casino result](https://github.com/arjaythedev/mmo-server-challenge/pull/3#issuecomment-7718913767) held 22,000. [Subota](https://github.com/arjaythedev/mmo-server-challenge/pull/18#issuecomment-8000132092) held 28,000 and [PR #20](https://github.com/arjaythedev/mmo-server-challenge/pull/20#issuecomment-8098307324) held 27,000. During the [PR #20 rerun](https://github.com/arjaythedev/mmo-server-challenge/pull/20#issuecomment-8127918330), it reached 28,000 on the way up. Its five-minute hold at that population recorded 189 ms p99 jitter, over the 100 ms limit. It passed at 27,000 with 56 ms p99. These scores include five minutes of live delivery on the competition hardware. A replay can isolate work and traffic demand, but cannot award a score.
+
+Three changes address different parts of that load.
+
+* **Crowd movement.** The [Subota map](https://github.com/arjaythedev/mmo-server-challenge/blob/635f37eea0f7fd0eb7b1bbba90b122e7afba6c75/submissions/subota-aresrolls/terrain.txt) spaces exchanges one hotspot jump apart along the axes. This keeps more chasers in parallel lanes. Hell Casino pairs that layout with a clear area around the cart and rotates boarding parties through eligible reception desks. [Map details](cashiers.md)
+* **Visibility.** Inspired by the [strip index in PR #20](https://github.com/arjaythedev/mmo-server-challenge/blob/082843395ac557213911662265b1269e7ee1ec56/submissions/agi-is-here-bro-lionhearted1/crates/server/src/fan3.rs), each 32-unit horizontal strip uses 32-unit buckets on quiet rows and 4-unit buckets starting at 192 occupants. A circle covers entire runs in the middle. The edge masks use exact distances. The existing four survey phases and shared position history still determine INFO and LEAVE across all layers and ports. The writer uses [PR #13’s approach](https://github.com/arjaythedev/mmo-server-challenge/pull/13) to gather sparse rows at a circle’s edge.
+* **Delivery.** The workers share complete runs of 105 records between recipients, keeping headers, reliable data and partial runs private. A socket returns to the queue after 128 viewers. Completion counts sockets, so a delayed idle thread cannot stall a completed tick. Background receivers fill a second inbox while the previous one is consumed. Only the simulation thread applies inputs. Recipients on each socket stay in the same group as they walk. Workers send the groups in sequence and visit neighboring players together within each one. The default advances one tick at a time, even when late.
+
+[Subota’s author](https://github.com/arjaythedev/mmo-server-challenge/pull/18#issuecomment-8130832253) attributed part of the p99 improvement to jumping over late ticks. One earlier 28,000-player attempt failed with 0.62% missed ticks despite p99 of 71 ms. [PR #20’s author](https://github.com/arjaythedev/mmo-server-challenge/issues/21#issuecomment-8116400397) reported 27,000 with skipping off. The [wire contract](../../../../docs/PROTOCOL.md) calls for a TICK_END for every player on every tick. All measurements below use that setting unless the experiment explicitly says otherwise.
+
+### Three routes at fixed load
+
+I ran PR #3 at `f71818a` and an earlier version of this build, before the final changes to send order and row packing, with the hotspot seeds from the three published results. Each binary used its own terrain, four fanout workers and the same four logical CPUs on a shared i7-9700K. Each replay admits 100 clients per tick, uses fixed offsets for the chasers, warms up for 2,400 ticks and measures 6,000. All six runs produced 168,000,000 TICK_END frames each, with no gaps, incomplete snapshots or decode errors. All 11,162 chasers reached the cart on all five measured legs of every run.
+
+![Rolling IPv4 demand at 28,000 players after fixed and gradual admission](load.svg)
+
+Each plot shows the final five minutes. The cart moves every minute. The right-hand plots use the [gradual admission schedule](#gradual-admission) and fresh destination offsets. The two schedules reach full population at different points in the hotspot sequence.
+
+Each cell reads **PR #3 → this build**. CPU is process time per tick less the measured client decoder. It includes input generation and excludes the kernel send. Elapsed time covers a whole tick of work including the decoder and scheduling delays. The simulation clock runs as fast as possible. Traffic is the amount to send at the required 20 Hz. The elapsed percentiles do not measure network jitter.
+
+| Seed from | CPU ms | Mean IPv4 Gbit/s | Peak IPv4 Gbit/s | Elapsed p95 ms | Elapsed p99 ms | Ticks over 50 ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| #3 · 121010970 | 48.42 → 31.40 | 23.51 → 23.17 | 34.40 → 32.25 | 59.70 → 49.56 | 76.17 → 62.97 | 535 → 289 |
+| #18 · 718494030 | 49.00 → 31.19 | 23.25 → 23.41 | 33.14 → 34.12 | 68.36 → 54.28 | 79.23 → 68.86 | 1,053 → 496 |
+| #20 · 148577804 | 47.21 → 31.63 | 23.83 → 23.08 | 36.25 → 34.70 | 34.96 → 41.87 | 44.95 → 56.00 | 31 → 132 |
+
+Mean CPU fell **34.9%** (48.21 to 31.41 ms) across these routes. With the decoder included the reduction was 23.5% (53.62 to 41.02 ms). The decoder has to join the outgoing scatter/gather segments to parse them. The mean of the three peak rates fell **2.6%**. Peak demand rose by 3.0% on #18’s seed, and elapsed time got worse on #20’s. Both versions missed deadlines.
+
+### Two-worker comparison
+
+| 28,000 players, 6,000 measured ticks | PR #3 head `f71818a` | New index, map and delivery |
+| --- | ---: | ---: |
+| TICK_END frames | 168,000,000 | 168,000,000 |
+| Incomplete snapshots / gaps / decode errors | 0 / 0 / 0 | 0 / 0 / 0 |
+| STATE records | 65,001,800,434 | 62,688,257,552 |
+| Process CPU including driver, ms/tick | 54.746 | 40.063 |
+| Of which client decode, ms/tick | 5.447 | 9.652 |
+| CPU excluding client decode, ms/tick | 49.299 | 30.411 |
+| Mean / peak rolling second at 20 Hz, IPv4 Gbit/s | 23.904 / 38.795 | 23.032 / 33.883 |
+| Peak datagrams per 20 ticks | 3,810,012 | 3,377,910 |
+| Elapsed work p95 / p99, ms | 110.894 / 214.119 | 226.954 / 366.352 |
+| Elapsed work over 50 ms, ticks | 2,635 | 3,978 |
+
+Both binaries ran with their respective terrain files on two logical CPUs of the same machine. Forty percent of clients used the referee's navigation, with 11,162 of 11,162 chasers in range at each measured jump. The fixture reconstructs scatter/gather payloads before decoding. Subtracting its measured decode CPU leaves input generation, protocol handling and replication, excluding the kernel send. CPU excluding decode fell 38.3% and peak IPv4 bandwidth fell 12.7%. The host was busy, including a simultaneous software rendering job, and the second run had worse elapsed tails. These elapsed times include scheduling delays and are different from the referee's network jitter.
+
+Build the [stock navigation driver](cashiers.md#reproduction) once. Run each binary in its own submission directory with the same absolute path to the driver. For the three routes above, use CPUs `0-3`, set `FANOUT_WORKERS=4` and substitute each seed in turn.
+
+```sh
+driver="$PWD/build/stock-nav"   # Set in the new submission before changing directories.
+taskset -c 0,1 env PORT=28400 BIND_ADDRESS=127.0.0.1 HOTSPOT_SEED=594494449 REPLAY_CLOCK=1 \
+  FANOUT_WORKERS=2 CROWD=28000 CHASE_PERCENT=40 WARM_TICKS=2400 SAMPLE_TICKS=6000 \
+  CASINO_REFERENCE_MAP="$PWD/terrain.txt" LD_PRELOAD="$driver/replay.so" ./build/hellcasino
+```
+
+Set `CROWD_TICK_TRACE=trial.csv` to record one row per measured tick. Each row includes payload bytes, datagram count, elapsed nanoseconds and process CPU nanoseconds including the decoder. Subtract `decode_ns` for the CPU estimate above. Add 28 bytes per datagram, sum over 20 consecutive ticks and multiply by eight to get the IPv4 demand in bits per second at the target rate.
+
+### Gradual admission
+
+The published bytes per player per second use the [whole run](../../../../crates/bot/src/main.rs), including the initial climb. The five-minute check uses the final population. To separate these, `ramp.so` starts after three seconds, adds groups of 1,000 every minute at 40 per tick, then allows thirteen seconds from the start of the final group before measuring. At 28,000 players that is 32,720 warmup ticks and 6,000 measured ticks. All traffic measurements count game payload, unless explicitly labelled IPv4.
+
+Chasers (about 40%) choose a new offset in the destination disc every jump. Wanderers (40%) choose the nearest of four reachable waypoint fields and use the referee’s planner. The remainder occasionally take a short walk. Handshakes, movement, USE, visibility and replies still pass through the game code. This approximates the load. It has its own random draws and no network latency, packet loss or churn. The driver turns off the background receivers and senders so each tick has a deterministic boundary.
+
+On the four-worker runs below, each version accumulated 628,488,000 client ticks across admission and the hold. **PR #3 → this build** shows the change on the same hotspot path seed. CPU subtracts both client callbacks (`input_cpu_ms_per_tick` and `decode_cpu_ms_per_tick`) from process CPU. This differs from the fixed-load figures above, which include input generation.
+
+| Seed from | CPU ms/tick | Bytes/player/s, full run | Bytes/player/s, hold | IPv4 mean Gbit/s | IPv4 peak Gbit/s |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| #3 · 121010970 | 50.68 → 31.37 | 79,837 → 77,335 | 108,180 → 106,423 | 24.81 → 24.41 | 40.70 → 40.05 |
+| #18 · 718494030 | 50.18 → 29.87 | 80,120 → 76,079 | 112,679 → 103,611 | 25.84 → 23.77 | 45.73 → 38.76 |
+| #20 · 148577804 | 50.18 → 31.21 | 80,547 → 76,559 | 110,112 → 105,767 | 25.25 → 24.26 | 44.54 → 40.78 |
+
+| Seed from | Elapsed p95 ms | Elapsed p99 ms | Ticks over 50 ms | Peak datagrams per 20 ticks |
+| --- | ---: | ---: | ---: | ---: |
+| #3 · 121010970 | 53.44 → 45.26 | 81.34 → 68.39 | 387 → 216 | 3,969,617 → 3,916,762 |
+| #18 · 718494030 | 59.39 → 31.43 | 77.05 → 44.31 | 513 → 29 | 4,413,969 → 3,804,955 |
+| #20 · 148577804 | 97.85 → 54.25 | 183.28 → 106.86 | 785 → 334 | 4,307,706 → 3,979,588 |
+
+Across the three holds, mean CPU after subtracting the client callbacks fell **38.8%** (50.35 to 30.82 ms per tick). Including the callbacks it fell 25.3% (58.46 to 43.70 ms). The mean of the three peaks fell **8.7%** (43.66 to 39.86 Gbit/s). At the full population, the new version sent 105,267 payload bytes per player per second on average. Including the ramp brings that down to 76,657.
+
+All 11,162 chasers were within 300 units at all five checks in each run. Each hold delivered 168 million TICK_END frames with zero gaps, incomplete snapshots or decode errors. Across 18,000 measured ticks per build, 1,685 took over 50 ms on the original and 579 on this build. Both runs on the #20 seed saw heavy CPU contention. The two builds ran in opposite orders on #18 and #3, with the original first on #20. The simulated link neither delays nor drops traffic under load. Two of the three new peaks still exceed 40 Gbit/s, and the slowest elapsed p99 was 107 ms.
+
+```sh
+python3 -B research/scaling/build_nav.py
+python3 -B checks/replay.py
+env PORT=28400 BIND_ADDRESS=127.0.0.1 HOTSPOT_SEED=718494030 REPLAY_CLOCK=1 \
+  FANOUT_WORKERS=4 CROWD=28000 SAMPLE_TICKS=6000 TRACK_ORDER=1 CROWD_TICK_TRACE=build/ramp.csv \
+  CASINO_REFERENCE_MAP="$PWD/terrain.txt" LD_PRELOAD="$PWD/build/stock-nav/ramp.so" ./build/hellcasino
+```
+
+#### Compare traffic and backlog
+
+A short burst can leave a queue even when the average load fits the link. The estimate starts empty at the beginning of the hold. Each tick adds its measured IPv4 bytes and drains up to `6,250,000 × rate in Gbit/s` bytes. Dividing the remaining bytes by this allowance and multiplying by 50 gives the time in milliseconds to drain the queue if arrivals stop. This assumes a perfectly paced sender, a constant service rate and no loss. It cannot measure the referee's jitter or predict dropped datagrams. For the c6in.2xlarge, [AWS lists 12.5 Gbit/s baseline and 40 Gbit/s burst](https://docs.aws.amazon.com/ec2/latest/instancetypes/co.html#co_network). [Burst availability depends on credits and conditions](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/ec2-instance-network-bandwidth.html). All four gradual holds demand more than the baseline.
+
+#### Correctness checks
+
+Each tick’s process timer stops before the audit, queue diagnostics and trace output. Subtracting measured input and decoding CPU inside that interval gives the estimate shown as `server_cpu_ms_per_tick`. The whole-run process timer includes those diagnostics. The [fixture check](../../checks/replay.py) compares serial and parallel delivery through two group boundaries. It independently counts client ticks, reconstructs payload rates, checks the highest 20-tick IPv4 total and reconciles the input and decode CPU counters with the CSV. For small populations the pair oracle checks every viewer and subject.
+
+For a large population use `AUDIT_VIEWERS=32`. The [visibility check](audit.h) samples observers across the arrival order, rotating through all 16 sockets when there are at least 16 clients per stratum. For each observer it compares **every** other guest's exact TICK_END coordinates against the STATE records, including during warmup. It tracks near and far deadlines, names before positions, duplicate rows and missing departures independently of the server's spatial index. `AUDIT=1` still checks everyone for populations up to 512. Turn both off for timing runs.
+
+With the #18 seed, the fixed-load audit followed 32 observers, including 14 chasers, for 2,400 warmup ticks and 6,000 measured ticks. It made 7,357,554,128 pair comparisons, including 44,359,661 near and 236,053,502 far deadline checks. No audit errors, gaps, incomplete snapshots or decode failures were found. The measured portion carried 63,693,672,461 STATE records and 168,000,000 TICK_END frames. This samples viewers and validates the data before network delivery.
+
+```sh
+env PORT=28760 BIND_ADDRESS=127.0.0.1 HOTSPOT_SEED=718494030 REPLAY_CLOCK=1 \
+  FANOUT_WORKERS=4 CROWD=28000 WARM_TICKS=2400 SAMPLE_TICKS=6000 AUDIT_VIEWERS=32 \
+  CASINO_REFERENCE_MAP="$PWD/terrain.txt" LD_PRELOAD="$PWD/build/stock-nav/replay.so" ./build/hellcasino
+```
+
+### Live checks on the shared host
+
+I ran the [CI conformance command](../../../../.github/workflows/ci.yml) twice against `./run.sh` with the shipped terrain, seed 42 and default workers. The second run started with a clean Ubuntu 24.04 container, ran `install.sh` as root, then built and ran the entry as an unprivileged user with GCC 13.3. Both checks connected all 200 clients for 120 seconds. Each recorded all expected tick slots, zero drops, zero missed visibility updates, correct movements and no malformed datagrams.
+
+| Build | Tick jitter p95 / p99 | Input p95 / p99 | Visibility checks | Movement checks |
+| --- | ---: | ---: | ---: | ---: |
+| Local | 6 / 10 ms | 49 / 53 ms | 501,940 | 481,185 |
+| Ubuntu 24.04 | 2 / 4 ms | 46 / 49 ms | 357,626 | 481,121 |
+
+For the larger local runs the server and unmodified referee shared four logical CPUs, each using two workers, hotspot seed 42 and bot seed 713921. One of four five-minute holds at 2,000 players with instant warmup passed. All four saw 100% measured visibility, zero dropped sessions and zero missed tick slots. The p99 limit is strictly below 100 ms.
+
+| Trial | Jitter p95 / p99 | Result |
+| --- | ---: | --- |
+| First | 98 / 325 ms | Failed. One tick started 615 ms late |
+| Second | 40 / 100 ms | Failed at the p99 limit |
+| During the Ubuntu build | 76 / 181 ms | Failed |
+| After the build | 32 / 49 ms | Passed. Input p95 / p99 was 69 / 86 ms. All 9,832,767 visibility checks passed |
+
+The stock one-minute ramp passed 3,000 players at 22 / 29 ms. It failed at 4,000 (52 / 309 ms) and 3,500 (846 / 1,028 ms). A separate 3,000-player hold with the referee's normal ramp warmup recorded 342 / 1,218 ms jitter and 115 ms p95 input latency, also a failure. All 15,084,434 visibility checks passed and no ticks or connections were lost. The largest logged delay starting a tick exceeded a second. The ramp result does not certify a five-minute capacity.
+
+I repeated the five-minute holds with instant warmup and the final socket diagnostics enabled. All runs below used stock `tide-bot` and the same four shared CPUs. The host was quieter during the 3,000-player test. No client or referee code was changed.
+
+| Players | Jitter p95 / p99 | Input p95 / p99 | Visibility checks | Movement checks | Missed ticks / drops | Result |
+| ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| 2,500 | 34 / 63 ms | 68 / 90 ms | 12,171,725 | 15,032,625 | 0 / 0 | Pass |
+| 3,000 | 17 / 25 ms | 63 / 71 ms | 14,231,657 | 18,017,583 | 0 / 0 | Pass |
+| 4,000 | 68 / 150 ms | 81 / 113 ms | 19,678,168 | 24,057,832 | 0 / 0 | Failed jitter |
+| 4,000 repeat | 493 / 1,202 ms | 100 / 195 ms | 19,053,716 | 24,056,400 | 0 / 0 | Failed jitter and input latency |
+
+All measured visibility checks passed. The largest recorded tick start delays for the last three trials were 20, 431 and 1,195 ms respectively. None of those trials logged an exhausted receive budget, send retry, unsent datagram or GSO fallback. These counters cover the server's socket calls and cannot rule out delays elsewhere on the host.
+
+Run the server and the referee in two terminals, both in the submission directory. This reproduces the local comparison on CPUs 0 through 3. Change the paths and CPU numbers if necessary.
+
+```sh
+# Server
+taskset -c 0-3 env PORT=28600 BIND_ADDRESS=127.0.0.1 HOTSPOT_SEED=42 FANOUT_WORKERS=2 ./run.sh
+
+# Referee
+ulimit -Sn 65536
+taskset -c 0-3 ../../target/release/tide-bot --host 127.0.0.1 --port 28600 \
+  --transport udp --terrain terrain.txt --seed 42 --bot-seed 713921 --threads 2 \
+  --mode hold --warmup instant --count 3000 --secs 300 --out build/hold.json
+```
+
+### Bandwidth at 30,000 and 32,000
+
+Repeating the two-worker fixed-load replay with `HOTSPOT_SEED=718494030` exercised a different path. The driver found no tick gaps, incomplete snapshots or decode errors in either run. Every chaser was in range at all five checks.
+
+| Replay, 6,000 measured ticks | `CROWD=30000` | `CROWD=32000` |
+| --- | ---: | ---: |
+| Chasers | 11,997 | 12,810 |
+| TICK_END frames | 180,000,000 | 192,000,000 |
+| STATE records | 73,588,012,041 | 84,012,523,585 |
+| Process CPU including driver, ms/tick | 46.103 | 50.505 |
+| Of which client decode, ms/tick | 11.118 | 12.520 |
+| CPU excluding client decode, ms/tick | 34.985 | 37.985 |
+| Mean / peak rolling second at 20 Hz, IPv4 Gbit/s | 27.026 / 39.430 | 30.829 / 45.002 |
+| Elapsed work p95 / p99, ms | 218.934 / 462.796 | 112.579 / 270.483 |
+| Elapsed work over 50 ms, ticks | 4,455 | 3,101 |
+
+At 30,000 the peak leaves just 0.57 Gbit/s of the [instance's 40 Gbit/s burst rating](https://docs.aws.amazon.com/ec2/latest/instancetypes/co.html). At 32,000 the stream exceeds that rating even before link-layer overhead. The local replays measure the bytes that would need to be delivered. Sustaining the clock and meeting jitter limits require live testing. For example, [Openwater](https://github.com/arjaythedev/mmo-server-challenge/pull/13#issuecomment-8120216170) passed 27,000 on the official ramp and held 26,000 over the full five minutes.
+
+### UDP loopback
+
+For real UDP sends with the referee's route planner, run the following from the submission directory on Linux with GSO and GRO. The [runner](forward.py) uses the first two allowed CPUs for the server and the next two for receivers, sharing CPUs on smaller hosts. It binds loopback sockets, waits for both receivers, then checks their combined payload byte count against the sender after the last tick.
+
+```sh
+python3 -B research/scaling/build_nav.py
+python3 -B research/scaling/forward.py
+```
+
+The defaults follow 28,000 guests through 1,650 warmup ticks in memory and send the next 180 ticks through the kernel. Override `CROWD`, `HOTSPOT_SEED`, `WARM_TICKS` or `SAMPLE_TICKS` in the environment. To compare an earlier build, run the same script by absolute path from that build's submission directory, passing the server executable as its argument. The driver reads `terrain.txt` from the working directory. The client decoder checks frames before loopback delivery. The receivers count bytes, so a matching total alone cannot establish correct client ordering or latency.
+
+I ran this test in the order PR #3, this build, this build, PR #3, with the default seed 594494449 and each version's terrain. CPU subtracts the two client callbacks as in the [gradual comparison](#gradual-admission). It includes the server's calls into Linux. The input side runs in memory and the receivers use UDP GRO. Elapsed time includes the client decoder and any scheduling delays.
+
+| Build | Received payload per run | STATE records per run | Server CPU ms/tick | Elapsed p99 ms | Peak IPv4 at 20 Hz |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| PR #3 | 33,623,666,716 B | 2,495,100,680 | 201.42 / 201.37 | 447 / 410 | 33.59 Gbit/s |
+| This build | 36,196,082,825 B | 2,687,670,319 | 192.37 / 190.32 | 488 / 405 | 37.01 Gbit/s |
+
+Both builds produced 5,040,000 tick markers per run without gaps, incomplete snapshots or decode errors. Each received byte count matched the sender. The new route required 7.7% more STATE records during this short window. Mean server CPU fell 5.0% with delivery included (201.40 to 191.35 ms per tick). Including both client callbacks the reduction was 1.2%. Every measured tick took over 50 ms on two server CPUs. This test measures the cost of sending the updates. It does not demonstrate a live 28,000-player hold.
+
+The [earlier loopback test](#reproduction) used the fixed waypoint driver with 28,000 clients, 1,100 warmup ticks and 150 measured ticks. Two CPUs ran the server and two drained UDP. With `FANOUT_GATHER` set to 0, 1, 1, 0 in succession, CPU excluding decode was 192.420, 178.255, 176.670 and 182.594 ms per tick. The two receivers accounted for all 17.62 GB in each run. Sharing rows reduced mean CPU time by 5.4% including kernel delivery. This test runs without a 20 Hz clock.
+
+A second loopback comparison varied the maximum queued inline payload per flush, holding the same 28,000 clients for 180 measured ticks after 1,100 warmup ticks. Each run delivered 21,141,747,305 payload bytes and 1,563,450,430 STATE rows. The order was 256, 64, 128, 128, 64, 256 KiB.
+
+| Flush size, KiB | CPU excluding decode, ms/tick | Elapsed p99, ms |
+| ---: | ---: | ---: |
+| 256 | 190.13 / 187.47 | 528 / 598 |
+| 64 | 191.58 / 191.42 | 501 / 708 |
+| 128 | 189.20 / 186.35 | 519 / 485 |
+
+128 KiB limits bursts without the extra calls of a 64 KiB target. The differences are small and host scheduling makes the elapsed tails noisy.
+
+### Sending to nearby viewers
+
+I first tried giving each socket the same order as the spatial grid. This keeps nearby viewers' data together through a turn and removes a separate list update on join and departure. The cursor can move to another worker only after its owner has finished the turn.
+
+I repeated the 180-tick UDP workload above with the release compiler flags, in both orders. All eight runs ended with the same byte and row counts as the flush comparison. CPU times are process CPU less the fixture's decode cost. They include the cost of sending to Linux loopback. The two drain processes run separately.
+
+| Order | Maximum messages per sendmmsg | Calls per run | CPU, ms/tick | Elapsed p99, ms |
+| --- | ---: | ---: | ---: | ---: |
+| Join order | 64 | 150,304 | 191.48 / 186.08 | 623 / 480 |
+| Grid order | 64 | 188,504 | 182.78 / 180.90 | 811 / 496 |
+| Grid order | 128 | 167,365 | 179.06 / 179.88 | 514 / 787 |
+| Grid order | 64 | 188,504 | 179.79 / 179.53 | 616 / 509 |
+
+Grid order reduced average CPU time by 3.7% in the first pair of comparisons despite making more calls. Raising the message limit saved only 0.1% in the second pair. The release retains 64. There was no consistent reduction in elapsed p99.
+
+#### Stable send order
+
+An entire moving crowd can cross a row boundary in one tick. In the grid experiment some passengers went from first on their socket to last as the crowd moved. The [referee](../../../../crates/bot/src/shard.rs) compares each passenger’s arrival time with their best recent schedule. Large shifts in send order make that comparison harder to pass even if the total tick time stays the same.
+
+Each socket now has 16 groups. Four consecutive arrivals go to the same group, one per survey phase, then the next group takes four. A player keeps their group for the life of the connection. The grid sort orders viewers **within** each group. We still use a single index to find all visible subjects across all groups and sockets.
+
+Set `TRACK_ORDER=1` in either replay. The [diagnostic](send_order.h) records the fraction of a socket’s IPv4 bytes sent through the viewer’s last datagram on each tick. It subtracts that viewer’s lowest fraction across the current and preceding 600-tick windows. The histogram reports movement back in the queue in percentage points. It excludes scheduling delays, transmission time and losses. The numbers below come from a development comparison on seed 121010970 with 28,000 players, four workers, 1,800 warmup ticks, 2,400 measured ticks and the fixed-load planner.
+
+| Order on a socket | Median shift | p95 shift | p99 shift | Process CPU less decode, ms/tick |
+| --- | ---: | ---: | ---: | ---: |
+| Grid | 0.87 | 98.59 | 99.32 | 32.36 / 31.43 |
+| 16 groups, grid within group | 1.81 | 7.07 | 9.58 | 34.39 |
+| Arrival order | 1.33 | 4.55 | 6.29 | 34.48 |
+
+The 16 groups trade a little CPU for a much smaller tail. Arrival order gave the smallest p99 shift in this experiment. In a separate comparison with seed 718494030 and 3,000 measured ticks, arrival order used 34.19 ms per tick, compared with 31.15 and 31.48 for the grid. Exact timing depends on host load. To exercise a single queue, the in-process driver also accepts `SINGLE_PORT=0` through `15` up to 4,096 players. [The fixture tests](../../checks/replay.py) cover both sides of the 128-recipient turn boundary.
+
+### Packing rows along the edge
+
+[Openwater](https://github.com/arjaythedev/mmo-server-challenge/pull/13) expands sparse visibility masks with an eight-bit lookup table. Hell Casino builds its [4 KiB table](../../linux.h) once before the workers start. At the edge of each visibility circle, an exact distance test selects up to 32 subjects at a time. When those bits describe one run, the worker only needs its bounds. Otherwise the worker takes each byte of the mask in turn, adds the base index to eight precomputed offsets, and advances by the number of set bits.
+
+A viewer’s temporary list holds long runs and a separate vector of 16-bit row indices for scattered records and runs of one to four. The worker writes INFO first. It can then point the kernel at complete blocks of 105 contiguous STATE records, gather scattered records together into the private part of the packet, and copy the remaining runs. Only the last index vector can extend beyond the used portion of the scratch space, which has seven spare indices. Unaligned 16-byte copies overlap inside a packet. A three-byte pad protects the source at slot 65,535. Each final copy writes exactly 13 bytes.
+
+The [row tests](../../checks/row-spans.c) exercise byte masks, packet boundaries, the last legal row, and exact distance tests on both sides of the circle. The new worker buffers reduced the uninitialized data segment by 4,609,376 bytes relative to the intermediate implementation with a separate span for each sparse mask. The incoming queues reserve their worst case in virtual memory and touch only the bytes that arrive.
+
+### Compiler comparison
+
+[PR #26](https://github.com/arjaythedev/mmo-server-challenge/pull/26) trains GCC on a crowd before the release build. For comparison, I trained the same generated C code with `-fprofile-generate -fprofile-update=single` using a single worker and the in-memory driver (4,608 players, 80% chasing, 1,196 ticks), then rebuilt with `-fprofile-use -fprofile-partial-training`. For the table, the fixed-waypoint driver used 40% chasing, seed 213208811, 1,050 warmup ticks and 180 measured ticks. Each row gives the two runs in ms of process CPU per tick after deducting the driver's decode CPU. The order was A, B, C, C, B, A.
+
+| GCC options for the server | 16,500 players | 28,000 players |
+| --- | ---: | ---: |
+| A · Nelua release defaults (`-O2`) | 15.043 / 15.581 | 34.879 / 34.961 |
+| B · `-O3` with training | 14.866 / 14.793 | 34.016 / 33.384 |
+| C · `-O3` | 14.870 / 14.866 | 34.126 / 33.187 |
+
+At 28,000, all six delivered 1,508,370,102 STATE records. Plain `-O3` used 3.6% less CPU than the default and matched the trained build within 0.2%. The release uses `-O3` without a training stage. Both keep FP contraction off to preserve the scorer's distance and movement arithmetic.
+
+### Controls
+
+| Variable | Default | Effect |
+| --- | --- | --- |
+| `FANOUT_WORKERS` | Affinity count, up to 16 | Includes the simulation thread during fanout |
+| `FANOUT_RECEIVERS` | 2 with at least four CPUs, otherwise 0 | Start at 2,048 connections. Zero drains sockets on the worker pool |
+| `FANOUT_SENDERS` | 0 | Positive values enable separate senders at 512 connections. These require private copies across ticks |
+| `FANOUT_GATHER` | 1 for inline sends | Set to 0 for a packed baseline |
+
+The in-memory driver disables background receive and transmit so it can advance all clients in lockstep. `checks/udp-input.c` exercises the real socket handoff. The visibility audit also accepts `REJECT_GSO=1` for all segmented messages or `REJECT_GSO=2` for segmented scatter/gather messages and `TRANSIENT_ERRORS=1` to exercise send retries.
+
+The server writes a `capacity` line to stderr every ten seconds while occupied. Alongside the interface and ENA measurements, four interval counts help diagnose the socket path. `rx_budget_hits` counts inboxes that reached the 4,096-datagram limit, including invalid input. `tx_retries` counts extra attempts after EAGAIN or ENOBUFS. `tx_unsent` counts individual datagrams the kernel did not accept, even in a partially sent batch. `gso_fallbacks` counts segmented messages retried as separate datagrams. A fallback can succeed without any loss. The [output test](../../checks/udp-output.c) exercises partial sends, transient pressure, persistent failures and GSO rejection with shared rows.
+
+### Experimental late-tick comparison
+
+The default is `TICK_END_SKIP=0`. For a local A/B test, start the server with `TICK_END_SKIP=1 ./run.sh`, run the referee, then restart with `TICK_END_SKIP=0 ./run.sh` and repeat with the same seeds, terrain, CPU allocation and referee arguments.
+
+When enabled, a tick starting at least 50 ms late can omit its outbound snapshots, including STATE and TICK_END. The following tick always sends. Movement, actions and visibility history still advance, and reliable events remain queued. The server prints each skipped tick. Count the resulting gaps in the referee report. The [core rules](../../../../docs/CORE.md) require TICK_END every tick, so keep any skip-on results separate from challenge scores.
+
+### Earlier measurements
+
 On December 13, `dd6158f` held **21,500** for five minutes at 18 ms p95 and 25 ms p99. Its 22,000 ramp step passed at 22 ms p99. The official driver then tested the best ramp step of 22,500 for five minutes, saw 156 ms p99 against the 100 ms limit, and lowered the hold by 1,000. There was no 22,000 hold in that run. The seed changed between runs. Both the 22,500 and 21,500 holds had 100% measured visibility and zero drops. [December 13 benchmark](https://github.com/arjaythedev/mmo-server-challenge/pull/3#issuecomment-7681819605) · [December 12 benchmark](https://github.com/arjaythedev/mmo-server-challenge/pull/3#issuecomment-7659888467)
 
 The 22,500 hold’s server log counted 414,104 outbound ENA allowance events in two consecutive ten-second windows. In the second window the NIC sample peaked at 27.611 Gbit/s, the tick start ran up to 185.21 ms late, and the last flush finished up to 236.09 ms after its deadline origin. PPS allowance events stayed at zero. The passing 21,500 hold also recorded 122,388 outbound allowance events. These interval maxima show bandwidth shaping and late server work in the same window. They cannot apportion the client-side p99 between them. [AWS run and benchmark artifact](https://github.com/arjaythedev/mmo-server-challenge/actions/runs/49164411108)
@@ -344,12 +618,17 @@ The replay driver sends the same protocol to the built executable in process. It
 
 ```sh
 export BIND_ADDRESS=127.0.0.1 PORT=19600 HOTSPOT_SEED=390247388
-CROWD=256 CHASE_PERCENT=100 TIGHT_CROWD=1 RECONNECT_TICK=80 REJECT_GSO=1 \
-  AUDIT=1 WARM_TICKS=1400 SAMPLE_TICKS=120 \
-  LD_PRELOAD="$PWD/build/scaling/replay.so" ./build/hellcasino
+for mode in 0 1 2; do
+  HOTSPOT_SEED=594494449 REPLAY_CLOCK=1 FANOUT_WORKERS=2 \
+    CROWD=384 CHASE_PERCENT=100 TIGHT_CROWD=1 RECONNECT_TICK=80 RECONNECT_STRIDE=2 \
+    REJECT_GSO="$mode" TRANSIENT_ERRORS=1 AUDIT=1 WARM_TICKS=1400 SAMPLE_TICKS=120 \
+    LD_PRELOAD="$PWD/build/scaling/replay.so" ./build/hellcasino || exit 1
+done
 REPLAY_CLOCK=1 CROWD=20000 WARM_TICKS=2400 SAMPLE_TICKS=6000 \
   LD_PRELOAD="$PWD/build/scaling/replay.so" ./build/hellcasino
 ```
+
+The three 384-player tests each passed 222,622,280 directed visibility checks, including reconnects and forced transient send errors. The 8,000-player digest comparison with packing and gathering produced identical positions, reliable data and tip digests across 133,326,019 STATE records and 245,635 reliable chunks.
 
 The 22,500-player comparisons use the same fixed world seed as the official 20,500 hold. The local drivers and the official referee generate their own movement. The fixed-clock replay gives each tested build identical inputs. The first command runs the standard 40% hotspot crowd for 6,000 measured ticks. The second concentrates 75% of the same clients for a burst-demand stress case. Each JSON result reports the peak resident set of the server process including the in-process clients.
 
@@ -382,7 +661,7 @@ BIND_ADDRESS=127.0.0.1 PORT=26128 HOTSPOT_SEED=287573953 REPLAY_CLOCK=1 \
 
 The `loopback_payload_gbps` field uses elapsed wall time for the measured sends. The `peak_payload_gbps` and `peak_ipv4_gbps` fields describe demand per 20 game ticks. After the server exits, press Ctrl-C in both receiver terminals. Their two byte counts must add up to the server’s `wire bytes`. Restart the receivers before testing another build. During the measured ticks the fixture forwards each batch through the kernel and validates the protocol frames in process. Server process CPU includes both operations. The receivers run on the other two cores.
 
-To exercise the reliable queue, start `./run.sh` on the default loopback port and run `python3 checks/reliable-window.py` from the submission directory. The test delivers MOVE before HELLO, holds acknowledgements through 40 numbered replies, and reconnects on the same socket.
+To exercise the reliable queue, start `./run.sh` on the default loopback port and run `python3 checks/reliable-window.py` from the submission directory. The test delivers MOVE before HELLO, holds acknowledgements through 80 numbered replies, and reconnects on the same socket.
 
 The transport-only control uses the production UDP queues and 20,000 recipients on real local sockets. It sends one minimum-sized 42-byte tick per guest. The first three available CPUs serve the packets and the fourth drains the sockets. The control takes about twenty seconds.
 

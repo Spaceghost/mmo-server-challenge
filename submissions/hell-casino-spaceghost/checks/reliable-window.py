@@ -75,14 +75,14 @@ def run(host, port):
         _, applied = wait_tick(sock, first, 3, seen, rejected)
         assert applied == 81234
         # Each tick commits one numbered reply. Holding its ACK at 1 grows
-        # the window through 8, 16 and 32, without reaching the limit of 64.
-        for seq in range(3, 43):
+        # the window through 8, 16, 32 and 64, below the limit of 128.
+        for seq in range(3, 83):
             layer = struct.pack("<HBIB", 6, 4, seq, 1)
             send(sock, first, 1, seq + 1, seq, layer)
             outgoing, _ = wait_tick(sock, first, seq + 1, seen, rejected)
-        assert outgoing > 33 and seen == set(range(1, outgoing))
-        assert len(rejected) == 40
-        send(sock, first, outgoing, 43)
+        assert outgoing > 65 and seen == set(range(1, outgoing))
+        assert len(rejected) == 80
+        send(sock, first, outgoing, 83)
         sock.send(struct.pack("<BI", 6, first))
         for _ in range(20):
             data = sock.recv(1400)
@@ -101,4 +101,4 @@ def run(host, port):
 if __name__ == "__main__":
     run(sys.argv[1] if len(sys.argv) > 1 else "127.0.0.1",
         int(sys.argv[2]) if len(sys.argv) > 2 else 7000)
-    print("Reordered MOVE, cumulative ACK, 40 reliable replies and reconnect passed")
+    print("Reordered MOVE, cumulative ACK, 80 reliable replies and reconnect passed")
