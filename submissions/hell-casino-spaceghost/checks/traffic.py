@@ -37,6 +37,38 @@ def check_archive():
     print("All 16 traces reproduced the committed traffic chart.")
 
 
+def check_openwater():
+    with gzip.open(scaling / "openwater.json.gz", "rt") as source:
+        runs = json.load(source)
+    # Last column counts ticks with more than a full tick of work left
+    # in the IPv4 queue after transmission at a constant 40 Gbit/s.
+    for label, overdue in (("28000-f71818a", 16), ("28000-452b788", 68),
+                           ("27000-452b788", 0), ("26000-452b788", 0)):
+        run = runs[label]
+        report = run["report"]
+        players = int(label.split("-")[0])
+        assert players == report["players"] == report["online"]
+        assert run["first"] == report["warm_ticks"] == (players // 1000 - 1)*1200 + 320
+        assert report["sample_ticks"] == 6000
+        assert report["order_samples"] == report["tick_ends"] == players * 6000
+        assert report["tick_gaps"] == report["errors"] == report["incomplete"] == 0
+        arrivals = run["arrivals"]
+        assert len(arrivals) == 5
+        for i, (tick, arrived, expected) in enumerate(arrivals):
+            assert tick == run["first"] + 859 + 1200*i
+            assert arrived == expected > 0
+        data = traffic.ipv4(run)
+        assert sum(q > 50 for q in traffic.queue(data, 40)) == overdue
+        assert round(max(v for _, v in traffic.series(data)), 3) == report["peak_ipv4_gbps"]
+        assert round(sum(data)*8e-9/300, 3) == report["mean_ipv4_gbps"]
+        assert round(sum(b for b, _ in run["traffic"])/(300*players), 1) == report["bytes_per_player_s"]
+        assert round(20*report["ramp_and_hold_bytes"]/report["ramp_and_hold_slots"], 1) == report["ramp_and_hold_bytes_per_player_s"]
+        cpu, p95, p99, slow = traffic.timing(run)
+        assert round(cpu, 3) == report["server_cpu_ms_per_tick"]
+        assert (round(p95, 3), round(p99, 3), slow) == (report["work_p95_ms"], report["work_p99_ms"], report["over_50ms"])
+    print("Verified the three load levels and the original 28,000-player run on the Openwater route.")
+
+
 def check_holds():
     # The stock referee counts overloaded, under-budget runs as void even
     # when jitter would pass. Keep these and the failures in the archive.
@@ -111,6 +143,7 @@ def check_census(program):
 
 if __name__ == "__main__":
     check_archive()
+    check_openwater()
     check_holds()
     if len(sys.argv) > 1:
         check_census(sys.argv[1])

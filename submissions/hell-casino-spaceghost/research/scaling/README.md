@@ -420,6 +420,21 @@ I repeated the fixed-load test above with the [original entry](https://github.co
 
 Server CPU averaged 35.8% less over the two seeds and 34.8% less in the busiest seconds. CPU excludes the input and decode callbacks. Each peak spans 20 consecutive ticks. The traffic peak **rose 3.0%** on the first route and **fell 12.3%** on the second. Each run produced all 168 million tick markers with zero gaps, incomplete snapshots or decode errors. The shared host was quieter here than during the earlier runs. This in-memory test omits UDP delivery, and the wall times measure work per tick on an accelerated clock. Only a live hold measures the jitter that players see.
 
+#### Openwater’s route at three populations
+
+[Openwater’s official run](https://github.com/arjaythedev/mmo-server-challenge/pull/13#issuecomment-8120216170) reached 28,000 in the climb and held 26,000. I used its seed with Hell Casino’s own terrain and server. To reproduce the [four local traces](openwater.json.gz), use the [gradual admission command](#gradual-admission) with `HOTSPOT_SEED=321857849 CROWD_NAMES=1` and the indicated `CROWD`. Leave `WARM_TICKS` unset. Each extra thousand advances the start of the measured five minutes by another 1,200 ticks, so the three holds cover different parts of the route.
+
+| Players | Build | Server CPU ms/tick | Work p99 ms | Mean / peak IPv4 Gbit/s | Maximum queue ms | Ticks queued over 50 ms | Payload B/player/s, climb + hold / hold only |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 28,000 | f71818a | 49.39 | 44.62 | 25.18 / 41.53 | 57.84 | 16 | 80,058 / 109,811 |
+| 28,000 | 452b788 | 32.57 | 33.93 | 24.85 / 42.70 | 172.00 | 68 | 77,854 / 108,360 |
+| 27,000 | 452b788 | 30.64 | 32.41 | 23.20 / 39.79 | 1.04 | 0 | 75,343 / 104,927 |
+| 26,000 | 452b788 | 28.44 | 28.38 | 21.08 / 34.50 | 0.00 | 0 | 72,279 / 98,950 |
+
+At 28,000 the new binary used **34.1% less CPU**, but its busiest second sent **2.8% more bytes**. The model drains a constant 40 Gbit/s and samples the remaining queue after each 50 ms slot. In that model, the longer burst could delay even an on-time server by more than three ticks. The climb also dilutes the per-player average. At 27,000 the five-minute stretch alone exceeds 100,000 B/player/s even though the whole run averages 75,343.
+
+All four in-memory replays delivered every tick marker with zero gaps, incomplete snapshots or decode errors. Every chaser arrived at all five checks per run. [The archive test](../../checks/traffic.py) recomputes the peaks, queue lengths, per-player rates and timings. A live referee on the target host is still needed to measure delivery jitter and score the entry.
+
 ### Compiler comparison
 
 [PR #26](https://github.com/arjaythedev/mmo-server-challenge/pull/26) trains GCC on a crowd before the release build. For comparison, I trained the same generated C code with `-fprofile-generate -fprofile-update=single` using a single worker and the in-memory driver (4,608 players, 80% chasing, 1,196 ticks), then rebuilt with `-fprofile-use -fprofile-partial-training`. For the table, the fixed-waypoint driver used 40% chasing, seed 213208811, 1,050 warmup ticks and 180 measured ticks. Each row gives the two runs in ms of process CPU per tick after deducting the driver's decode CPU. The order was A, B, C, C, B, A.
