@@ -21,6 +21,27 @@ A third comparison tested 39 layouts on 24 further seeds (stream 278015811232250
 
 In a separate test I used a flow field for each map to compare 152 approaches with railings, forks and offset piers against the open floor. A screen of 16 legs per map put the best peak on a route that left 20 of 256 chasers outside the target on one leg. On a fresh 192 legs each (seed stream 15383429312559), the open floor had a 95th-percentile peak of 19,118. The best of four alternatives with all chasers arriving had a peak of 19,137 and 0.7% more total weight. The final floor keeps every walkway open. The reproduction driver below compares **open** floors only.
 
+### Short piers at full population
+
+The open floor also won a second test against four layouts with short piers between exchanges. The route model predicted a 6–11% reduction in the **mean** of the per-leg peaks. In the 28,000-player replay every candidate raised the **busiest second**. One also missed two arrivals. Only six of the 256 terrain cells in a salon are completely clear of walkable Doom sectors. Adding these barriers would have blocked playable space.
+
+| Floor | Mean peak pair weight | Mean Gbit/s | Busiest second Gbit/s | Missed arrivals |
+| --- | ---: | ---: | ---: | ---: |
+| Open | 435,964 | 23.534 | 35.151 | 0 |
+| Parallel (26, 6, 5, 1) | 409,765 | 24.004 | 36.916 | 2 |
+| Outer post (36, 6, 6, 1) | 389,286 | 23.165 | 36.108 | 0 |
+| Outer post (32, 10, 6, 1) | 390,025 | 23.275 | 36.176 | 0 |
+| Inner post (32, 14, 6, −1) | 396,874 | 23.386 | 37.677 | 0 |
+
+The second column samples 1,280 chasers over 64 jumps (16 seeds from stream 77782830445), with a fresh flow field for each layout. All arrived in that test. The last three columns use the [fixed-load replay](README.md#four-routes-at-fixed-load) with seed 627183023, 40% pursuit, 1,200 warmup ticks and 4,800 measured ticks. The replay includes other passengers, names, framing and IPv4/UDP headers. Each run produced 134,400,000 tick markers and checked 11,162 chasers at each of four stops. A single route cannot establish how often a different floor would win.
+
+<details>
+<summary>How the experimental maps were built</summary>
+
+The experimental loader allowed blocked cells (`0`) on foot. Each tuple gives the start, length, pitch and offset in cells. With an exchange at (20,20), block (20+i,20+j) for i in the indicated span and j from −13 to 13 congruent to the offset modulo pitch. An outer post adds (start+length,j−4) for j ≥ −10 in relative coordinates. An inner post adds (start−1,j−2) for j > −13. Also reflect (i,j) to (119−i,−1−j), repeat at 120-cell intervals between exchanges and transpose for vertical journeys. Leave the central two by two cells of each salon open. These were isolated experiments. The release loader still requires an open floor.
+
+</details>
+
 ## Earlier nine-exchange layout
 
 The comparisons below used the previous nine public 175 × 175-unit exchanges and a 3,500-unit boarding radius unless the table specifies another configuration.
