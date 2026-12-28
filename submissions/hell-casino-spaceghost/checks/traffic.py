@@ -66,7 +66,41 @@ def check_openwater():
         cpu, p95, p99, slow = traffic.timing(run)
         assert round(cpu, 3) == report["server_cpu_ms_per_tick"]
         assert (round(p95, 3), round(p99, 3), slow) == (report["work_p95_ms"], report["work_p99_ms"], report["over_50ms"])
+    check_openwater_peak(runs["28000-452b788"])
     print("Verified the three load levels and the original 28,000-player run on the Openwater route.")
+
+
+def check_openwater_peak(run):
+    audit = json.loads((scaling / "open-audit.json").read_text())
+    for key in ("players", "warm_ticks", "sample_ticks", "state_records", "tick_ends",
+                "incomplete", "errors", "tick_gaps"):
+        assert run["report"][key] == audit[key]
+    assert audit["observers"] == 32 and audit["pair_checks"] > 15_000_000_000
+    assert audit["near_checks"] and audit["far_checks"] and audit["audit_errors"] == 0
+    data = traffic.ipv4(run)
+    peak = max(range(len(data)-19), key=lambda i: sum(data[i:i+20]))
+    start = run["first"] + peak - audit["first"]
+    assert start >= 8 and start+20 <= audit["frames"] and start % 4 == 0
+    with (scaling / "open-census.csv").open() as source:
+        rows = [list(map(int, row)) for row in list(csv.reader(source))[1:]]
+    assert [r[0] for r in rows] == list(range(8, audit["frames"], 4))
+    floor = survey = required = near = chasers = 0
+    for offset, a, b, c, d, far, count, close, chasing in rows:
+        records = a+b+c+d+far
+        assert a+b+c+d <= close <= count and chasing <= count and records <= count
+        if start <= offset < start+20:
+            # Pool recipients for a conservative header and packet floor.
+            frames = (records+104)//105
+            markers = 4*audit["players"]
+            floor += 13*records + 9*frames + 49*max(frames, markers) + 21*markers
+            required += records
+            survey += count
+            near += close
+            chasers += chasing
+    assert run["first"] + peak == 36558
+    assert (required, survey) == (353507972, 374442497)
+    assert (near, chasers) == (173225384, 368587406)
+    assert floor < sum(data[peak:peak+20]) and round(floor*8e-9, 2) == 38.42
 
 
 def check_holds():

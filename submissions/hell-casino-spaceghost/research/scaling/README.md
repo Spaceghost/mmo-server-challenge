@@ -165,6 +165,7 @@ The [independent census](visibility_floor.cpp) reads the TICK_END positions of a
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | Fixed · #18 | 7,704 | 309,311,804 | 310,721,338 | 98.35% | 50.61% | 33.63 | 34.12 |
 | Gradual · #20 rerun | 32,961 | 333,445,620 | 356,282,668 | 98.05% | 44.74% | 36.25 | 40.59 |
+| Gradual · [#13](#openwaters-route-at-three-populations), varied names | 36,558 | 353,507,972 | 374,442,497 | 98.44% | 46.26% | 38.42 | 42.70 |
 
 To reproduce the second row, repeat the [gradual run](#gradual-admission) with seed 627183023, `AUDIT_VIEWERS=32` and `CROWD_POSITION_TRACE=build/positions.f32` (1.34 GB). The second starts 241 ticks into the measured hold. Include eight earlier frames as history and five consecutive four-tick blocks. For the fixed route instead, add the position trace to the command above and use `skip=5296` and `7704` as the final argument.
 
@@ -176,6 +177,17 @@ python3 -B checks/traffic.py build/visibility-floor
 ```
 
 Sum the four near columns and `far_once` over the five output rows to get the minimum record count. The last three columns give total survey records, near records and records between chasers. These estimates apply to these positions. A different route or a different set of movements changes the lower bound.
+
+On the Openwater route, the floor for the busiest second accounts for **90.0%** of the measured traffic. The survey records alone cost 38.94 Gbit/s before any headers. A separate run with [32 sampled viewers](open-audit.json) made 15,108,971,648 pair checks with zero errors, including 14 viewers following the cart. Its payload bytes and packet counts matched the uninstrumented run on every measured tick.
+
+To reproduce the [32-block census](open-census.csv), repeat the gradual 28,000-player run with `HOTSPOT_SEED=321857849 CROWD_NAMES=1 AUDIT_VIEWERS=32 CROWD_POSITION_TRACE=build/positions.f32`. Start the extract at tick 36,490. The first eight frames provide history. The one-second peak falls in blocks 15 through 19, counting from zero.
+
+```sh
+dd if=build/positions.f32 of=build/river.f32 bs=224000 skip=3770 count=136
+sha256sum build/river.f32  # compare with open-audit.json
+build/visibility-floor 28000 build/river.f32 0 32 36498 >build/river.csv
+cmp build/river.csv research/scaling/open-census.csv
+```
 
 ### Live checks on the shared host
 
