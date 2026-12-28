@@ -33,7 +33,9 @@ const duels = [0, 1].map(site => [...execFileSync(driver, [String(site)])]);
 const browser = await chromium.launch({
   executablePath: process.env.CHROME_BIN,
   headless: true,
-  args: ["--no-proxy-server", "--enable-unsafe-webgpu", "--disable-gpu-watchdog"],
+  args: process.env.CASINO_VULKAN === "1"
+    ? (await import("../../checks/graphics.mjs")).graphicsArgs("webgpu")
+    : ["--no-proxy-server", "--enable-unsafe-webgpu", "--disable-gpu-watchdog"],
 });
 try {
   const p = await browser.newPage({ viewport: { width, height } });

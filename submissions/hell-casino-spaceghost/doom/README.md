@@ -229,7 +229,7 @@ The skull cursor, red lettering and switch sounds come from Freedoom Phase 2 v0.
 
 ### Recording the browser tour
 
-Serve `web/` at the root of a local origin. From the submission directory, use Node with Playwright Core and a WebGPU-capable Chromium. `PLAYWRIGHT_MODULE` and `CHROME_BIN` can specify installations outside the project. The camera track samples the original engine clock at 30 frames per second. The [two scripted duels](lantern/duel.c) send footwork, aim and fire through the [20 Hz combat simulation](../arena.h). Each seat’s 48-byte snapshot supplies the other player’s facing direction. The recorder interpolates positions between ticks and draws the poses, shots and lighting through the same [ring painter](../web/arena/paint.js) as a live match. The recorder renders each frame at 3,840 × 2,400, checks the splat coverage and downsamples to 1,920 × 1,200. The encodes are silent.
+Serve `web/` at the root of a local origin. From the submission directory, use Node with Playwright Core and a WebGPU-capable Chromium. `PLAYWRIGHT_MODULE` and `CHROME_BIN` can specify installations outside the project. On Linux, set `CASINO_VULKAN=1` with a working Vulkan driver to use the [same ANGLE settings](../checks/graphics.mjs) as the hardware WebGPU checks. The camera track samples the original engine clock at 30 frames per second. The [two scripted duels](lantern/duel.c) send footwork, aim and fire through the [20 Hz combat simulation](../arena.h). Each seat’s 48-byte snapshot supplies the other player’s facing direction. The recorder interpolates positions between ticks and draws the poses, shots and lighting through the same [ring painter](../web/arena/paint.js) as a live match. The recorder renders each frame at 3,840 × 2,400, checks the splat coverage and saves the original PNGs. FFmpeg downsamples the in-game copies to 1,920 × 1,200. The encodes are silent.
 
 ```sh
 frames=$(mktemp -d)
@@ -243,6 +243,10 @@ ffmpeg -y -framerate 30 -i "$frames/%05d.png" -vf scale=1920:1200:flags=lanczos 
   -an -pix_fmt yuv420p -c:v libx264 -threads 3 -crf 20 -movflags +faststart "$out/riverboat-demo.mp4"
 ffmpeg -y -i "$frames/00000.png" -vf scale=1920:1200:flags=lanczos \
   -frames:v 1 -c:v libwebp -quality 92 "$out/attract-poster.webp"
+
+# Optional full-resolution master for local playback
+ffmpeg -y -framerate 30 -i "$frames/%05d.png" -an -pix_fmt yuv420p \
+  -c:v libx264 -threads 3 -preset veryfast -crf 16 -movflags +faststart build/riverboat-4k.mp4
 ```
 
 ### Native demo loop
