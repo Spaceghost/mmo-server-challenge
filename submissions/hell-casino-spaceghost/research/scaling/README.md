@@ -262,6 +262,18 @@ taskset -c 0-3 ../../target/release/tide-bot --host 127.0.0.1 --port 28600 \
   --mode hold --warmup instant --count 5000 --secs 300 --out build/hold.json
 ```
 
+#### Where the local hold failed at 5,500
+
+Changing the count above to 5,500 crossed both jitter limits in all three runs. Each trial shared CPUs 0–3 between three server workers and three stock referee threads. The second set `FANOUT_RECEIVERS=2`. The third restored inline reception and pinned the main thread to CPU 3 and the two additional workers to CPUs 0 and 1 after startup. The referee could use all four CPUs throughout.
+
+| Reception and worker placement | Jitter p95 / p99 ms | Input p95 / p99 ms | Slow loops | Visibility checks | Moves | Late USEs | Verdict |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| Inline | 86 / 203 | 83 / 117 | 0.694% | 28,730,786 | 33,066,183 | 5 | Fail |
+| Two receivers | 98 / 354 | 84 / 128 | 0.664% | 27,454,432 | 33,115,236 | 7 | Fail |
+| Inline, pinned | 131 / 285 | 82 / 136 | 0.771% | 28,277,904 | 33,017,891 | 157 | Fail |
+
+Across the three [referee reports](local-holds.json), all 84,463,122 visibility checks and 99,199,310 movement checks passed with zero missed ticks or dropped connections. The server reported no receive budget hits, retries or unsent datagrams. The longest delays starting a tick were 294, 469 and 582 ms respectively. Individual runs on a shared desktop cannot establish the best worker placement on a dedicated machine.
+
 ### Bandwidth at 30,000 and 32,000
 
 Repeating the two-worker fixed-load replay with `HOTSPOT_SEED=718494030` exercised a different path. The driver found no tick gaps, incomplete snapshots or decode errors in either run. Every chaser was in range at all five checks.
