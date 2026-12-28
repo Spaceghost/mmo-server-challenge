@@ -374,6 +374,19 @@ env PORT=28332 BIND_ADDRESS=127.0.0.1 HOTSPOT_SEED=718494030 REPLAY_CLOCK=1 \
   LD_PRELOAD="$PWD/build/stock-nav/replay.so" ./build/hellcasino
 ```
 
+#### Five minutes with names of all lengths
+
+I repeated the fixed-load test above with the [original entry](https://github.com/Spaceghost/mmo-server-challenge/commit/f71818acbacae0d2a418f5d96a9b2f5d9d22c208) and [452b788](https://github.com/Spaceghost/mmo-server-challenge/commit/452b78880f292dbd8fafd553f9d085accf09db42). These runs include both the map and server changes. Use each revision’s own terrain, the same replay library and the command above with `WARM_TICKS=2400 SAMPLE_TICKS=6000`. The two seeds come from [#18](https://github.com/arjaythedev/mmo-server-challenge/pull/18#issuecomment-8000132092) and [#20](https://github.com/arjaythedev/mmo-server-challenge/pull/20#issuecomment-8127918330). The rows follow execution order.
+
+| Seed | Build | Server CPU ms/tick | CPU ms/tick in busiest second | Wall time p95 / p99 ms | Ticks over 50 ms | Peak IPv4 Gbit/s |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 718494030 | 452b788 | 29.294 | 34.796 | 23.24 / 30.06 | 8 | 34.141 |
+| 718494030 | f71818a | 45.658 | 52.122 | 31.32 / 39.68 | 11 | 33.161 |
+| 627183023 | f71818a | 45.495 | 54.881 | 32.02 / 40.68 | 16 | 40.122 |
+| 627183023 | 452b788 | 29.255 | 34.956 | 22.83 / 30.85 | 9 | 35.175 |
+
+Server CPU averaged 35.8% less over the two seeds and 34.8% less in the busiest seconds. CPU excludes the input and decode callbacks. Each peak spans 20 consecutive ticks. The traffic peak **rose 3.0%** on the first route and **fell 12.3%** on the second. Each run produced all 168 million tick markers with zero gaps, incomplete snapshots or decode errors. The shared host was quieter here than during the earlier runs. This in-memory test omits UDP delivery, and the wall times measure work per tick on an accelerated clock. Only a live hold measures the jitter that players see.
+
 ### Compiler comparison
 
 [PR #26](https://github.com/arjaythedev/mmo-server-challenge/pull/26) trains GCC on a crowd before the release build. For comparison, I trained the same generated C code with `-fprofile-generate -fprofile-update=single` using a single worker and the in-memory driver (4,608 players, 80% chasing, 1,196 ticks), then rebuilt with `-fprofile-use -fprofile-partial-training`. For the table, the fixed-waypoint driver used 40% chasing, seed 213208811, 1,050 warmup ticks and 180 measured ticks. Each row gives the two runs in ms of process CPU per tick after deducting the driver's decode CPU. The order was A, B, C, C, B, A.
