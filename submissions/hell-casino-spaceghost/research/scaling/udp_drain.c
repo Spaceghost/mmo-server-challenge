@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/epoll.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 
 enum { BATCH = 8, SERVER_PORTS = 16, BASE_PORT = 17300 };
@@ -39,15 +40,32 @@ int main(int argc, char **argv) {
             return 2;
         }
     }
-    int groups = (int)(players + SERVER_PORTS - 1) / SERVER_PORTS;
+    const char *mode = getenv("CROWD_PLAYER_SOCKETS");
+    int separate = mode && atoi(mode);
+    int first = atoi(argv[1]);
+    int groups = separate ? (int)players : (int)(players + SERVER_PORTS - 1) / SERVER_PORTS;
+    /* Only the receiver needs extra descriptors. Never change the hard limit. */
+    struct rlimit limit;
+    if (getrlimit(RLIMIT_NOFILE, &limit)) fail("getrlimit");
+    rlim_t needed = (groups + 1) / 2 + 16;
+    if (limit.rlim_cur < needed) {
+        limit.rlim_cur = needed;
+        if (needed > limit.rlim_max) {
+            fputs("Not enough file descriptors for these UDP queues.\n", stderr);
+            return 2;
+        }
+        if (setrlimit(RLIMIT_NOFILE, &limit)) fail("setrlimit");
+    }
+    struct queue { int fd; unsigned long long bytes; };
+    struct queue *queues = calloc(groups, sizeof *queues);
+    if (!queues) fail("calloc");
     int poller = epoll_create1(EPOLL_CLOEXEC);
     if (poller < 0)
         fail("epoll_create1");
     signal(SIGTERM, stop);
     signal(SIGINT, stop);
     struct sockaddr_in addr = {.sin_family = AF_INET};
-    inet_pton(AF_INET, "127.66.22.4", &addr.sin_addr);
-    for (int i = atoi(argv[1]); i < groups; i += 2) {
+    for (int i = first; i < groups; i += 2) {
         int fd = socket(AF_INET, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
         int enable = 1, buffer = 4 * 1024 * 1024;
         if (fd < 0)
@@ -56,10 +74,12 @@ int main(int argc, char **argv) {
             fail("UDP_GRO");
         if (setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &buffer, sizeof buffer))
             fail("SO_RCVBUF");
-        addr.sin_port = htons(BASE_PORT + i);
+        addr.sin_addr.s_addr = htonl(0x7f421604u + (separate ? i % SERVER_PORTS + 1 : 0));
+        addr.sin_port = htons(BASE_PORT + (separate ? i / SERVER_PORTS : i));
         if (bind(fd, (void *)&addr, sizeof addr))
             fail("bind");
-        struct epoll_event watch = {.events = EPOLLIN, .data.fd = fd};
+        queues[i].fd = fd;
+        struct epoll_event watch = {.events = EPOLLIN, .data.ptr = &queues[i]};
         if (epoll_ctl(poller, EPOLL_CTL_ADD, fd, &watch))
             fail("epoll_ctl");
     }
@@ -74,16 +94,18 @@ int main(int argc, char **argv) {
     unsigned long long bytes = 0, messages_read = 0;
     struct epoll_event events[128];
     for (;;) {
-        int ready = epoll_wait(poller, events, 128, stopping ? 0 : 200);
+        int draining = stopping;
+        int ready = epoll_wait(poller, events, 128, draining ? 0 : 200);
         if (ready < 0) {
             if (errno == EINTR)
                 continue;
             fail("epoll_wait");
         }
-        if (stopping && !ready)
+        if (draining && !ready)
             break;
         for (int i = 0; i < ready; ++i) {
-            int n = recvmmsg(events[i].data.fd, messages, BATCH, MSG_DONTWAIT, NULL);
+            struct queue *q = events[i].data.ptr;
+            int n = recvmmsg(q->fd, messages, BATCH, MSG_DONTWAIT, NULL);
             if (n < 0) {
                 if (errno == EAGAIN || errno == EINTR)
                     continue;
@@ -95,9 +117,18 @@ int main(int argc, char **argv) {
                     fputs("Truncated UDP receive\n", stderr);
                     return 2;
                 }
-                bytes += messages[j].msg_len;
+                q->bytes += messages[j].msg_len;
             }
         }
     }
-    printf("{\"bytes\":%llu,\"gro_messages\":%llu}\n", bytes, messages_read);
+    for (int i = first; i < groups; i += 2) bytes += queues[i].bytes;
+    printf("{\"bytes\":%llu,\"gro_messages\":%llu", bytes, messages_read);
+    if (separate) {
+        printf(",\"received_by_player\":[");
+        for (int i = first; i < groups; i += 2)
+            printf("%s%llu", i == first ? "" : ",", queues[i].bytes);
+        putchar(']');
+    }
+    puts("}");
+    free(queues);
 }

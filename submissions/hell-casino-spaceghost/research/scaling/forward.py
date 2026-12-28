@@ -11,13 +11,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("server", type=Path, nargs="?", default=Path("build/hellcasino"),
                         help="executable to test with the current directory's terrain.txt")
+    parser.add_argument("--per-player", action="store_true",
+                        help="give every player a separate UDP queue and compare every byte total")
     args = parser.parse_args()
     cpus = sorted(os.sched_getaffinity(0))
     # Prefer separate CPUs for the drains, but allow a smaller test machine.
     server_cpus = ",".join(map(str, cpus[:2]))
     drains = cpus[2:4] or cpus
     library = (tools / "forward.so").resolve(strict=True)
-    env = dict(os.environ)
+    env = dict(os.environ, CROWD_PLAYER_SOCKETS="1" if args.per_player else "0")
     for key, value in dict(PORT=28400, CROWD=28000, HOTSPOT_SEED=594494449,
                            CHASE_PERCENT=40, WARM_TICKS=1650, SAMPLE_TICKS=180).items():
         env.setdefault(key, str(value))
@@ -26,7 +28,7 @@ def main():
         for i in range(2):
             reader = subprocess.Popen([
                 "taskset", "-c", str(drains[i % len(drains)]), tools / "udp-drain", str(i), env["CROWD"]
-            ], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            ], stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
             readers.append(reader)
             line = reader.stderr.readline()
             if line != b"ready\n":
@@ -45,8 +47,18 @@ def main():
         if reader.returncode:
             raise SystemExit(errors.decode().strip() or "UDP receiver failed")
     result = json.loads(run.stdout)
-    result["received_payload_bytes"] = sum(json.loads(out)["bytes"] for out, _ in outputs)
+    queues = [json.loads(out) for out, _ in outputs]
+    result["received_payload_bytes"] = sum(q["bytes"] for q in queues)
+    if args.per_player:
+        sent = result.pop("sent_by_player")
+        received = [0] * int(env["CROWD"])
+        for shard, totals in enumerate(queues):
+            received[shard::2] = totals["received_by_player"]
+        result["player_sockets"] = len(received)
+        result["mismatched_players"] = sum(x != y for x, y in zip(sent, received, strict=True))
     print(json.dumps(result))
+    if result.get("mismatched_players"):
+        raise SystemExit("Per-player UDP byte totals differ")
     if result["sent_payload_bytes"] != result["received_payload_bytes"]:
         raise SystemExit("UDP sender and receiver byte totals differ")
 

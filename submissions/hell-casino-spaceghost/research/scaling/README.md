@@ -177,6 +177,8 @@ Sum the four near columns and `far_once` over the five output rows to get the mi
 
 ### Live checks on the shared host
 
+[Upstream CI on 5c61580](https://github.com/arjaythedev/mmo-server-challenge/actions/runs/52208499263/job/161446531550) held all 200 players at 20 Hz with 1 / 1 ms tick jitter, 45 / 45 ms input latency, all 481,139 movement checks correct and no misses in 65,051 near or 282,285 far visibility checks. There were no missed ticks or drops.
+
 [Upstream CI on c000966](https://github.com/arjaythedev/mmo-server-challenge/actions/runs/52198728424/job/161415316304) passed the submission check with 200 players for 120 seconds. It recorded 1 / 1 ms p95 / p99 tick jitter, 45 / 45 ms input latency, all 481,274 movement checks correct and no misses in 60,153 near or 216,516 far visibility checks. All expected ticks arrived. The referee recorded zero drops and zero protocol violations.
 
 I ran the [CI conformance command](../../../../.github/workflows/ci.yml) twice against `./run.sh` with the shipped terrain, seed 42 and default workers. The second run started with a clean Ubuntu 24.04 container, ran `install.sh` as root, then built and ran the entry as an unprivileged user with GCC 13.3. Both checks connected all 200 clients for 120 seconds. Each recorded all expected tick slots, zero drops, zero missed visibility updates, correct movements and no malformed datagrams.
@@ -207,6 +209,10 @@ I repeated the five-minute holds with instant warmup and the final socket diagno
 | 4,000 repeat | 493 / 1,202 ms | 100 / 195 ms | 19,053,716 | 24,056,400 | 0 / 0 | Failed jitter and input latency |
 
 All measured visibility checks passed. The largest recorded tick start delays for the last three trials were 20, 431 and 1,195 ms respectively. None of those trials logged an exhausted receive budget, send retry, unsent datagram or GSO fallback. These counters cover the server's socket calls and cannot rule out delays elsewhere on the host.
+
+[Upstream CI on 5c61580](https://github.com/arjaythedev/mmo-server-challenge/actions/runs/52208499263/job/161446531550) also passed with 200 players for 120 seconds, 1 / 1 ms p95 / p99 tick jitter and 45 / 45 ms input latency. All 481,139 moves and acknowledgements were correct. The referee saw every tick and all 347,336 visibility checks passed.
+
+Two further 4,000-player trials on that build tested CPU placement under heavy contention. Both used the same seeds and instant warmup. With four server and two referee threads sharing CPUs 0–3 the referee **voided** the run (6.5% slow loop iterations). Tick jitter was 1,664 / 2,001 ms, with 20,059,874 visibility checks passed. Pinning one server thread to CPU 3 and three referee workers to CPUs 0–2 **failed** with 2,001 / 2,001 ms jitter and connection losses. A late sample of Linux `/proc/<pid>/schedstat` on the latter run showed 76 s of execution and 146 s waiting to run on the server thread. Neither run established a higher live count.
 
 Run the server and the referee in two terminals, both in the submission directory. This reproduces the local comparison on CPUs 0 through 3. Change the paths and CPU numbers if necessary.
 
@@ -250,7 +256,7 @@ python3 -B research/scaling/forward.py
 
 The defaults follow 28,000 guests through 1,650 warmup ticks in memory and send the next 180 ticks through the kernel. Override `CROWD`, `HOTSPOT_SEED`, `WARM_TICKS` or `SAMPLE_TICKS` in the environment. To compare an earlier build, run the same script by absolute path from that build's submission directory, passing the server executable as its argument. The driver reads `terrain.txt` from the working directory. The client decoder checks frames before loopback delivery. The receivers count bytes, so a matching total alone cannot establish correct client ordering or latency.
 
-I ran this test in the order PR #3, this build, this build, PR #3, with the default seed 594494449 and each version's terrain. CPU subtracts the two client callbacks as in the [gradual comparison](#gradual-admission). It includes the server's calls into Linux. The input side runs in memory and the receivers use UDP GRO. Elapsed time includes the client decoder and any scheduling delays.
+I first ran this test in the order PR #3, updated, updated, PR #3, with the default seed 594494449 and each version's terrain. CPU subtracts the two client callbacks as in the [gradual comparison](#gradual-admission). It includes the server's calls into Linux. The input side runs in memory and the receivers use UDP GRO. Elapsed time includes the client decoder and any scheduling delays.
 
 | Build | Received payload per run | STATE records per run | Server CPU ms/tick | Elapsed p99 ms | Peak IPv4 at 20 Hz |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -258,6 +264,27 @@ I ran this test in the order PR #3, this build, this build, PR #3, with the defa
 | This build | 36,196,082,825 B | 2,687,670,319 | 192.37 / 190.32 | 488 / 405 | 37.01 Gbit/s |
 
 Both builds produced 5,040,000 tick markers per run without gaps, incomplete snapshots or decode errors. Each received byte count matched the sender. The new route required 7.7% more STATE records during this short window. Mean server CPU fell 5.0% with delivery included (201.40 to 191.35 ms per tick). Including both client callbacks the reduction was 1.2%. Every measured tick took over 50 ms on two server CPUs. This test measures the cost of sending the updates. It does not demonstrate a live 28,000-player hold.
+
+#### One UDP receive queue per player
+
+The [stock referee](../../../../crates/bot/src/shard.rs) binds an individual UDP socket for each player. The original fixture shares a receive queue across up to sixteen clients. In a repeat of the shared-queue trial one run of the earlier build received 23,530,725 fewer bytes than it sent. The other three totals matched. To measure individual deliveries, give each of the sixteen server ports its own loopback destination address. Every client then has a distinct address and port pair. The two receivers increase their own soft file descriptor limits if needed, without changing system settings.
+
+```sh
+python3 -B research/scaling/build_nav.py
+python3 -B checks/udp-forward.py
+python3 -B research/scaling/forward.py --per-player
+```
+
+I repeated the original, updated, updated, original order with 28,000 separate sockets. This used [the server at 5c61580](https://github.com/Spaceghost/mmo-server-challenge/commit/5c6158062c718ef427f5b279df44af22be8b5279) for the updated entry. The route driver and nine-second measurement window are the same as above.
+
+| Server | Payload per run | Sockets with a byte mismatch | Server CPU ms/tick | Elapsed p99 ms |
+| --- | ---: | ---: | ---: | ---: |
+| PR #3 `f71818a` | 33,623,666,716 B | 0 / 0 | 202.82 / 203.76 | 440 / 413 |
+| Hell Casino `5c61580` | 36,196,068,755 B | 0 / 0 | 201.71 / 199.67 | 2,187 / 364 |
+
+All 112,000 per-player totals matched, accounting for 139,639,470,942 payload bytes. The simulation produced 5,040,000 tick markers on each run with no gaps or decode errors. The updated build sent 7.7% more STATE records in this window. Mean server CPU including Linux sends fell 1.3%. The largest p99 exceeded two seconds on the shared host. These are throughput and delivery measurements. The checks on individual sockets compare byte counts, so they cannot detect reordering or equal-length substitutions.
+
+#### Earlier queue and flush comparisons
 
 The [earlier loopback test](#reproduction) used the fixed waypoint driver with 28,000 clients, 1,100 warmup ticks and 150 measured ticks. Two CPUs ran the server and two drained UDP. With `FANOUT_GATHER` set to 0, 1, 1, 0 in succession, CPU excluding decode was 192.420, 178.255, 176.670 and 182.594 ms per tick. The two receivers accounted for all 17.62 GB in each run. Sharing rows reduced mean CPU time by 5.4% including kernel delivery. This test runs without a 20 Hz clock.
 

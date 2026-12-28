@@ -82,6 +82,8 @@ static uint64_t decode_cpu[16];
 static int (*system_clock)(clockid_t, struct timespec *);
 #ifdef CROWD_FORWARD_UDP
 enum { PEER_ADDRESS = 0x7f421604, PEER_PORT = 17300 }; /* 127.66.22.4 */
+static int separate_peers;
+static uint64_t delivered[16][4096];
 static int (*kernel_sendmmsg)(int, struct mmsghdr *, unsigned, int);
 static struct __attribute__((aligned(64))) {
     uint64_t bytes, calls, messages, samples, cpu_ns;
@@ -137,6 +139,12 @@ static void report_sends(void) {
             (unsigned long long)bytes, (unsigned long long)calls, (unsigned long long)messages,
             (unsigned long long)samples, (unsigned long long)cpu_ns);
     printf(",\"sent_payload_bytes\":%llu", (unsigned long long)bytes);
+    if (separate_peers) {
+        printf(",\"sent_by_player\":[");
+        for (unsigned i = 0; i < count; ++i)
+            printf("%s%llu", i ? "," : "", (unsigned long long)delivered[i % 16][i / 16]);
+        putchar(']');
+    }
 }
 #else
 enum { PEER_ADDRESS = INADDR_LOOPBACK, PEER_PORT = 10000 };
@@ -178,6 +186,7 @@ int clock_gettime(clockid_t clock, struct timespec *time) {
 __attribute__((constructor)) static void init(void) {
     system_clock = dlsym(RTLD_NEXT, "clock_gettime");
 #ifdef CROWD_FORWARD_UDP
+    separate_peers = setting("CROWD_PLAYER_SOCKETS", 0);
     kernel_sendmmsg = dlsym(RTLD_NEXT, "sendmmsg");
     if (!kernel_sendmmsg)
         abort();
@@ -305,8 +314,14 @@ int recvmmsg(int fd, struct mmsghdr *ms, unsigned max, int flags, struct timespe
         if (!size)
             continue;
         struct sockaddr_in *peer = m->msg_name;
+        unsigned address = PEER_ADDRESS;
+#ifdef CROWD_FORWARD_UDP
+        /* Keep the same port ordinal and use a different loopback address
+         * per server socket. Each player now owns a receive queue. */
+        if (separate_peers) address += port + 1;
+#endif
         *peer = (struct sockaddr_in){.sin_family = AF_INET,
-                                     .sin_addr.s_addr = htonl(PEER_ADDRESS),
+                                     .sin_addr.s_addr = htonl(address),
                                      .sin_port = htons(PEER_PORT + (single_port < 16 ? i : i / 16))};
         m->msg_flags = 0;
         ms[n++].msg_len = size;
@@ -357,6 +372,9 @@ static void receive(unsigned port, struct msghdr *m) {
     if (step < warm) per_port[port].warm_bytes += remaining;
 #endif
     if (step >= warm) {
+#ifdef CROWD_FORWARD_UDP
+        if (separate_peers) delivered[port][index / 16] += remaining;
+#endif
         per_port[port].value.bytes += remaining;
         per_port[port].value.datagrams += (remaining + width - 1) / width;
         if (departures)
