@@ -29,5 +29,5 @@ static void draw_peer_sprite(vissprite_t *vis, patch_t *patch) {
     }
     dc_texturemid = mid;
     dc_x = vis->x2+1;
-    covered_pixels += skipped;
+    if (casino_peer_column & 2) covered_pixels += skipped;
 }

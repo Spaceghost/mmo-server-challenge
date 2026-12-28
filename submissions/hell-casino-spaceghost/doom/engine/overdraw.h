@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Doom clips from back to front. Between two masked walls or other actors,
-// opaque passenger posts can be resolved from the front. Record high-resolution
-// clothing in the original projection order before reversing any paint.
+// Doom clips from back to front. Between masked walls, fuzzy sprites and
+// flying coins, resolve all opaque posts from the front. Record costumes
+// in projection order before reversing any paint.
 #include <limits.h>
 #include <stdint.h>
 #include <string.h>
@@ -32,7 +32,7 @@ static int run_count[SCREENWIDTH];
 static void paint_peer(int peer, int length, int lo, int end) {
     dc_yl = lo;
     dc_yh = end-1;
-    covered_pixels -= end-lo;
+    if (peer & 2) covered_pixels -= end-lo;
     casino_column(dc_x, lo, end-1, peer);
     casino_post(length);
 }
@@ -43,7 +43,7 @@ static void draw_peer_post(int peer, int length) {
     int lo = dc_yl, end = dc_yh+1;
     int x = dc_x, n = run_count[x];
     PeerRun *r = visible_runs[x];
-    covered_pixels += end-lo;
+    if (peer & 2) covered_pixels += end-lo;
     int a = 0;
     while (a < n && r[a].end < lo) ++a;
     if (a < n && r[a].lo <= lo && r[a].end >= end) return;
@@ -74,8 +74,8 @@ static void flush_peers(void) {
         queued_owner = p->owner;
         R_DrawVisSprite(spr, spr->x1, spr->x2);
     }
-    // The public counter includes every projected pixel, even on top
-    // of a nearer guest. Add only those omitted by the coverage test.
+    // Only the passenger bit (2) counts, even when a nearer piece of
+    // scenery occludes the entire guest. Restore the skipped coverage.
     casino_count_pixels(covered_pixels);
     mfloorclip = floor;
     mceilingclip = ceiling;
@@ -84,8 +84,9 @@ static void flush_peers(void) {
 }
 
 static void clipped_peer(vissprite_t *spr) {
-    if (!(spr->mobjflags & 0x40000000) ||
-        spr->patch < 0 || !spr->colormap || detailshift ||
+    // Coins use a different painter. Fuzz samples its background, which
+    // makes the back-to-front order observable.
+    if (spr->patch < 0 || !spr->colormap || detailshift ||
         spr->x1 < 0 || spr->x2 >= SCREENWIDTH || spr->x2 < spr->x1) {
         flush_peers();
         R_DrawVisSprite(spr, spr->x1, spr->x2);

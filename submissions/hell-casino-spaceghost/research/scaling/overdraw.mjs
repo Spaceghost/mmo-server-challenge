@@ -16,7 +16,8 @@ try {
   await p.route(url.href, r => r.fulfill({ contentType: "text/html", body: "<!doctype html>" }));
   await p.route("**/reference.wasm", r => r.fulfill({ contentType: "application/wasm", body: prior }));
   await p.goto(url.href);
-  const summary = await p.evaluate(async wardrobe => {
+  const summary = await p.evaluate(async option => {
+    const wardrobe = option === "--wardrobe" ? "forward" : option === "--wardrobe-reverse" ? "reverse" : null;
     const [{ default: createDoom }, { resources }, { mapBytes, deck }] = await Promise.all([
       import("/doom/engine.js"), import("/doom/resources.js"), import("/map.js"),
     ]);
@@ -90,6 +91,9 @@ try {
       }
       return { attempts };
     }
+    // Compare all pixels and ownership in matching modes. Earlier engines
+    // only support the 64-pose search, so keep it as the default.
+    const dressed = option === "--check-wardrobe" ? 2046 : 1022;
     let frames = 0, bytes = 0;
     function compare(n, mode, angle) {
       const context = [n, mode, angle].join("/");
@@ -130,25 +134,25 @@ try {
       // Include the exit switch, railings, coins and the native fallback.
       const dense = n > 4096;
       if (!dense) for (const d of builds) d._casino_toss(0,-165,24,145,0,0);
-      for (const mode of dense ? [6,1022] : [0,1,2,6,14,30,62,510,1022]) {
-        const angle = mode === 1022 ? 90 : 81.9;
+      for (const mode of dense ? [6,dressed] : [0,1,2,6,14,30,62,510,dressed]) {
+        const angle = mode === dressed ? 90 : 81.9;
         for (const d of builds) {
           d._casino_tick();
           d._casino_pose(angle === 90 ? 0 : -22, angle === 90 ? -165 : -229, angle);
         }
         compare(n, mode, angle);
       }
-      const projected = compare(n, 1022, 90);
+      const projected = compare(n, dressed, 90);
       const times = [[],[]];
       for (let turn=0; turn<k; ++turn) {
         const angle = 90+4*Math.sin(turn/2);
         for (const d of builds) d._casino_pose(0,-165,angle);
         for (const i of turn%2 ? [1,0] : [0,1]) {
           const d = builds[i], start = performance.now();
-          d._casino_frame(1022);
+          d._casino_frame(dressed);
           times[i].push(performance.now()-start);
         }
-        compare(n,1022,angle);
+        compare(n,dressed,angle);
       }
       const values = times.map(row => {
         row.sort((a,b) => a-b);
@@ -184,10 +188,10 @@ try {
         d._casino_pose(x,y,angle);
         d._casino_tick();
       }
-      for (const mode of [2,62,1022]) compare(n,mode,angle);
+      for (const mode of [2,62,dressed]) compare(n,mode,angle);
     }
     return { frames, bytes, attempts };
-  }, option === "--wardrobe" ? "forward" : option === "--wardrobe-reverse" ? "reverse" : null);
+  }, option);
   console.log(JSON.stringify(summary, null, 2));
 } finally {
   await browser.close();

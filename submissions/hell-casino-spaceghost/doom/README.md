@@ -155,11 +155,11 @@ DoomGeneric runs the original Doom 1.9 BSP, wall, plane, clipping, sprite and au
 
 Both engines use Doom’s sector lists for passengers. The [browser](../web/doom/crowd.js) reuses a slot until the guest leaves and reprojects stationary guests when the viewer crosses a salon boundary. The [engine](engine/casino.c) can address all 65,536 server slots and allocates actors as they arrive. They have the original player walk states and no collision or AI. The visible sprite array grows past Doom’s original 128 entries on demand. A [stable radix sort](engine/crowd.h) keeps the original draw order at matching depths. The [crowd check](../checks/crowd.mjs) projects all 65,536 passengers at once, verifies depth ties and tests slot reuse, walking poses, stopping and removal with the actual WebAssembly engine. Server load is measured [separately](../research/scaling/README.md).
 
-Opaque passengers can hide the same patch of carpet hundreds of times. [Doom’s clipping pass](engine/overdraw.h) still visits sprites in stable back-to-front order, dropping distant walls from consideration once their masked columns are exhausted. It saves the floor and ceiling clips for up to 8,192 passengers or 131,072 columns at a time. It registers costumes before changing the draw order. For batches of eight or more, it paints from the front and merges touching intervals in each column. [Fully hidden posts](engine/posts.h) can often skip even the column setup. The batch ends at another actor or a live masked wall. The [column test](../checks/overdraw.c) checked 980,730,987 pixels, including 959,683,178 hidden by a nearer post.
+Opaque scenery and passengers can hide the same patch of carpet hundreds of times. [Doom’s clipping pass](engine/overdraw.h) still visits sprites in stable back-to-front order, dropping distant walls from consideration once their masked columns are exhausted. It saves the floor and ceiling clips for up to 8,192 sprites or 131,072 columns at a time. It registers costumes before changing the draw order. For batches of eight or more, it paints from the front and merges touching intervals in each column. [Fully hidden posts](engine/posts.h) can often skip even the column setup. Flying coins, fuzz and live masked walls end a batch because their results depend on paint order. Only passengers contribute to the guest count, including those hidden by scenery. The [column test](../checks/overdraw.c) checked 991,613,021 passenger pixels, including 974,766,823 hidden by nearer posts.
 
 In Chromium, the median time for a Doom frame in the starting room with 28,000 synthetic guests fell from 213.1 ms at `8e8a102` to 42.2 ms at `a81ef9b`. With 4,096 guests it fell from 34.25 to 11.95 ms. At the crowded desk with 2,048 it fell from 60.4 to 7.7 ms. Small scenes cost about the same (1.25 to 1.30 ms at eight guests). These are medians of four run medians with both build orders on the shared host. They cover only `_casino_frame`, excluding the GPU compositor and networking.
 
-We repeated the four-run comparison against `f55b047` with visible-area selection enabled and all costume sheets marked ready. The table counts pixels in the native 640 × 400 foreground mask that receive a display-resolution pose. The 64-pose budget stays the same.
+The next four-run comparison used `f55b047` and `99ebf2d` with all costume sheets marked ready. The table counts pixels in the native 640 × 400 foreground mask that receive a display-resolution pose. The 64-pose budget stays the same.
 
 | Synthetic guests | View | Closest 64, pixels | Selected by area, pixels | Earlier frame, ms | New frame, ms |
 | ---: | --- | ---: | ---: | ---: | ---: |
@@ -172,6 +172,17 @@ We repeated the four-run comparison against `f55b047` with visible-area selectio
 
 For a pixel comparison, start the bridge and use the [browser check](../research/scaling/overdraw.mjs) with the last engine before batching. That reference includes the switch and sprite sampling fixes. With the same 64 costumes selected, all 376 frames matched down to the last byte across eight crowd sizes and 48 additional camera positions. The check compared 592,419,200 bytes of color, masks, clothing ownership and clips, plus pose and coverage counts.
 
+Combining scenery and passengers in the same pass saved another 8% at 28,000 guests and 13% at 4,096. Against `99ebf2d` the browser matched 376 frames with closest-first costumes and another 376 with visible-area selection, including 1,184,885,200 bytes across the two runs. These timings are medians of four run medians in alternating build order on the shared host. They measure `_casino_frame` with visible-area selection enabled in both engines.
+
+| Synthetic guests | View | Separate batches, ms | Combined, ms |
+| ---: | --- | ---: | ---: |
+| 8 | Starting room | 1.25 | 1.30 |
+| 600 | Close group | 3.60 | 3.35 |
+| 2,048 | Desk | 4.40 | 4.05 |
+| 4,096 | Starting room | 7.50 | 6.55 |
+| 16,384 | Across the floor | 12.95 | 11.40 |
+| 28,000 | Starting room | 31.15 | 28.65 |
+
 ```sh
 # From the submission root, with the same browser setup as the other checks
 mkdir -p build
@@ -182,6 +193,11 @@ node research/scaling/overdraw.mjs http://127.0.0.1:8090/ build/pre-overdraw.was
 git show f55b047:submissions/hell-casino-spaceghost/web/doom/engine.wasm > build/closest.wasm
 node research/scaling/overdraw.mjs http://127.0.0.1:8090/ build/closest.wasm --wardrobe
 node research/scaling/overdraw.mjs http://127.0.0.1:8090/ build/closest.wasm --wardrobe-reverse
+
+# Check every byte with both costume selection modes against the previous pass.
+git show 99ebf2d:submissions/hell-casino-spaceghost/web/doom/engine.wasm > build/separate.wasm
+node research/scaling/overdraw.mjs http://127.0.0.1:8090/ build/separate.wasm
+node research/scaling/overdraw.mjs http://127.0.0.1:8090/ build/separate.wasm --check-wardrobe
 ```
 
 The [stock receiver](../web/lobby.js) keeps positioned guests in a table indexed by the server's 16-bit slot. It checks the full ID before every reuse. At each TICK_END the renderer releases departing slots first and projects only this tick's movers and the previous tick's movers. The second visit lets Doom stop a walking animation even when the wire position has stopped changing. When more than one eighth of the room changes, the renderer switches to a linear pass. A skipped notification, lost view, full snapshot from the WebRTC gateway or salon change also triggers a full pass. The [roster test](../checks/roster.mjs) checks generation collisions, partial arrivals, overflow, reconnects, the final settling pose and 1,200 randomized ticks.

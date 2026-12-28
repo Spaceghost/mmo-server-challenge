@@ -1,4 +1,4 @@
-// Verify the opaque peer pass against Doom's back-to-front overwrite order.
+// Verify the opaque sprite pass against Doom's back-to-front overwrite order.
 // Use small stand-ins for Doom's column and sprite callbacks.
 #include <assert.h>
 #include <stddef.h>
@@ -52,7 +52,7 @@ void casino_count_pixels(int n) {
 
 static void casino_column(int x, int a, int b, int peer) {
     assert(x == dc_x && a == dc_yl && b == dc_yh && peer == current);
-    drawn += b-a+1;
+    if (peer & 2) drawn += b-a+1;
 }
 
 static void casino_post(int length) {
@@ -66,7 +66,7 @@ static void post(int a, int b, int reference) {
     if (b >= mfloorclip[dc_x]) b = mfloorclip[dc_x] - 1;
     if (a > b) return;
     if (reference) {
-        original += b-a+1;
+        if (current & 2) original += b-a+1;
         for (int y=a; y<=b; ++y) expected[dc_x][y] = current;
     } else {
         dc_yl = a;
@@ -80,7 +80,9 @@ static void post(int a, int b, int reference) {
 }
 
 static void sprite(vissprite_t *s, int reference) {
-    current = s->id;
+    // Distinguish the paint order of every sprite while matching Doom's
+    // separate passenger bit. Opaque scenery must never inflate the counter.
+    current = 4*s->id | ((s->mobjflags >> 29) & 3);
     for (dc_x=s->x1; dc_x<=s->x2; ++dc_x) {
         int y = s->y, h = s->height;
         // Independent opaque posts, with holes and single-pixel details.
@@ -136,7 +138,7 @@ static void projected(void) {
                 if (delta<0) continue;
                 int row = delta/spryscale;
                 if (col ? row!=2 : row!=0 && row!=5) continue;
-                ++total;
+                if (i & 2) ++total;
                 if (!expected[x][y]) expected[x][y] = i;
             }
         }
@@ -168,6 +170,7 @@ static void check(int n, int mode) {
             if (i % 79 == 63) v[i].colormap = 0;
             if (i % 337 == 203) flush_peers();
         }
+        if (mode == 4) v[i].mobjflags = (i%3 == 0 ? 0x40000000 : i%3 == 1 ? 0x20000000 : 0);
         if (mode == 3) {
             v[i].x1=0; v[i].x2=SCREENWIDTH-1;
             v[i].y=0; v[i].height=SCREENHEIGHT;
@@ -218,7 +221,7 @@ int main(void) {
     }
     const int sizes[] = {1,7,8,63,64,65,71,72,127,128,511,512,576,577,1089,4096,4161,PEER_BATCH,PEER_BATCH+1};
     for (unsigned i=0; i<sizeof sizes/sizeof *sizes; ++i)
-        for (int j=0; j<4; ++j) check(sizes[i], j);
+        for (int j=0; j<5; ++j) check(sizes[i], j);
     assert(hidden>0);
     projected();
     printf("Clipped sprite order matches for %d pixels, %d hidden.\n", original, hidden);
