@@ -108,23 +108,27 @@ export function promenade(scene, makeMesh, invalidate, software) {
       // A glance past a pillar can reveal a distant tile for just one
       // frame. Keep the most recently hidden tiles as space permits, but
       // never displace the visible deck or delay a jump to another room.
-      let spare = software || jumped ? 0 :
-        Math.min(300000, 1200000 - keep.reduce((sum, t) => sum + t.count, 0));
+      // Reserve for every requested tile, including transfers in flight.
+      // A nearby tile behind the camera costs nothing until first seen.
+      let required = wanted.reduce((sum, t) => sum + t.count, 0), cached = 0;
       for (const [key, mesh] of resident) {
         const visible = wanted.some(t => t.key === key);
         if (mesh.visible !== visible) {
           mesh.visible = visible;
           invalidate();
         }
-        if (keep.some(t => t.key === key)) hidden.delete(key);
-        else {
+        if (keep.some(t => t.key === key)) {
+          if (!visible) required += mesh.numSplats;
+          hidden.delete(key);
+        } else {
           hidden.set(key, mesh);
-          spare -= mesh.numSplats;
+          cached += mesh.numSplats;
         }
       }
+      const limit = software || jumped ? 0 : Math.min(300000, 1200000 - required);
       for (const [key, mesh] of hidden) {
-        if (spare >= 0) break;
-        spare += mesh.numSplats;
+        if (cached <= limit) break;
+        cached -= mesh.numSplats;
         release(mesh);
         resident.delete(key);
         hidden.delete(key);

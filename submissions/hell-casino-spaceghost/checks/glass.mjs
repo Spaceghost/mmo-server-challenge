@@ -492,24 +492,36 @@ assert.equal(allocated.size, 0);
 assert.equal(waiting.length, 0);
 // Repeatedly look past either side of the register. The extra tiles
 // disappear from the draw list, then return without a fresh download.
-const visits = new Map();
-const glances = promenade(scene, key => {
-  visits.set(key, 1 + (visits.get(key) || 0));
-  const mesh = open(key);
-  waiting.pop()();
-  return mesh;
-}, () => {}, false);
-await glances.prime(0, -165);
-for (const yaw of [0, .55, 0, .55, 0]) {
-  glances.update(0, -165, yaw);
-  await turn();
-  assert(glances.complete());
-  const plan = neighborhood(0, -165, 870, sight(0, -165, yaw)).filter(t => inView(t, 0, -165, yaw));
-  assert.equal(glances.meshes().length, plan.length);
+const unseen = tiles.find(([x,y]) => x === 0 && y === -1);
+const actualCount = unseen[2];
+for (const count of [actualCount, 800000]) {
+  // A much denser return aisle must have no effect on a player who
+  // never turns far enough to request it.
+  const visits = new Map();
+  const glances = promenade(scene, key => {
+    visits.set(key, 1 + (visits.get(key) || 0));
+    const mesh = open(key);
+    waiting.pop()();
+    return mesh;
+  }, () => {}, false);
+  try {
+    unseen[2] = count;
+    await glances.prime(0, -165);
+    for (const yaw of [0, .55, 0, .55, 0]) {
+      glances.update(0, -165, yaw);
+      await turn();
+      assert(glances.complete());
+      const plan = neighborhood(0, -165, 870, sight(0, -165, yaw)).filter(t => inView(t, 0, -165, yaw));
+      assert.equal(glances.meshes().length, plan.length);
+    }
+    assert(!visits.has("deck/0_-1"));
+    assert(Math.max(...visits.values()) === 1);
+  } finally {
+    unseen[2] = actualCount;
+    glances.dispose();
+  }
+  assert.equal(allocated.size, 0);
 }
-assert(Math.max(...visits.values()) === 1);
-glances.dispose();
-assert.equal(allocated.size, 0);
 // Reject an invalid LOD as well as a failed transfer. Do not continuously
 // reload the same tile. Walking away and back should retry it once.
 let requests = 0;
