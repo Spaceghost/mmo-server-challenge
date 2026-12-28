@@ -12,23 +12,33 @@ Three changes address different parts of that load.
 
 [Subota’s author](https://github.com/arjaythedev/mmo-server-challenge/pull/18#issuecomment-8130832253) attributed part of the p99 improvement to jumping over late ticks. One earlier 28,000-player attempt failed with 0.62% missed ticks despite p99 of 71 ms. [PR #20’s author](https://github.com/arjaythedev/mmo-server-challenge/issues/21#issuecomment-8116400397) reported 27,000 with skipping off. The [wire contract](../../../../docs/PROTOCOL.md) calls for a TICK_END for every player on every tick. All measurements below use that setting unless the experiment explicitly says otherwise.
 
-### Three routes at fixed load
+### Four routes at fixed load
 
-I ran PR #3 at `f71818a` and an earlier version of this build, before the final changes to send order and row packing, with the hotspot seeds from the three published results. Each binary used its own terrain, four fanout workers and the same four logical CPUs on a shared i7-9700K. Each replay admits 100 clients per tick, uses fixed offsets for the chasers, warms up for 2,400 ticks and measures 6,000. All six runs produced 168,000,000 TICK_END frames each, with no gaps, incomplete snapshots or decode errors. All 11,162 chasers reached the cart on all five measured legs of every run.
+The tables compare PR #3 at [f71818a](https://github.com/Spaceghost/mmo-server-challenge/commit/f71818acbacae0d2a418f5d96a9b2f5d9d22c208) with the server at [f9be357](https://github.com/Spaceghost/mmo-server-challenge/commit/f9be357e3a3e2e87d923c9361faca560c3b3d295). All runs use the same instrumented driver, each binary’s own terrain, four fanout workers and the same four logical CPUs on a shared i7-9700K. The seeds come from the official holds linked above, including both #20 results. The subsequent [reliable tip change](https://github.com/Spaceghost/mmo-server-challenge/commit/8aee09ca9ef647f018824640a52a4cccf9a8e968) affects aimed coin throws in the game extension.
+
+The fixed-load driver admits 100 clients per tick, uses fixed destination offsets for the chasers, warms up for 2,400 ticks and measures 6,000. Each of the eight runs delivered 168,000,000 TICK_END frames with zero gaps, incomplete snapshots or decode errors. All 11,162 chasers reached the cart on all five measured legs of each run.
 
 ![Rolling IPv4 demand at 28,000 players after fixed and gradual admission](load.svg)
 
-Each plot shows the final five minutes. The cart moves every minute. The right-hand plots use the [gradual admission schedule](#gradual-admission) and fresh destination offsets. The two schedules reach full population at different points in the hotspot sequence.
+Each plot shows the final five minutes. The cart moves every minute. The right-hand plots use the [gradual admission schedule](#gradual-admission) and fresh destination offsets. The two schedules reach full population at different points along the hotspot path. [Explore the traces and change the link rate](#compare-traffic-and-backlog)
 
-Each cell reads **PR #3 → this build**. CPU is process time per tick less the measured client decoder. It includes input generation and excludes the kernel send. Elapsed time covers a whole tick of work including the decoder and scheduling delays. The simulation clock runs as fast as possible. Traffic is the amount to send at the required 20 Hz. The elapsed percentiles do not measure network jitter.
+Each cell reads **PR #3 → this build**. CPU is the sum across threads for a tick, less the measured input generator and client decoder. It excludes the kernel send. Elapsed time covers the entire tick’s work including both callbacks and scheduling delays. The simulation clock runs as fast as possible. Traffic is the amount to send at the required 20 Hz. Only live tests measure delivery jitter.
 
 | Seed from | CPU ms | Mean IPv4 Gbit/s | Peak IPv4 Gbit/s | Elapsed p95 ms | Elapsed p99 ms | Ticks over 50 ms |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| #3 · 121010970 | 48.42 → 31.40 | 23.51 → 23.17 | 34.40 → 32.25 | 59.70 → 49.56 | 76.17 → 62.97 | 535 → 289 |
-| #18 · 718494030 | 49.00 → 31.19 | 23.25 → 23.41 | 33.14 → 34.12 | 68.36 → 54.28 | 79.23 → 68.86 | 1,053 → 496 |
-| #20 · 148577804 | 47.21 → 31.63 | 23.83 → 23.08 | 36.25 → 34.70 | 34.96 → 41.87 | 44.95 → 56.00 | 31 → 132 |
+| #3 · 121010970 | 51.42 → 35.09 | 23.51 → 23.17 | 34.40 → 32.25 | 397.15 → 264.37 | 990.26 → 580.19 | 4,743 → 3,798 |
+| #18 · 718494030 | 50.47 → 33.57 | 23.25 → 23.41 | 33.14 → 34.12 | 266.48 → 144.11 | 528.45 → 285.32 | 3,562 → 2,681 |
+| #20 · 148577804 | 52.20 → 34.63 | 23.83 → 23.07 | 36.25 → 34.70 | 245.78 → 169.19 | 419.18 → 322.81 | 4,493 → 2,573 |
+| #20 · 627183023 | 50.92 → 32.52 | 23.28 → 23.20 | 40.09 → 35.15 | 374.06 → 101.90 | 849.07 → 285.58 | 5,099 → 1,244 |
 
-Mean CPU fell **34.9%** (48.21 to 31.41 ms) across these routes. With the decoder included the reduction was 23.5% (53.62 to 41.02 ms). The decoder has to join the outgoing scatter/gather segments to parse them. The mean of the three peak rates fell **2.6%**. Peak demand rose by 3.0% on #18’s seed, and elapsed time got worse on #20’s. Both versions missed deadlines.
+Estimated server CPU fell **33.7%** (51.251 to 33.955 ms per tick) across these four routes. With both callbacks included the reduction was 22.4% (59.015 to 45.822 ms). The decoder has to join the outgoing scatter/gather segments to parse them. The mean of the four peak rates fell **5.3%**. On #18’s seed the peak **rose 3.0%** here. Both builds had long elapsed tails.
+
+| Seed from | Shift in send order, p99 in percentage points | STATE records over five minutes |
+| --- | ---: | ---: |
+| #3 · 121010970 | 99.14 → 9.77 | 63,912,180,347 → 62,993,246,373 |
+| #18 · 718494030 | 99.33 → 9.69 | 63,199,865,054 → 63,693,672,461 |
+| #20 · 148577804 | 99.18 → 9.47 | 64,790,046,688 → 62,745,408,765 |
+| #20 · 627183023 | 99.25 → 9.53 | 63,302,548,429 → 63,097,865,447 |
 
 ### Two-worker comparison
 
@@ -47,7 +57,7 @@ Mean CPU fell **34.9%** (48.21 to 31.41 ms) across these routes. With the decode
 
 Both binaries ran with their respective terrain files on two logical CPUs of the same machine. Forty percent of clients used the referee's navigation, with 11,162 of 11,162 chasers in range at each measured jump. The fixture reconstructs scatter/gather payloads before decoding. Subtracting its measured decode CPU leaves input generation, protocol handling and replication, excluding the kernel send. CPU excluding decode fell 38.3% and peak IPv4 bandwidth fell 12.7%. The host was busy, including a simultaneous software rendering job, and the second run had worse elapsed tails. These elapsed times include scheduling delays and are different from the referee's network jitter.
 
-Build the [stock navigation driver](cashiers.md#reproduction) once. Run each binary in its own submission directory with the same absolute path to the driver. For the three routes above, use CPUs `0-3`, set `FANOUT_WORKERS=4` and substitute each seed in turn.
+Build the [stock navigation driver](cashiers.md#reproduction) once. Run each binary in its own submission directory with the same absolute path to the driver. For the four routes above, use CPUs `0-3`, set `FANOUT_WORKERS=4 TRACK_ORDER=1` and substitute each seed in turn.
 
 ```sh
 driver="$PWD/build/stock-nav"   # Set in the new submission before changing directories.
@@ -56,7 +66,7 @@ taskset -c 0,1 env PORT=28400 BIND_ADDRESS=127.0.0.1 HOTSPOT_SEED=594494449 REPL
   CASINO_REFERENCE_MAP="$PWD/terrain.txt" LD_PRELOAD="$driver/replay.so" ./build/hellcasino
 ```
 
-Set `CROWD_TICK_TRACE=trial.csv` to record one row per measured tick. Each row includes payload bytes, datagram count, elapsed nanoseconds and process CPU nanoseconds including the decoder. Subtract `decode_ns` for the CPU estimate above. Add 28 bytes per datagram, sum over 20 consecutive ticks and multiply by eight to get the IPv4 demand in bits per second at the target rate.
+Set `CROWD_TICK_TRACE=trial.csv` to record one row per measured tick. Each row includes payload bytes, datagram count, elapsed nanoseconds and process CPU nanoseconds. Subtract `decode_ns` for the two-worker estimate above. Also subtract `input_ns` for the four-worker comparisons. Add 28 bytes per datagram, sum over 20 consecutive ticks and multiply by eight to get the IPv4 demand in bits per second at the target rate.
 
 ### Gradual admission
 
@@ -64,23 +74,34 @@ The published bytes per player per second use the [whole run](../../../../crates
 
 Chasers (about 40%) choose a new offset in the destination disc every jump. Wanderers (40%) choose the nearest of four reachable waypoint fields and use the referee’s planner. The remainder occasionally take a short walk. Handshakes, movement, USE, visibility and replies still pass through the game code. This approximates the load. It has its own random draws and no network latency, packet loss or churn. The driver turns off the background receivers and senders so each tick has a deterministic boundary.
 
-On the four-worker runs below, each version accumulated 628,488,000 client ticks across admission and the hold. **PR #3 → this build** shows the change on the same hotspot path seed. CPU subtracts both client callbacks (`input_cpu_ms_per_tick` and `decode_cpu_ms_per_tick`) from process CPU. This differs from the fixed-load figures above, which include input generation.
+Each build handles 628,488,000 player ticks per route, including the climb. The tables use four workers and the same two builds and CPU calculation as the [fixed-load run](#four-routes-at-fixed-load). Read the figures as **PR #3 → this build**.
 
 | Seed from | CPU ms/tick | Bytes/player/s, full run | Bytes/player/s, hold | IPv4 mean Gbit/s | IPv4 peak Gbit/s |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| #3 · 121010970 | 50.68 → 31.37 | 79,837 → 77,335 | 108,180 → 106,423 | 24.81 → 24.41 | 40.70 → 40.05 |
-| #18 · 718494030 | 50.18 → 29.87 | 80,120 → 76,079 | 112,679 → 103,611 | 25.84 → 23.77 | 45.73 → 38.76 |
-| #20 · 148577804 | 50.18 → 31.21 | 80,547 → 76,559 | 110,112 → 105,767 | 25.25 → 24.26 | 44.54 → 40.78 |
+| #3 · 121010970 | 57.11 → 36.39 | 79,837 → 77,334 | 108,180 → 106,423 | 24.81 → 24.41 | 40.70 → 40.05 |
+| #18 · 718494030 | 54.21 → 34.13 | 80,120 → 76,079 | 112,679 → 103,610 | 25.84 → 23.77 | 45.73 → 38.76 |
+| #20 · 148577804 | 57.72 → 36.83 | 80,547 → 76,558 | 110,112 → 105,767 | 25.25 → 24.26 | 44.54 → 40.78 |
+| #20 · 627183023 | 57.35 → 37.62 | 79,303 → 76,864 | 109,704 → 106,560 | 25.16 → 24.44 | 41.77 → 40.59 |
+
+Across the four holds, estimated server CPU fell **36.0%** (56.595 to 36.243 ms per tick). Including both client callbacks, process CPU fell 24.6% (65.81 to 49.62 ms). The mean of the peaks fell **7.3%** (43.19 to 40.04 Gbit/s). At the full population the new version sent 105,590 payload bytes per player per second on average. Including the ramp brings that down to 76,709.
 
 | Seed from | Elapsed p95 ms | Elapsed p99 ms | Ticks over 50 ms | Peak datagrams per 20 ticks |
 | --- | ---: | ---: | ---: | ---: |
-| #3 · 121010970 | 53.44 → 45.26 | 81.34 → 68.39 | 387 → 216 | 3,969,617 → 3,916,762 |
-| #18 · 718494030 | 59.39 → 31.43 | 77.05 → 44.31 | 513 → 29 | 4,413,969 → 3,804,955 |
-| #20 · 148577804 | 97.85 → 54.25 | 183.28 → 106.86 | 785 → 334 | 4,307,706 → 3,979,588 |
+| #3 · 121010970 | 1,499.50 → 165.36 | 3,261.68 → 304.62 | 4,429 → 2,871 | 3,969,617 → 3,916,762 |
+| #18 · 718494030 | 374.46 → 119.82 | 906.42 → 390.29 | 5,404 → 1,304 | 4,413,969 → 3,804,955 |
+| #20 · 148577804 | 872.35 → 248.85 | 1,655.45 → 554.83 | 5,646 → 3,864 | 4,307,706 → 3,979,588 |
+| #20 · 627183023 | 771.70 → 499.96 | 1,520.98 → 1,005.65 | 5,993 → 5,630 | 4,065,874 → 3,965,783 |
 
-Across the three holds, mean CPU after subtracting the client callbacks fell **38.8%** (50.35 to 30.82 ms per tick). Including the callbacks it fell 25.3% (58.46 to 43.70 ms). The mean of the three peaks fell **8.7%** (43.66 to 39.86 Gbit/s). At the full population, the new version sent 105,267 payload bytes per player per second on average. Including the ramp brings that down to 76,657.
+Every hold still had ticks over 50 ms. There were 21,472 such ticks in 24,000 on the original and 13,669 on the new build. These runs spanned hours of heavy contention on the shared host. Scheduling delays alone can dwarf the actual work. The simulated link neither drops nor delays traffic. Three of the four new peaks exceed 40 Gbit/s.
 
-All 11,162 chasers were within 300 units at all five checks in each run. Each hold delivered 168 million TICK_END frames with zero gaps, incomplete snapshots or decode errors. Across 18,000 measured ticks per build, 1,685 took over 50 ms on the original and 579 on this build. Both runs on the #20 seed saw heavy CPU contention. The two builds ran in opposite orders on #18 and #3, with the original first on #20. The simulated link neither delays nor drops traffic under load. Two of the three new peaks still exceed 40 Gbit/s, and the slowest elapsed p99 was 107 ms.
+| Seed from | Shift in send order, p99 in percentage points | STATE records over five minutes |
+| --- | ---: | ---: |
+| #3 · 121010970 | 99.06 → 9.40 | 67,170,560,842 → 66,177,939,303 |
+| #18 · 718494030 | 99.10 → 8.23 | 70,062,172,771 → 64,413,487,895 |
+| #20 · 148577804 | 99.00 → 9.17 | 68,447,342,181 → 65,727,541,315 |
+| #20 · 627183023 | 99.02 → 9.17 | 68,174,234,523 → 66,249,811,511 |
+
+Each hold had 168 million TICK_END frames, zero gaps, zero incomplete snapshots and zero decode errors. All 11,162 chasers were within 300 units at each of the five checks per run. STATE records made up 94% of IPv4 bytes. [Send order](#stable-send-order) measures how far a player slips back in the byte stream, independently of elapsed time.
 
 ```sh
 python3 -B research/scaling/build_nav.py
@@ -92,7 +113,26 @@ env PORT=28400 BIND_ADDRESS=127.0.0.1 HOTSPOT_SEED=718494030 REPLAY_CLOCK=1 \
 
 #### Compare traffic and backlog
 
+The [interactive chart source](traffic.html.in) and the [plotter](traffic.py) use the same [archived traces](load.json.gz). Each entry starts with the first measured tick. Its 6,000 traffic samples pair payload bytes with datagram counts. Each timing sample records elapsed, process CPU, input generation and decoder time in nanoseconds. Generate the interactive page and the static graphic from the submission directory. Open `build/traffic.html` locally, choose a seed and select either peak. The slider and arrow keys track both charts in steps of one tick. Switch the lower chart between queue time and server CPU. The CPU trace averages the 20 ticks ending at the cursor. The link rate changes only the queue estimate. The five-minute summary stays visible as you move the cursor.
+
+```sh
+mkdir -p build
+python3 -B research/scaling/traffic.py --archive research/scaling/load.json.gz \
+  build/load.svg --html build/traffic.html
+```
+
+To record fresh data, collect a `CROWD_TICK_TRACE` for each build and seed. Use `fixed/SEED-before.csv` for the old build and `fixed/SEED-after.csv` for the new one, replacing `SEED` with the number in the table. Repeat in `gradual/` with `ramp.so`, then run `python3 -B research/scaling/traffic.py fixed gradual build/load.svg --save build/load.json.gz --html build/traffic.html`. The plotter checks the 6,000 consecutive ticks and adds 28 bytes per datagram for IPv4 and UDP.
+
 A short burst can leave a queue even when the average load fits the link. The estimate starts empty at the beginning of the hold. Each tick adds its measured IPv4 bytes and drains up to `6,250,000 × rate in Gbit/s` bytes. Dividing the remaining bytes by this allowance and multiplying by 50 gives the time in milliseconds to drain the queue if arrivals stop. This assumes a perfectly paced sender, a constant service rate and no loss. It cannot measure the referee's jitter or predict dropped datagrams. For the c6in.2xlarge, [AWS lists 12.5 Gbit/s baseline and 40 Gbit/s burst](https://docs.aws.amazon.com/ec2/latest/instancetypes/co.html#co_network). [Burst availability depends on credits and conditions](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/ec2-instance-network-bandwidth.html). All four gradual holds demand more than the baseline.
+
+| Gradual admission at 40 Gbit/s | Longest queue, ms | Ticks with over 50 ms queued |
+| --- | ---: | ---: |
+| #3 · 121010970 | 21.45 → 2.90 | 0 → 0 |
+| #18 · 718494030 | 632.36 → 0.00 | 262 → 0 |
+| #20 · 148577804 | 511.18 → 24.22 | 241 → 0 |
+| #20 · 627183023 | 73.72 → 17.23 | 28 → 0 |
+
+On the #18 route the old build needs 632 ms to drain its worst burst. With the new map and the same seed, every tick fits in one 50 ms slot on this ideal link. Even where the one-second peak crosses 40 Gbit/s the new queue never takes more than 25 ms to drain.
 
 #### Correctness checks
 
@@ -100,7 +140,12 @@ Each tick’s process timer stops before the audit, queue diagnostics and trace 
 
 For a large population use `AUDIT_VIEWERS=32`. The [visibility check](audit.h) samples observers across the arrival order, rotating through all 16 sockets when there are at least 16 clients per stratum. For each observer it compares **every** other guest's exact TICK_END coordinates against the STATE records, including during warmup. It tracks near and far deadlines, names before positions, duplicate rows and missing departures independently of the server's spatial index. `AUDIT=1` still checks everyone for populations up to 512. Turn both off for timing runs.
 
-With the #18 seed, the fixed-load audit followed 32 observers, including 14 chasers, for 2,400 warmup ticks and 6,000 measured ticks. It made 7,357,554,128 pair comparisons, including 44,359,661 near and 236,053,502 far deadline checks. No audit errors, gaps, incomplete snapshots or decode failures were found. The measured portion carried 63,693,672,461 STATE records and 168,000,000 TICK_END frames. This samples viewers and validates the data before network delivery.
+I repeated two routes with [8aee09c](https://github.com/Spaceghost/mmo-server-challenge/commit/8aee09ca9ef647f018824640a52a4cccf9a8e968) and 32 observers, including 14 chasers. Both audits passed, including the warmups. All 6,000 per-tick byte and packet counts in each hold matched the runs at f9be357. Each delivered all 168,000,000 TICK_END frames with zero audit errors, gaps, incomplete snapshots or decode failures.
+
+| Admission and seed | Warmup ticks | Directed pair checks | Near deadlines | Far deadlines | STATE records in hold |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Fixed · 718494030 | 2,400 | 7,357,554,128 | 44,359,661 | 236,053,502 | 63,693,672,461 |
+| Gradual · 627183023 | 32,720 | 15,108,971,648 | 92,361,113 | 504,352,850 | 66,249,811,511 |
 
 ```sh
 env PORT=28760 BIND_ADDRESS=127.0.0.1 HOTSPOT_SEED=718494030 REPLAY_CLOCK=1 \
@@ -108,7 +153,31 @@ env PORT=28760 BIND_ADDRESS=127.0.0.1 HOTSPOT_SEED=718494030 REPLAY_CLOCK=1 \
   CASINO_REFERENCE_MAP="$PWD/terrain.txt" LD_PRELOAD="$PWD/build/stock-nav/replay.so" ./build/hellcasino
 ```
 
+#### What drives the peak
+
+On the gradual route above, the most expensive second starts **28.05 seconds after a jump**. By then the chasers are converging on the new platform. Pairs of chasers account for 98% of the position records. Even the near updates alone require 16.58 Gbit/s of position records. This is why a change to the way people approach the cart can matter more than a faster packet builder.
+
+The [independent census](visibility_floor.cpp) reads the TICK_END positions of all 28,000 players. The [lower bound](jitter.md#reproduce-the-density-census) gives distant players four ticks to enter view and excludes borderline pairs. It adds minimum frame, tick marker, IPv4 and UDP headers. It does not include reliable announcements, acknowledgements of actions, padding or link-layer overhead. The optional final argument reconstructs this server’s four-tick survey rotation separately, using normal 16-port arrival order, a stable population and the fixture’s default 40% chase probability. The chaser and near shares both use the reconstructed row count as their denominator.
+
+| Admission | First tick of peak | Mandatory records | Survey records | Between chasers | Within 50 units | Minimum IPv4 Gbit/s | Measured IPv4 Gbit/s |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Fixed · #18 | 7,704 | 309,311,804 | 310,721,338 | 98.35% | 50.61% | 33.63 | 34.12 |
+| Gradual · #20 rerun | 32,961 | 333,445,620 | 356,282,668 | 98.05% | 44.74% | 36.25 | 40.59 |
+
+To reproduce the second row, repeat the [gradual run](#gradual-admission) with seed 627183023, `AUDIT_VIEWERS=32` and `CROWD_POSITION_TRACE=build/positions.f32` (1.34 GB). The second starts 241 ticks into the measured hold. Include eight earlier frames as history and five consecutive four-tick blocks. For the fixed route instead, add the position trace to the command above and use `skip=5296` and `7704` as the final argument.
+
+```sh
+c++ -O3 -std=c++17 -ffp-contract=off research/scaling/visibility_floor.cpp -o build/visibility-floor
+dd if=build/positions.f32 of=build/peak.f32 bs=224000 skip=233 count=28
+build/visibility-floor 28000 build/peak.f32 0 5 32961
+python3 -B checks/traffic.py build/visibility-floor
+```
+
+Sum the four near columns and `far_once` over the five output rows to get the minimum record count. The last three columns give total survey records, near records and records between chasers. These estimates apply to these positions. A different route or a different set of movements changes the lower bound.
+
 ### Live checks on the shared host
+
+[Upstream CI on c000966](https://github.com/arjaythedev/mmo-server-challenge/actions/runs/52198728424/job/161415316304) passed the submission check with 200 players for 120 seconds. It recorded 1 / 1 ms p95 / p99 tick jitter, 45 / 45 ms input latency, all 481,274 movement checks correct and no misses in 60,153 near or 216,516 far visibility checks. All expected ticks arrived. The referee recorded zero drops and zero protocol violations.
 
 I ran the [CI conformance command](../../../../.github/workflows/ci.yml) twice against `./run.sh` with the shipped terrain, seed 42 and default workers. The second run started with a clean Ubuntu 24.04 container, ran `install.sh` as root, then built and ran the entry as an unprivileged user with GCC 13.3. Both checks connected all 200 clients for 120 seconds. Each recorded all expected tick slots, zero drops, zero missed visibility updates, correct movements and no malformed datagrams.
 

@@ -1,5 +1,6 @@
 /* Loopback capacity fixture. Uses the same v1 login, reliable channel, MOVE
  * and USE as a player. The official tide-bot remains the gameplay referee. */
+#include "guest_seed.h"
 #include <endian.h>
 #include <math.h>
 #include <stdint.h>
@@ -150,14 +151,6 @@ static void wf32(uint8_t *p, float v) {
     memcpy(&bits, &v, 4);
     w32(p, bits);
 }
-static float unit(uint32_t n) {
-    n ^= n >> 16;
-    n *= 0x7feb352d;
-    n ^= n >> 15;
-    n *= 0x846ca68b;
-    n ^= n >> 16;
-    return (n >> 8) * (1.f / 16777216.f);
-}
 static void choose_offset(Guest *g, unsigned seed) {
     float angle = 6.2831853f * unit(seed + 15647);
     float radius = 300 * sqrtf(unit(seed + 187321));
@@ -171,7 +164,7 @@ static void guest_init(Guest *g, unsigned i, unsigned chase_percent) {
     g->nonce = 0x8301140000ULL + i;
     g->seq = g->received = 1;
     g->last_tx = g->last_use = (unsigned)-100;
-    g->chasing = unit(i + 1241) * 100 < chase_percent;
+    g->chasing = is_chaser(i, chase_percent);
     choose_offset(g, i);
 #ifdef CROWD_RAMP
     g->strolling = unit(i + 1241) >= 0.8f;

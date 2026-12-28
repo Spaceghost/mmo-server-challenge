@@ -1,0 +1,175 @@
+"""Chart paired 28k replays and model an ideal constant-rate IPv4 queue."""
+import argparse
+import csv
+import gzip
+import json
+import math
+from itertools import accumulate
+from pathlib import Path
+
+ROUTES = [(3, 121010970), (18, 718494030), (20, 148577804), (20, 627183023)]
+ORANGE = "#ba451c"
+GREEN = "#006c61"
+
+
+def read_trials(fixed, gradual):
+    runs = {}
+    for _, seed in ROUTES:
+        for mode, folder in (("fixed", fixed), ("gradual", gradual)):
+            for build in ("before", "after"):
+                path = folder/f"{seed}-{build}.csv"
+                with path.open() as f:
+                    rows = list(csv.DictReader(f))
+                if len(rows) != 6000 or any(int(r["tick"]) != int(rows[0]["tick"]) + i
+                                            for i, r in enumerate(rows)):
+                    raise ValueError(f"{path}: expected 6,000 consecutive measured ticks")
+                # The per-tick timer stops before the order histogram and
+                # pair audit run. Both sides must use the instrumented driver.
+                timings = [(int(r["elapsed_ns"]), int(r["process_ns"]),
+                            int(r["input_ns"]), int(r["decode_ns"])) for r in rows]
+                runs[f"{seed}-{mode}-{build}"] = {
+                    "nanoseconds": timings,
+                    "first": int(rows[0]["tick"]),
+                    "traffic": [(int(r["payload_bytes"]), int(r["datagrams"])) for r in rows],
+                }
+    return runs
+
+
+def ipv4(run):
+    data = [payload + 28*packets for payload, packets in run["traffic"]]
+    if len(data) != 6000 or min(data) <= 0:
+        raise ValueError("Expected five minutes of nonempty ticks")
+    return data
+
+
+def server_ns(run):
+    samples = run["nanoseconds"]
+    if len(samples) != 6000:
+        raise ValueError("Expected 6,000 tick timings")
+    return [cpu - generated - decoded for _, cpu, generated, decoded in samples]
+
+
+def timing(run):
+    total = sum(server_ns(run))
+    elapsed = sorted(wall * 1e-6 for wall, *_ in run["nanoseconds"])
+    return (total / 6e9, elapsed[5699], elapsed[5939], sum(t > 50 for t in elapsed))
+
+
+def queue(data, rate):
+    """Residual time at the end of each 50 ms slot, starting with an empty link."""
+    if not math.isfinite(rate) or rate <= 0:
+        raise ValueError("Link rate must be positive and finite")
+    capacity = rate * 1e9 / (8*20)
+    pending = 0
+    for size in data:
+        pending = max(0, pending + size - capacity)
+        yield pending * 50 / capacity
+
+
+def series(data):
+    """IPv4 demand in Gbit/s over trailing 20-tick windows."""
+    totals = list(accumulate(data, initial=0))
+    rates = [(b-a)*8e-9 for a,b in zip(totals, totals[20:])]
+    # Half-second bins preserve the largest burst, including the final window.
+    return [(1+i/20, max(rates[i:i+10])) for i in range(0,len(rates),10)]
+
+
+def chart(runs, rate):
+    height = 281 + len(ROUTES) * 175
+    lines = []
+    add = lines.append
+
+    def rule(x, y, w, h=0, color="#d7dbd9", stroke=1):
+        add(f'<path stroke="{color}" stroke-width="{stroke}" d="M{x} {y}l{w} {h}"/>')
+
+    def label(x, y, text, size=16, weight=400, color="#202d3a", anchor="start"):
+        add(f'<text x="{x}" y="{y}" font-size="{size}" font-weight="{weight}" '
+            f'fill="{color}" text-anchor="{anchor}">{text}</text>')
+
+    add(f'<svg xmlns="http://www.w3.org/2000/svg" width="1240" height="{height}" viewBox="0 0 1240 {height}" '
+        'role="img" aria-labelledby="title desc">')
+    add('<title id="title">Traffic demand at 28,000 players</title>')
+    add('<desc id="desc">IPv4 demand during five minutes at full population for the hotspot '
+        'seeds, comparing fixed-load and gradual-admission replays. Each trace shows the highest '
+        'rolling one-second demand in each half-second interval. Tables in the report give '
+        'the peak and mean rates.</desc>')
+    add(f'<rect width="1240" height="{height}" fill="#fbfaf6"/><g font-family="DejaVu Sans, sans-serif">')
+    label(35,47,"Traffic demand at 28,000 players",29,700)
+    label(35,79,"Simulated IPv4 Gbit/s over 20 ticks   /   Five minutes at full population",18)
+    for x,name,color in [(871,"PR #3",ORANGE), (1016,"New server",GREEN)]:
+        rule(x,48,44,0,color,4)
+        label(x+54,54,name,18,700,color)
+    rule(35,105,1170)
+    for i,(number,seed) in enumerate(ROUTES):
+        top = 172+i*175
+        label(35,top+57,f"#{number} seed",17,700)
+        label(35,top+82,seed,15,400,"#505969")
+        for col, mode in enumerate(("fixed", "gradual")):
+            left = 192+529*col
+            if i == 0:
+                label(left,144,("Fixed load","Gradual admission")[col],20,700)
+            for tick in range(6):
+                x = left+96*tick
+                rule(x,top,0,140)
+                if i == len(ROUTES)-1:
+                    label(x,top+168,f"{tick}:00",16,400,"#505969","middle")
+            for v in (10,20,30,40,50):
+                y = top+175-v*3.5
+                rule(left,y,480)
+                label(left-10,y+5,v,15,400,"#505969","end")
+            for build,color in [("before",ORANGE),("after",GREEN)]:
+                name = f"{seed}-{mode}-{build}"
+                run = runs[name]
+                data = ipv4(run)
+                samples = series(data)
+                peak = max(v for _,v in samples)
+                if not all(10 <= v <= 50 for _,v in samples):
+                    raise ValueError("Rate outside the 10 to 50 Gbit/s plot range")
+                points = " ".join(f"{left+t*1.6:.1f},{top+175-3.5*v:.2f}" for t,v in samples)
+                add(f'<polyline points="{points}" fill="none" stroke="{color}" '
+                    'stroke-width="2.4" stroke-linejoin="round"/>')
+                residual = sorted(queue(data, rate))
+                p99 = residual[math.ceil(len(residual)*.99)-1]
+                if "nanoseconds" in run:
+                    cpu, p95, p99_wall, late = timing(run)
+                    print(name, f"server CPU {cpu:.2f} ms, elapsed p95 {p95:.2f} ms, "
+                          f"p99 {p99_wall:.2f} ms, {late} ticks over 50 ms")
+                print(name, f"peak {peak:.3f} Gbit/s, queue at {rate:g} Gbit/s "
+                      f"p99 {p99:.2f} ms, max {residual[-1]:.2f} ms")
+    label(35,height-41,"The cart moves once a minute. Each line preserves the peak in each half-second interval.",17)
+    add('</g></svg>')
+    return "\n".join(lines)+"\n"
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("folders", nargs="*", type=Path, help="Fixed then gradual CSV folders")
+    parser.add_argument("output", type=Path, help="Output SVG")
+    parser.add_argument("--archive", type=Path, help="Read a saved json.gz instead of CSV folders")
+    parser.add_argument("--save", type=Path, help="Archive tick timing, payload and datagram counts")
+    parser.add_argument("--rate", type=float, default=40., help="Ideal IPv4 capacity in Gbit/s")
+    parser.add_argument("--html", type=Path, help="Write a self-contained interactive comparison")
+    args = parser.parse_args()
+    if args.archive and not args.folders:
+        with gzip.open(args.archive, "rt") as src:
+            runs = json.load(src)
+    elif not args.archive and len(args.folders) == 2:
+        runs = read_trials(*args.folders)
+    else:
+        parser.error("Provide --archive or two CSV folders")
+    if not math.isfinite(args.rate) or args.rate <= 0:
+        parser.error("--rate must be positive and finite")
+    for mode in ("fixed", "gradual"):
+        for _, seed in ROUTES:
+            before, after = [runs[f"{seed}-{mode}-{build}"] for build in ("before", "after")]
+            if before["first"] != after["first"]:
+                parser.error(f"{seed} {mode} replays start on different ticks")
+    args.output.write_text(chart(runs, args.rate))
+    if args.save:
+        data = json.dumps(runs, separators=(",", ":")).encode()
+        args.save.write_bytes(gzip.compress(data, mtime=0))
+    if args.html:
+        payload = {name: [run["first"], ipv4(run), server_ns(run)] for name, run in runs.items()}
+        template = Path(__file__).with_name("traffic.html.in").read_text()
+        args.html.write_text(template.replace("@ROUTES@", json.dumps(ROUTES))
+                                    .replace("@TICKS@", json.dumps(payload, separators=(",", ":"))))

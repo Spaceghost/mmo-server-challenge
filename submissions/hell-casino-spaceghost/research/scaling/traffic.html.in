@@ -1,0 +1,297 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Hell Casino · Server load at 28,000 players</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f7f5ed;color:#142d2e;font:16px/1.45 system-ui,sans-serif}
+main{max-width:1120px;padding:28px 32px 42px;margin:auto}
+header{display:flex;align-items:end;justify-content:space-between;gap:20px;border-bottom:1px solid #b9c2ba;padding-bottom:19px}
+h1,h2,p{margin:0}
+h1{font:normal clamp(31px,4.2vw,53px)/1.14 Georgia,serif;letter-spacing:-.03em}
+h2{font-size:17px;margin:0 0 6px}
+small,.note{font-size:14px;color:#48615c}
+header div>p,.tag{font-size:12px;letter-spacing:.115em;text-transform:uppercase;font-weight:700}
+header div>p{margin:0 0 6px;color:#536961}
+.tag{background:#153e3a;color:white;white-space:nowrap;padding:5px 9px}
+form{display:grid;grid-template-columns:1fr 1fr 1.35fr;gap:26px;align-items:end;margin:20px 0 26px}
+label{display:block;font-size:14px;font-weight:650}
+select,button{color:inherit;font:inherit;line-height:1.3;background:#fffdf9;border:1px solid #aabbb4;border-radius:5px;padding:8px}
+select{width:100%;margin-top:7px;font-weight:400;min-height:41px}
+.rate{display:flex;align-items:center;gap:8px;height:42px;margin-top:6px}
+input{accent-color:#007367;cursor:pointer;width:100%;min-width:52px}
+button{cursor:pointer;font-size:13px;padding:5px 8px;font-weight:600}
+button:hover{background:#dce9e1;border-color:#41746b}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid #c57327;outline-offset:2px}
+output{font-variant-numeric:tabular-nums}
+#limit{float:right;color:#005f57}
+.report{padding:22px 24px 12px;background:#fffefa;box-shadow:0 1px 4px #253c3012;border:1px solid #d4dbd3}
+table{width:100%;border-collapse:collapse;margin-bottom:18px;font-variant-numeric:tabular-nums;text-align:right}
+th,td{padding:9px 0 9px 14px;border-bottom:1px solid #e1e6de}
+th:first-child,td:first-child{text-align:left;padding-left:0}
+thead th:not(:first-child){max-width:10em}
+td{font-size:19px;font-weight:580;white-space:nowrap}
+th{font-weight:520;color:#48615c;font-size:14px}
+th[scope=row]{font-weight:700;font-size:16px;white-space:nowrap}
+th[scope=row]:before{content:"";display:inline-block;width:22px;height:4px;margin-right:8px;background:currentColor;vertical-align:middle}
+.before{color:#b0461d}
+.after{color:#006c61}
+canvas{display:block;width:100%;height:170px;cursor:crosshair}
+.plot{position:relative}
+.plot:after{content:"";position:absolute;pointer-events:none;top:10px;bottom:24px;width:1px;background:#1f3839b0;left:var(--cursor)}
+.inspect{display:grid;grid-template-columns:minmax(210px,1fr) auto auto;gap:18px 30px;align-items:center;border-top:1px solid #e1e6de;padding:13px 0 4px;margin-top:14px}
+.inspect output{display:block;font-size:15px;white-space:nowrap}
+.inspect label{display:flex;align-items:baseline;gap:8px;font-variant-numeric:tabular-nums}
+.inspect span{color:#48615c;font-size:13px;font-weight:400}
+#time{font-size:16px}
+#tick{display:block;margin:8px 0 0}
+.inspect button{margin-bottom:5px}
+#queue{height:139px}
+.metric{display:inline-flex;margin-right:10px;white-space:nowrap}
+.metric button{padding:6px 10px}
+.metric button:first-child{border-radius:5px 0 0 5px}
+.metric button:last-child{border-radius:0 5px 5px 0}
+.metric [aria-pressed=true]{background:#153e3a;color:white;border-color:#153e3a}
+.summary{display:flex;gap:18px;justify-content:space-between;align-items:baseline}
+section+section{margin-top:16px}
+.note{margin:18px 0 4px;max-width:90ch}
+@media(max-width:760px){
+ main{padding:20px 14px}
+ form{grid-template-columns:1fr 1fr;gap:14px}
+ .capacity{grid-column:span 2}
+ header,.summary{display:block}
+ .tag{display:inline-block;margin-top:12px}
+ .report{padding:16px 10px 7px}
+ .metric{display:flex;margin:0 0 4px}
+ .plot{margin-top:5px}
+ .inspect{gap:12px;grid-template-columns:1fr 1fr}
+ .timeline{grid-column:span 2}
+ .inspect output{font-size:clamp(12px,3.3vw,15px)}
+ th[scope=row]{font-size:14px}
+ th,td{padding-left:6px}
+ td{font-size:16px}
+}
+@media(max-width:530px){
+ table,thead,tbody,tr,td,th{display:block}
+ table{display:grid;grid-template-columns:1.4fr 1fr 1fr;text-align:right}
+ tbody{display:contents}
+ th,td,td:first-child,th[scope=row]{display:flex;align-items:center;height:44px;font-size:14px;justify-content:flex-end}
+ thead th{justify-content:flex-start;text-align:left;font-size:13px}
+ th[scope=row]{font-size:13px;padding-left:6px}
+ th[scope=row]:before{width:10px;margin-right:4px}
+ form{grid-template-columns:1fr}
+ .capacity{grid-column:auto}
+ .inspect{gap:12px 4px}
+ .inspect output{white-space:normal}
+ .inspect button{font-size:12px;padding:4px 6px}
+}
+</style>
+<main>
+<header>
+  <div><p>Hell Casino &nbsp; / &nbsp; Replication at 20 Hz</p>
+  <h1>Server load at 28,000 players</h1></div>
+  <span class="tag">Local replay</span>
+</header>
+<form onsubmit="return false">
+  <label>Hotspot seed<select id="route"></select></label>
+  <label>Arrival pattern<select id="mode">
+    <option value="gradual">Gradual admission</option>
+    <option value="fixed">Fixed load</option>
+  </select></label>
+  <div class="capacity">
+    <label for="rate">Link capacity <output for="rate" id="limit"></output></label>
+    <div class="rate"><input aria-label="Capacity in Gbit/s" type="range" min="12.5" max="50" step=".5" value="40" id="rate">
+      <button type="button" data-rate="12.5">12.5</button><button type="button" data-rate="40">40</button>
+    </div>
+  </div>
+</form>
+<div class="report">
+  <table aria-label="Five-minute totals">
+    <thead><tr><th>Server</th><th>Mean Gbit/s</th><th>Peak Gbit/s</th><th>Peak queue</th><th>Ticks with &gt;100 ms queued</th><th>Mean CPU/tick</th></tr></thead>
+    <tbody aria-live="polite"></tbody>
+  </table>
+  <section>
+    <div class="summary"><h2>IPv4 demand</h2><small>Gbit/s over one second · dashed line shows capacity</small></div>
+    <div class="plot"><canvas id="demand" role="img" aria-label="Network demand for each server over 300 seconds"></canvas></div>
+  </section>
+  <section>
+    <div class="summary">
+      <div class="metric" role="group" aria-label="Second chart">
+        <button type="button" data-plot="queue" aria-pressed="true">Time to drain</button>
+        <button type="button" data-plot="cpu" aria-pressed="false">Server CPU</button>
+      </div>
+      <small id="units"></small>
+    </div>
+    <div class="plot"><canvas id="queue" role="img" aria-label="Modelled queue time for each server over 300 seconds"></canvas></div>
+  </section>
+  <div class="inspect">
+    <div class="timeline">
+      <label for="tick"><output id="time" for="tick"></output><span id="moment"></span></label>
+      <input id="tick" aria-label="Inspect replay tick" type="range" min="1" max="6000" value="20">
+    </div>
+    <div class="before"><button type="button" data-peak="0">PR #3 peak</button><output id="old" for="tick"></output></div>
+    <div class="after"><button type="button" data-peak="1">New peak</button><output id="new" for="tick"></output></div>
+  </div>
+</div>
+<p class="note" id="method"></p>
+<p class="note">CPU time adds up work across threads on a shared i7-9700K. It excludes the replay’s simulated input, client decoder and kernel send. A CPU reading of 50 ms can fit within a 50 ms tick when multiple cores share the work.</p>
+<p class="note">The chart uses 6,000 measured ticks from each build. Each datagram adds 28 bytes for UDP and IPv4.
+The queue starts empty. Every 50 ms it receives one tick of data and drains up to the selected capacity.
+The model assumes perfect scheduling and a constant rate. It excludes retransmissions caused by loss, network credits, pacing within a tick and client work. The queue times cannot predict a referee score.</p>
+</main>
+<script>
+const routes = @ROUTES@;
+const traces = @TICKS@;
+const get = id => document.getElementById(id);
+const ms = x => x >= 1000 ? (x/1000).toFixed(2)+" s" : x.toFixed(1)+" ms";
+const colors = ["#b0461d","#006c61"];
+function draw(id, series, maxY, first, capacity) {
+  const canvas = get(id), ctx = canvas.getContext("2d"), ratio = devicePixelRatio || 1;
+  const width = canvas.clientWidth, height = canvas.clientHeight;
+  canvas.width = Math.ceil(width*ratio);
+  canvas.height = Math.ceil(height*ratio);
+  ctx.scale(ratio,ratio);
+  const left = 68, right = width - 19;
+  const x = tick => left+(right-left)*tick/6000;
+  const y = rate => 10+(height-34)*(1-rate/maxY);
+  const line = (a,b,c,d,col) => {
+    ctx.strokeStyle=col;
+    ctx.beginPath();ctx.moveTo(a,b);ctx.lineTo(c,d);ctx.stroke();
+  };
+  ctx.font = "12px system-ui";
+  ctx.fillStyle = "#48615c";
+  ctx.textAlign = "right";
+  const count = id === "queue" ? 2 : 5;
+  for (let i=0;i<=count;i++) {
+    const v = i*maxY/count;
+    line(left,y(v),right,y(v),"#e7e9e1");
+    ctx.fillText(id==="queue" ? ms(v) : v,left-8,y(v)+4);
+  }
+  ctx.textAlign = "center";
+  const jump = (1200-first%1200)%1200;
+  for (let i=jump;i<6000;i+=1200) line(x(i),10,x(i),height-24,"#c5cac1");
+  for (let i=0;i<=5;i++) ctx.fillText(i+":00",x(i*1200),height-5);
+  if (capacity) {
+    ctx.setLineDash([5,4]);
+    line(left,y(capacity),right,y(capacity),"#53635d");
+    ctx.setLineDash([]);
+  }
+  series.forEach((points,index) => {
+    ctx.beginPath();
+    ctx.strokeStyle=colors[index];ctx.lineWidth=2;ctx.lineJoin="round";
+    points.forEach((v,i) => ctx.lineTo(x(i+6001-points.length), y(v)));
+    ctx.stroke();
+  });
+}
+let metric = "queue";
+function drawMetric() {
+  const cpu = metric === "cpu";
+  const values = sample[metric];
+  const high = Math.max(...values.map(q => Math.max(...q)));
+  draw("queue",values,cpu ? Math.ceil(high/10)*10 : Math.max(100, high),sample.start);
+  get("units").textContent = (cpu ? "CPU per tick over one second" : "After each tick") +
+    " · grey lines mark cart jumps";
+  get("queue").setAttribute("aria-label",cpu
+    ? "Mean server CPU time per tick over 300 seconds"
+    : "Modelled queue time for each server over 300 seconds");
+  for (const b of document.querySelectorAll("[data-plot]"))
+    b.setAttribute("aria-pressed",String(b.dataset.plot === metric));
+}
+// Place both plot cursors at the *end* of this tick. A rolling second
+// only exists once all 20 observations are in the capture.
+let sample;
+function inspect(tick) {
+  const {start, ipv4, queue, cpu} = sample;
+  const seconds = tick / 20;
+  const time = Math.floor(seconds/60) + ":" + (seconds%60).toFixed(2).padStart(5,"0");
+  get("tick").value = tick;
+  get("time").textContent = time;
+  get("moment").textContent = "Tick " + (start + tick - 1).toLocaleString("en-US");
+  const offset = 68 + (get("queue").clientWidth - 87)*tick/6000;
+  document.querySelector(".report").style.setProperty("--cursor",offset+"px");
+  const readings = ["old","new"].map((id,i) => {
+    const demand = tick < 20 ? "—" : ipv4[i][tick-20].toFixed(2)+" Gbit/s";
+    const work = tick < 20 ? "—" : ms(cpu[i][tick-20]);
+    const value = demand + " · " + (metric === "cpu" ? work : ms(queue[i][tick-1]));
+    get(id).textContent = value;
+    return value;
+  });
+  get("tick").setAttribute("aria-valuetext",time+", PR #3 "+readings[0]+", new server "+readings[1]);
+}
+function peak(index) {
+  const data = sample.ipv4[index];
+  inspect(20 + data.indexOf(Math.max(...data)));
+}
+function update() {
+  const mode = get("mode").value, rate = +get("rate").value, seed = get("route").value;
+  get("limit").textContent = rate.toFixed(1) + " Gbit/s";
+  const ipv4 = [], queue = [], cpu = [], slots = rate * 6250000;
+  let start;
+  const table = document.querySelector("tbody");
+  table.replaceChildren();
+  ["before","after"].forEach((build,i) => {
+    const [first,bytes,ns] = traces[seed+"-"+mode+"-"+build];
+    start = first;
+    let sum=0, second=0, backlog=0, late=0, work=0, total=0;
+    const demand=[], time=[], costs=[];
+    bytes.forEach((size,t) => {
+      sum += size;
+      second += size-(bytes[t-20] || 0);
+      work += ns[t]-(ns[t-20] || 0);
+      total += ns[t];
+      if (t>=19) {
+        demand.push(second*8e-9);
+        costs.push(work/20e6);
+      }
+      backlog = Math.max(0,backlog+size-slots);
+      const residual = backlog*50/slots;
+      time.push(residual);
+      if (residual>100) late++;
+    });
+    ipv4.push(demand);
+    queue.push(time);
+    cpu.push(costs);
+    const row = table.insertRow(), label = document.createElement("th");
+    label.scope = "row";
+    label.className = build;
+    label.textContent = i ? "New server" : "PR #3";
+    row.append(label);
+    for (const text of [(sum*8e-9/300).toFixed(2),Math.max(...demand).toFixed(2),ms(Math.max(...time)),late,(total/6e9).toFixed(2)+" ms"])
+      row.insertCell().textContent = text;
+  });
+  draw("demand",ipv4,50,start,rate);
+  get("method").textContent = (mode==="gradual"
+    ? "The gradual replay adds 1,000 players a minute in groups of 40 per tick."
+    : "The fixed replay admits 100 players per tick and uses the same offset for each chaser at every destination.") +
+    " The chart begins at tick "+start.toLocaleString("en-US")+". Each build uses its own map. The PR numbers identify the sources of the seeds.";
+  const changed = !sample || mode !== sample.mode || seed !== sample.seed;
+  sample = {start, ipv4, queue, cpu, mode, seed};
+  drawMetric();
+  if (changed) peak(0);
+  else inspect(+get("tick").value);
+}
+for (const canvas of document.querySelectorAll("canvas")) {
+  const track = event => {
+    const box = canvas.getBoundingClientRect();
+    const t = (event.clientX - box.left - 68)/(box.width - 87);
+    if (t>=0 && t<=1) inspect(Math.max(1, Math.round(6000*t)));
+  };
+  canvas.addEventListener("pointermove",track);
+  canvas.addEventListener("pointerdown",track);
+}
+get("tick").oninput = e => inspect(+e.target.value);
+for (const b of document.querySelectorAll("[data-plot]")) b.onclick = () => {
+  metric = b.dataset.plot;
+  drawMetric();
+  inspect(+get("tick").value);
+};
+for (const b of document.querySelectorAll("[data-peak]")) b.onclick = () => peak(+b.dataset.peak);
+for (const [pr,seed] of routes) get("route").add(new Option("PR #"+pr+"  ·  "+seed,seed));
+get("route").value = 718494030;
+document.querySelector("form").addEventListener("input",update);
+for (const b of document.querySelectorAll("[data-rate]")) b.onclick = () => {get("rate").value=b.dataset.rate;update();};
+window.addEventListener("resize",update);
+update();
+</script>
+</html>
