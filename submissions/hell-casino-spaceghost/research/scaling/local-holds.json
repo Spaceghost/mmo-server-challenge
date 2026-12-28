@@ -3,10 +3,6 @@
   "bot_seed": 713921,
   "warmup": "instant",
   "seconds": 300,
-  "server_cpus": [
-    0,
-    1
-  ],
   "server_workers": 2,
   "receiver_threads": 0,
   "trials": [
@@ -98,7 +94,11 @@
             "failures": []
           }
         ]
-      }
+      },
+      "server_cpus": [
+        0,
+        1
+      ]
     },
     {
       "server": "a81ef9b",
@@ -191,10 +191,14 @@
             ]
           }
         ]
-      }
+      },
+      "server_cpus": [
+        0,
+        1
+      ]
     },
     {
-      "server": "Fixed 8-byte copies",
+      "server": "452b788",
       "bot_cpus": [
         1,
         2,
@@ -282,10 +286,14 @@
             "failures": []
           }
         ]
-      }
+      },
+      "server_cpus": [
+        0,
+        1
+      ]
     },
     {
-      "server": "Fixed 8-byte copies",
+      "server": "452b788",
       "bot_cpus": [
         1,
         2,
@@ -372,6 +380,406 @@
             },
             "failures": [
               "tick p99 118ms"
+            ]
+          }
+        ]
+      },
+      "server_cpus": [
+        0,
+        1
+      ]
+    },
+    {
+      "server": "452b788",
+      "server_cpus": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "bot_cpus": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "bot_threads": 3,
+      "report": {
+        "mode": "hold",
+        "score": 4500,
+        "valid": true,
+        "void": false,
+        "bytes_per_player_s": 15628,
+        "odds_pass": true,
+        "odds_conclusive": true,
+        "odds_notes": [],
+        "steps": [
+          {
+            "players": 4500,
+            "verdict": "pass",
+            "tick_p50": 9,
+            "tick_p95": 42,
+            "tick_p99": 64,
+            "input_p95": 73,
+            "input_p99": 87,
+            "missed": 0,
+            "drops": 0,
+            "visibility": 1,
+            "bytes_per_player_s": 16463,
+            "counters": {
+              "ticks": 27026255,
+              "missed_ticks": 0,
+              "connects": 271,
+              "connect_fail": 0,
+              "drops": 0,
+              "logins": 270,
+              "login_timeouts": 0,
+              "vis_near": 3331851,
+              "vis_near_fail": 0,
+              "vis_far": 18796737,
+              "vis_far_fail": 0,
+              "over_checks": 65001825,
+              "over_fail": 0,
+              "pos_checks": 65001825,
+              "pos_fail": 0,
+              "move_checks": 27025985,
+              "move_fail": 0,
+              "move_acks": 27025985,
+              "move_ack_fail": 0,
+              "hotspot_checks": 22767,
+              "hotspot_fail": 0,
+              "hotspot_due": 22499,
+              "hotspot_missing": 0,
+              "uses": 191986,
+              "use_late": 0,
+              "use_noreply": 0,
+              "use_after_timeout": 0,
+              "ledger_fail": 0,
+              "probes": 20215,
+              "probe_fail": 0,
+              "unexpected_rejects": 0,
+              "bytes_in": 22223645426,
+              "dgrams_in": 37084617,
+              "proto_violations": 0,
+              "tick_slots": 26998260,
+              "stalls": 0,
+              "loop_iters": 7022068,
+              "loop_slow": 879,
+              "udp_stale": 0,
+              "udp_gap": 0,
+              "udp_dup_rel": 3,
+              "udp_partial": 0,
+              "layer_checks": 27026255,
+              "layer_fail": 0,
+              "terrain_checks": 27026525,
+              "terrain_fail": 0,
+              "layer_probes": 19837,
+              "layer_probe_fail": 0,
+              "layer_reason_fail": 0,
+              "lock_probes": 0,
+              "lock_fail": 0,
+              "chase_n": 8820,
+              "chase_in": 3985,
+              "chase_near": 8683
+            },
+            "failures": []
+          }
+        ]
+      }
+    },
+    {
+      "server": "452b788",
+      "server_cpus": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "bot_cpus": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "bot_threads": 3,
+      "report": {
+        "mode": "hold",
+        "score": 0,
+        "valid": true,
+        "void": false,
+        "bytes_per_player_s": 17926,
+        "odds_pass": true,
+        "odds_conclusive": true,
+        "odds_notes": [],
+        "steps": [
+          {
+            "players": 5000,
+            "verdict": "fail",
+            "tick_p50": 10,
+            "tick_p95": 58,
+            "tick_p99": 143,
+            "input_p95": 81,
+            "input_p99": 108,
+            "missed": 0,
+            "drops": 0,
+            "visibility": 1,
+            "bytes_per_player_s": 18948,
+            "counters": {
+              "ticks": 30048994,
+              "missed_ticks": 0,
+              "connects": 279,
+              "connect_fail": 0,
+              "drops": 0,
+              "logins": 280,
+              "login_timeouts": 0,
+              "vis_near": 3879774,
+              "vis_near_fail": 0,
+              "vis_far": 21758536,
+              "vis_far_fail": 0,
+              "over_checks": 84004454,
+              "over_fail": 0,
+              "pos_checks": 84004454,
+              "pos_fail": 0,
+              "move_checks": 30048714,
+              "move_fail": 0,
+              "move_acks": 30048714,
+              "move_ack_fail": 0,
+              "hotspot_checks": 25279,
+              "hotspot_fail": 0,
+              "hotspot_due": 24998,
+              "hotspot_missing": 0,
+              "uses": 212136,
+              "use_late": 15,
+              "use_noreply": 0,
+              "use_after_timeout": 0,
+              "ledger_fail": 0,
+              "probes": 22630,
+              "probe_fail": 0,
+              "unexpected_rejects": 0,
+              "bytes_in": 28433575898,
+              "dgrams_in": 43299383,
+              "proto_violations": 0,
+              "tick_slots": 30011893,
+              "stalls": 0,
+              "loop_iters": 6636221,
+              "loop_slow": 1568,
+              "udp_stale": 0,
+              "udp_gap": 0,
+              "udp_dup_rel": 177,
+              "udp_partial": 0,
+              "layer_checks": 30048994,
+              "layer_fail": 0,
+              "terrain_checks": 30049274,
+              "terrain_fail": 0,
+              "layer_probes": 22212,
+              "layer_probe_fail": 0,
+              "layer_reason_fail": 0,
+              "lock_probes": 0,
+              "lock_fail": 0,
+              "chase_n": 10035,
+              "chase_in": 4504,
+              "chase_near": 9844
+            },
+            "failures": [
+              "tick p95 58ms",
+              "tick p99 143ms"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "server": "452b788",
+      "server_cpus": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "bot_cpus": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "bot_threads": 4,
+      "report": {
+        "mode": "hold",
+        "score": 0,
+        "valid": true,
+        "void": false,
+        "bytes_per_player_s": 17226,
+        "odds_pass": true,
+        "odds_conclusive": true,
+        "odds_notes": [],
+        "steps": [
+          {
+            "players": 5000,
+            "verdict": "fail",
+            "tick_p50": 8,
+            "tick_p95": 49,
+            "tick_p99": 268,
+            "input_p95": 76,
+            "input_p99": 97,
+            "missed": 0,
+            "drops": 0,
+            "visibility": 1,
+            "bytes_per_player_s": 18201,
+            "counters": {
+              "ticks": 30030225,
+              "missed_ticks": 0,
+              "connects": 259,
+              "connect_fail": 0,
+              "drops": 0,
+              "logins": 259,
+              "login_timeouts": 0,
+              "vis_near": 3740314,
+              "vis_near_fail": 0,
+              "vis_far": 20739161,
+              "vis_far_fail": 0,
+              "over_checks": 60242013,
+              "over_fail": 0,
+              "pos_checks": 60242013,
+              "pos_fail": 0,
+              "move_checks": 30029966,
+              "move_fail": 0,
+              "move_acks": 30029966,
+              "move_ack_fail": 0,
+              "hotspot_checks": 25258,
+              "hotspot_fail": 0,
+              "hotspot_due": 24993,
+              "hotspot_missing": 0,
+              "uses": 218187,
+              "use_late": 8,
+              "use_noreply": 0,
+              "use_after_timeout": 0,
+              "ledger_fail": 0,
+              "probes": 22590,
+              "probe_fail": 0,
+              "unexpected_rejects": 0,
+              "bytes_in": 27302164924,
+              "dgrams_in": 42663829,
+              "proto_violations": 0,
+              "tick_slots": 30000367,
+              "stalls": 0,
+              "loop_iters": 11168912,
+              "loop_slow": 1088,
+              "udp_stale": 0,
+              "udp_gap": 0,
+              "udp_dup_rel": 18,
+              "udp_partial": 0,
+              "layer_checks": 30030225,
+              "layer_fail": 0,
+              "terrain_checks": 30030484,
+              "terrain_fail": 0,
+              "layer_probes": 22285,
+              "layer_probe_fail": 0,
+              "layer_reason_fail": 0,
+              "lock_probes": 0,
+              "lock_fail": 0,
+              "chase_n": 9824,
+              "chase_in": 4355,
+              "chase_near": 9630
+            },
+            "failures": [
+              "tick p99 268ms"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "server": "452b788",
+      "server_cpus": [
+        0,
+        1
+      ],
+      "bot_cpus": [
+        2,
+        3
+      ],
+      "bot_threads": 3,
+      "report": {
+        "mode": "hold",
+        "score": 0,
+        "valid": true,
+        "void": false,
+        "bytes_per_player_s": 17329,
+        "odds_pass": true,
+        "odds_conclusive": true,
+        "odds_notes": [],
+        "steps": [
+          {
+            "players": 5000,
+            "verdict": "fail",
+            "tick_p50": 21,
+            "tick_p95": 105,
+            "tick_p99": 467,
+            "input_p95": 78,
+            "input_p99": 112,
+            "missed": 0,
+            "drops": 0,
+            "visibility": 1,
+            "bytes_per_player_s": 18311,
+            "counters": {
+              "ticks": 30072096,
+              "missed_ticks": 0,
+              "connects": 269,
+              "connect_fail": 0,
+              "drops": 0,
+              "logins": 269,
+              "login_timeouts": 0,
+              "vis_near": 3754598,
+              "vis_near_fail": 0,
+              "vis_far": 21043437,
+              "vis_far_fail": 0,
+              "over_checks": 81120687,
+              "over_fail": 0,
+              "pos_checks": 81120687,
+              "pos_fail": 0,
+              "move_checks": 30071827,
+              "move_fail": 0,
+              "move_acks": 30071827,
+              "move_ack_fail": 0,
+              "hotspot_checks": 25268,
+              "hotspot_fail": 0,
+              "hotspot_due": 24996,
+              "hotspot_missing": 0,
+              "uses": 212547,
+              "use_late": 54,
+              "use_noreply": 0,
+              "use_after_timeout": 0,
+              "ledger_fail": 0,
+              "probes": 22603,
+              "probe_fail": 0,
+              "unexpected_rejects": 0,
+              "bytes_in": 27491559916,
+              "dgrams_in": 42787268,
+              "proto_violations": 0,
+              "tick_slots": 30027181,
+              "stalls": 0,
+              "loop_iters": 8353419,
+              "loop_slow": 2828,
+              "udp_stale": 0,
+              "udp_gap": 0,
+              "udp_dup_rel": 1103,
+              "udp_partial": 0,
+              "layer_checks": 30072096,
+              "layer_fail": 0,
+              "terrain_checks": 30072365,
+              "terrain_fail": 0,
+              "layer_probes": 22215,
+              "layer_probe_fail": 0,
+              "layer_reason_fail": 0,
+              "lock_probes": 0,
+              "lock_fail": 0,
+              "chase_n": 9862,
+              "chase_in": 4379,
+              "chase_near": 9677
+            },
+            "failures": [
+              "tick p95 105ms",
+              "tick p99 467ms"
             ]
           }
         ]

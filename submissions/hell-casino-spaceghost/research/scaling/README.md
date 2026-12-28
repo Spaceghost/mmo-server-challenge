@@ -218,29 +218,35 @@ Two further 4,000-player trials on that build tested CPU placement under heavy c
 
 A 3,500-player hold on the same shared CPUs with two workers per process and inline receive also **failed**. The referee logged 2,001 / 2,001 ms jitter, 145 / 292 ms input latency and 6.69% dropped connections. It also flagged 746 of 147,090 USEs as late and reported 44% of chasers at the hotspot. All 18,287,462 measured visibility checks passed. None of the live hold counts here are official challenge results.
 
-The next local trials used the unmodified referee, instant warmup and the same seeds. Each hold lasted five minutes. Two server workers on CPUs 0–1 handled input inline. All measured moves, move acknowledgements and visibility checks passed. The server reported no exhausted receive budgets, send retries, unsent datagrams or GSO fallbacks.
+The next local trials used the unmodified referee, instant warmup and the same seeds. Each hold lasted five minutes. Two server workers handled input inline. They shared all four CPUs with the referee for the second 4,500-player run and the first two 5,000-player runs. Otherwise the server ran on CPUs 0–1. All measured moves, move acknowledgements and visibility checks passed. The server reported no exhausted receive budgets, send retries, unsent datagrams or GSO fallbacks.
 
 | Players | Server | Referee threads and CPUs | Jitter p95 / p99 ms | Input p95 / p99 ms | Visibility checks | Moves | Missed ticks / drops | Verdict |
 | ---: | --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
 | 3,500 | a81ef9b | 2 on 2–3 | 43 / 69 | 65 / 80 | 16,306,364 | 21,016,099 | 0 / 0 | Pass |
 | 4,000 | a81ef9b | 2 on 2–3 | 97 / 165 | 70 / 92 | 20,886,807 | 24,043,476 | 0 / 0 | Failed jitter |
-| 4,000 | Fixed 8-byte copies | 3 on 1–3 | 24 / 43 | 68 / 80 | 21,066,725 | 24,021,990 | 0 / 0 | Pass |
-| 4,500 | Fixed 8-byte copies | 3 on 1–3 | 37 / 118 | 73 / 90 | 22,769,703 | 27,031,704 | 0 / 0 | Failed jitter |
+| 4,000 | 452b788 | 3 on 1–3 | 24 / 43 | 68 / 80 | 21,066,725 | 24,021,990 | 0 / 0 | Pass |
+| 4,500 | 452b788 | 3 on 1–3 | 37 / 118 | 73 / 90 | 22,769,703 | 27,031,704 | 0 / 0 | Failed jitter |
+| 4,500 | 452b788 | 3 on 0–3 | 42 / 64 | 73 / 87 | 22,128,588 | 27,025,985 | 0 / 0 | Pass |
+| 5,000 | 452b788 | 3 on 0–3 | 58 / 143 | 81 / 108 | 25,638,310 | 30,048,714 | 0 / 0 | Failed jitter |
+| 5,000 | 452b788 | 4 on 0–3 | 49 / 268 | 76 / 97 | 24,479,475 | 30,029,966 | 0 / 0 | Failed jitter |
+| 5,000 | 452b788 | 3 on 2–3 | 105 / 467 | 78 / 112 | 24,798,035 | 30,071,827 | 0 / 0 | Failed jitter |
 
-The [full referee output](local-holds.json) includes the two failed steps. In the first 4,000-player run, a late reading of `/proc/<pid>/task/<tid>/schedstat` showed 59 seconds of CPU queueing for each referee worker. For the repeat, three referee threads ran on CPUs 1–3, sharing CPU 1 with the server. Changing the thread count also changes the population sampled from the seed. These trials show what the shared host could sustain on those runs. The separate [replay](#packing-rows-along-the-edge) isolates the server change.
+The [full referee output](local-holds.json) includes the failed steps. In the first 4,000-player run, a late reading of `/proc/<pid>/task/<tid>/schedstat` showed 59 seconds of CPU queueing for each referee worker. For the repeat, three referee threads ran on CPUs 1–3, sharing CPU 1 with the server. Changing the thread count also changes the population sampled from the seed.
 
-To repeat the three-thread trial, use two terminals in the submission directory. Change CPU numbers and the path to the referee as needed. For the two-thread trials use CPUs 2–3 with `--threads 2`.
+With all four CPUs available to both processes, the **4,500-player** run passed with 191,986 USEs and no late results. In the first 5,000-player run, each referee thread had spent about 119 seconds waiting for CPU time by the end of the run. Fifteen of 212,136 USEs were late. Adding a fourth referee thread brought p95 below 50 ms but made p99 worse. Dividing the CPUs evenly between the referee and the server produced the worst jitter of these trials. The [separate replay](#names-at-the-edge-of-the-circle) isolates the server change.
+
+To repeat the 4,500-player pass, use two terminals in the submission directory. Change CPU numbers and the path to the referee as needed. For the two-thread trials use CPUs 0–1 for the server and 2–3 for the referee with `--threads 2`.
 
 ```sh
 # Server
-taskset -c 0,1 env PORT=28600 BIND_ADDRESS=127.0.0.1 HOTSPOT_SEED=42 \
+taskset -c 0-3 env PORT=28600 BIND_ADDRESS=127.0.0.1 HOTSPOT_SEED=42 \
   FANOUT_WORKERS=2 FANOUT_RECEIVERS=0 ./run.sh
 
 # Referee
 ulimit -Sn 65536
-taskset -c 1,2,3 ../../target/release/tide-bot --host 127.0.0.1 --port 28600 \
+taskset -c 0-3 ../../target/release/tide-bot --host 127.0.0.1 --port 28600 \
   --transport udp --terrain terrain.txt --seed 42 --bot-seed 713921 --threads 3 \
-  --mode hold --warmup instant --count 4000 --secs 300 --out build/hold.json
+  --mode hold --warmup instant --count 4500 --secs 300 --out build/hold.json
 ```
 
 ### Bandwidth at 30,000 and 32,000
