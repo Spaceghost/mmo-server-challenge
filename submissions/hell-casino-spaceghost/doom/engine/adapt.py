@@ -15,8 +15,13 @@ replace('r_things.c','if (!viewangleoffset)', 'extern int casino_seated(void);\n
 replace('r_things.c','void R_DrawMaskedColumn (column_t* column)', '''static int casino_peer_column, casino_remaining;
 extern void casino_column(int,int,int,int);
 extern void casino_post(int);
+#include "overdraw.h"
 void R_DrawMaskedColumn (column_t* column)''')
-replace('r_things.c','    colfunc ();', '    casino_column(dc_x,dc_yl,dc_yh,casino_peer_column);\n            casino_post(column->length);')
+replace('r_things.c','    colfunc ();', '''    if (resolving) draw_peer_post(casino_peer_column, column->length);
+            else {
+                casino_column(dc_x,dc_yl,dc_yh,casino_peer_column);
+                casino_post(column->length);
+            }''')
 replace('r_things.c','vis->mobjflags = thing->flags;', '''vis->mobjflags = thing->flags;
     extern int casino_table_actor(const mobj_t *);
     if (casino_table_actor(thing)) vis->mobjflags |= 0x20000000;
@@ -54,7 +59,8 @@ replace('r_things.c','    patch = W_CacheLumpNum (vis->patch+firstspritelump, PU
     }
     patch = W_CacheLumpNum (vis->patch+firstspritelump, PU_CACHE);''')
 replace('r_things.c','    R_SortVisSprites ();','''    R_SortVisSprites ();
-    casino_remaining = vissprite_p - vissprites;''')
+    casino_remaining = vissprite_p - vissprites;
+    index_walls(casino_remaining);''')
 replace('r_things.c','    R_DrawSprite (spr);','    R_DrawSprite (spr); --casino_remaining;')
 replace('r_things.c','    colfunc = basecolfunc;\n}', '    colfunc = basecolfunc;\n    casino_peer_column = 0;\n}')
 replace('r_main.c','    R_ClearPlanes ();','    extern void casino_begin_view(void);\n    casino_begin_view();\n    R_ClearPlanes ();')
@@ -141,6 +147,14 @@ void R_SortVisSprites (void)
     casino_sort_sprites(vissprites, vissprite_p - vissprites, &vsprsortedhead);
 }''')
 
+# Resolve a batch before the next masked texture or weapon can paint.
+replace('r_things.c', 'R_DrawVisSprite (spr, spr->x1, spr->x2);', 'clipped_peer(spr);')
+replace('r_things.c', 'R_RenderMaskedSegRange (ds, r1, r2);', '''if (wall_pending(ds->maskedtexturecol, r1, r2)) {
+                    flush_peers();
+                    R_RenderMaskedSegRange (ds, r1, r2);
+                }''')
+replace('r_things.c', '    // render any remaining masked mid textures', '    flush_peers();\n    // render any remaining masked mid textures')
+
 # SW1WOOD is an opaque composite mounted on a two-sided line in MAP01.
 p = Path('r_data.c')
 p.write_text(p.read_text() + '\n#include "patches.h"\n')
@@ -152,3 +166,30 @@ assert 'R_GetColumn(texnum,maskedtexturecol[dc_x]) -3' in s[a:b]
 replace(p, s[a:b], '''extern column_t *casino_masked_column(int, int);
             col = casino_masked_column(texnum, maskedtexturecol[dc_x]);
             ''')
+
+# Keep the remaining draw segments in reverse BSP order.
+replace('r_things.c','    for (ds=ds_p-1 ; ds >= drawsegs ; ds--)\n    {','''    ClipList *clip = sprite_walls(spr);
+    for (int k = 0; k < clip->size; ++k)
+    {
+        ds = clip->wall[k];''')
+
+# Set up per-column clipping only when a wall can actually obscure this actor.
+s = Path('r_things.c').read_text()
+a = s.index('    for (x = spr->x1', s.index('void R_DrawSprite ('))
+b = s.index('    // Scan drawsegs',a)
+replace('r_things.c', s[a:b], '    int clipped = 0;\n\n')
+replace('r_things.c','if (silhouette == 1)', '''if (!silhouette) continue;
+        if (!clipped)
+        {
+            for (x = spr->x1; x <= spr->x2; ++x)
+                clipbot[x] = cliptop[x] = -2;
+            clipped = 1;
+        }
+        if (silhouette == 1)''')
+replace('r_things.c','    // check for unclipped columns','''    if (!clipped) {
+        mfloorclip = screenheightarray;
+        mceilingclip = negonearray;
+        clipped_peer(spr);
+        return;
+    }
+    // check for unclipped columns''')

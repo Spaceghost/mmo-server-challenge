@@ -175,6 +175,8 @@ gcc -std=gnu11 -O3 -pthread -Wall -Wextra -Werror checks/udp-output.c -lcrypto -
 ./build/check-output
 gcc -std=c11 -O2 -Wall -Wextra -Werror checks/columns.c -o build/check-columns
 ./build/check-columns
+gcc -std=c11 -O2 -Wall -Wextra -Werror checks/overdraw.c -o build/check-overdraw
+./build/check-overdraw
 gcc -std=c11 -O2 -Wall -Wextra -Werror checks/crowd.c -o build/check-crowd
 ./build/check-crowd
 python3 -B checks/irradiance.py

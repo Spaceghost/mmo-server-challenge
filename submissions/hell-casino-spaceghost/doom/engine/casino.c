@@ -27,6 +27,7 @@ static uint32_t frame[WIDTH * HEIGHT], palette[256];
 static int masked_view, capture_sprites, in_ring, horizon_shift;
 static int glass_lights, separate_hand;
 #include "wardrobe.h"
+const int casino_actor_limit = CLOSE_ACTORS;
 int casino_draw_fixture(int type) {
     // These exact map things have sculpted counterparts on the deck.
     // Keep every other actor in Doom's wall-clipped sprite pass.
@@ -103,13 +104,16 @@ int casino_table_actor(const mobj_t *thing) {
     return thing->type == MT_PLAYER || thing->type == MT_PUFF ||
            type == 31 || type == 32 || type == 33 || type == 35;
 }
+void casino_count_pixels(int length) {
+    peer_pixels = peer_pixels > INT_MAX-length ? INT_MAX : peer_pixels+length;
+}
+
 void casino_column(int x, int lo, int hi, int peer) {
     if (x < 0 || x >= WIDTH) return;
     if (lo < 0) lo = 0;
     if (hi >= HEIGHT) hi = HEIGHT-1;
     if (peer >= 0 && (peer & 2) && hi >= lo) {
-        int length = hi-lo+1;
-        peer_pixels = peer_pixels > INT_MAX-length ? INT_MAX : peer_pixels+length;
+        casino_count_pixels(hi-lo+1);
     }
     // Mark the painted sky separately so a riverboat can cross the horizon.
     // The path tracer needs both layers. Classic props only need the foreground.
