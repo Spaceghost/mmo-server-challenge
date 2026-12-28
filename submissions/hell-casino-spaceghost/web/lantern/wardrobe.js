@@ -6,8 +6,9 @@ import { fabricLight } from "./bounce.js";
 // pixels to replace. All distant and excess actors stay in its own pass.
 const unit = 65536, stride = 650, width = 640, height = 400;
 
-async function atlas(name, w, h) {
+async function atlas(name, w, h, priority = "auto") {
   const sheet = new Image();
+  sheet.fetchPriority = priority;
   sheet.src = new URL("./" + name + ".webp", import.meta.url);
   await sheet.decode();
   if (sheet.naturalWidth !== w || sheet.naturalHeight !== h)
@@ -17,12 +18,18 @@ async function atlas(name, w, h) {
 
 export async function loadWardrobe() {
   const house = await atlas("wardrobe", 3072, 1728);
+  // Let the floor and the visible actors load first. Keep the native
+  // indexed die until a complete half-turn can be drawn at full size.
+  let coins;
+  atlas("mint", 2560, 1280, "low").then(sheet => {
+    coins = sheet;
+  }).catch(e => console.warn("Keeping Doom's indexed coin", e.message));
   // A solo visitor needs none of the four large translation sheets. Keep
   // the native actor until a whole five-view walk cycle is available.
   const guests = new Array(4);
   let requested = 0, loaded = 0;
   function request(pose) {
-    if (pose < 12) return;
+    if (pose < 12 || pose >= 112) return;
     const color = Math.floor((pose - 12)/25), bit = 1 << color;
     if (requested & bit) return;
     requested |= bit;
@@ -41,6 +48,10 @@ export async function loadWardrobe() {
 
   function fabric(pose, top, bottom) {
     const levels = top.concat(bottom).map(x => 2*Math.round(x/2));
+    if (pose >= 112) {
+      const angle = pose - 112;
+      return dye(coins, (angle%4)*640, (angle>>2)*640, 640, 640, levels);
+    }
     if (pose < 12)
       return dye(house, (pose%6)*512, Math.floor(pose/6)*864, 512, pose < 4 ? 864 : 800, levels);
     const frame = (pose-12)%25;
@@ -54,7 +65,9 @@ export async function loadWardrobe() {
     const north = rows[i+8]/unit - (origin?.y || 0);
     const feet = rows[i+9]/unit;
     const colour = h => fabricLight(fields, key, east, north, feet+h, yaw);
-    const image = fabric(pose, colour(pose < 12 ? 82 : 64), colour(10));
+    const coin = pose >= 112;
+    const image = coin ? fabric(pose, colour(8), colour(0)) :
+      fabric(pose, colour(pose < 12 ? 82 : 64), colour(10));
     const left = first - rows[i+3]/rows[i+4];
     const xScale = unit/rows[i+4], yScale = rows[i+5]/unit;
     const top = rows[i+6]/unit;
@@ -75,7 +88,12 @@ export async function loadWardrobe() {
     // Keep mip filtering for small figures. Use cubic reconstruction
     // when a close-up magnifies the eight-sample source.
     ctx.imageSmoothingQuality = yScale*canvas.width > 8*width ? "high" : "medium";
-    ctx.drawImage(image, 0, 0);
+    if (coin) {
+      // Match casino_draw_tip's centre and radii in patch coordinates.
+      // The splat silhouette occupies 154 of 160 input samples.
+      const rx = 8*3.35*80/77, ry = 8*3.76*80/77;
+      ctx.drawImage(image, 28-rx, 32-ry, 2*rx, 2*ry);
+    } else ctx.drawImage(image, 0, 0);
     ctx.restore();
   }
 
@@ -113,5 +131,5 @@ export async function loadWardrobe() {
     if (canvas.hidden) canvas.hidden = false;
     return ctx;
   }
-  return { canvas, prepare, draw, hide, get mode() { return 16 | (loaded << 5); } };
+  return { canvas, prepare, draw, hide, get mode() { return 16 | (loaded << 5) | (coins ? 512 : 0); } };
 }

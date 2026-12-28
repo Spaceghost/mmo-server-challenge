@@ -28,13 +28,22 @@ export async function boardPacket(page, url, control = "click") {
   if (!response?.ok()) throw Error("Boarding page returned " + response?.status());
   const menu = page.locator("#boardPacket");
   const film = page.locator("#demoReturn");
-  if (await film.isVisible()) await film.click();
   if (control === "keyboard") {
+    if (await film.isVisible()) await film.click();
     await page.keyboard.press("Home");
     await page.waitForFunction(() => document.activeElement?.id === "boardPacket");
     await page.keyboard.press("Enter");
-  } else if (control === "touch") await menu.tap();
-  else await menu.click({ timeout: 65000 });
+    return;
+  }
+  // The idle reel can take over *while* Chromium is waiting for the
+  // button's layout to settle. Dismiss it only during this boarding action.
+  await page.addLocatorHandler(film, () => film.click());
+  try {
+    if (control === "touch") await menu.tap();
+    else await menu.click({ timeout: 65000 });
+  } finally {
+    await page.removeLocatorHandler(film);
+  }
 }
 
 // Observe the sheets used in draws, including draws into the lighting cache.

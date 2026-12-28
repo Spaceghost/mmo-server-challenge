@@ -205,6 +205,7 @@ API uint32_t *casino_frame(int mode) {
     stitching = glass_lights && (mode & 16) && !in_map && in_ring <= 0;
     // Bits 5 through 8 correspond to Doom's four translation ramps.
     liveries = ((unsigned)mode >> 5) & 15;
+    coin_sheet = mode & 512;
     costumes = 0;
     masked_view = (mode & 3) == 1;
     capture_sprites = (mode & 3) != 0;

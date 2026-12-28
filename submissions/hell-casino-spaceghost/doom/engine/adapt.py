@@ -42,15 +42,15 @@ replace('r_things.c','    patch = W_CacheLumpNum (vis->patch+firstspritelump, PU
         if (depth > 30) depth = 30;
         casino_peer_column |= depth << 2;
     }
+    extern int casino_costume(const vissprite_t *,int,int,int,const short *,const short *);
+    casino_peer_column |= casino_costume(vis, vis->patch+firstspritelump, casino_remaining,
+                                         centeryfrac, mceilingclip, mfloorclip) << 8;
     if (vis->patch < 0) {
         extern void casino_draw_tip(const vissprite_t *,int,const short *,const short *,int);
         casino_draw_tip(vis, centeryfrac, mceilingclip, mfloorclip, casino_peer_column);
         casino_peer_column = 0;
         return;
     }
-    extern int casino_costume(const vissprite_t *,int,int,int,const short *,const short *);
-    casino_peer_column |= casino_costume(vis, vis->patch+firstspritelump, casino_remaining,
-                                         centeryfrac, mceilingclip, mfloorclip) << 8;
     patch = W_CacheLumpNum (vis->patch+firstspritelump, PU_CACHE);''')
 replace('r_things.c','    R_SortVisSprites ();','''    R_SortVisSprites ();
     casino_remaining = vissprite_p - vissprites;''')

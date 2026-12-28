@@ -20,7 +20,6 @@
 .revue-pin.stamped span {
   color: #aae2b8;
 }
-#revueToast,
 #revueStage {
   position: absolute;
   z-index: 5;
@@ -35,23 +34,54 @@
     bold 15px Georgia,
     serif;
 }
-#revueToast {
-  left: 50%;
-  top: 21%;
-  transform: translateX(-50%);
+/* Leave the sightline to another passenger clear during a duet. The
+   receipt and the next cue share a rail with the chat control. */
+#passengerEvents {
   width: max-content;
-  max-width: 80%;
+  max-width: min(18rem, 33vw);
   box-sizing: border-box;
-  padding: 7px 16px;
+  padding: 8px 12px 9px;
+  margin-bottom: .55rem;
+  background: linear-gradient(102deg, #221617f7, #301d1cee);
+  border: 1px solid #ddb17487;
+  border-left: 3px double #efc781;
+  border-radius: 2px 6px 6px 2px;
+  color: #fff1cb;
+  box-shadow: 0 3px 12px #10060b52;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+#passengerEvents:has(#popStatus:empty):has(#revueToast[hidden]),
+#popStatus:empty {
+  display: none;
+}
+#popStatus,
+#revueToast {
   margin: 0;
-  text-align: center;
-  color: #ffe0a2;
-  background: #1c171be6;
-  border-block: 1px solid #ba8b51;
-  font:
-    15px Georgia,
-    serif;
   pointer-events: none;
+}
+#popStatus {
+  font: 600 13px/1.35 system-ui, sans-serif;
+  color: #ffdd92;
+}
+#revueToast {
+  font: 15px/1.25 Georgia, serif;
+}
+#popStatus:not(:empty) + #revueToast {
+  margin-top: .24rem;
+}
+@media (max-width: 540px) {
+  #passengerEvents {
+    max-width: min(17rem, 67vw);
+  }
+}
+@media (max-height: 440px) {
+  #passengerEvents {
+    padding: 5px 8px;
+    margin-bottom: 4px;
+  }
+  #revueToast { font-size: 13px; }
+  #popStatus { font-size: 12px; }
 }
 #revueStage {
   left: 50%;

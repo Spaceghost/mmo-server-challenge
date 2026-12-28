@@ -25,14 +25,16 @@ for (const [name, w, h] of [
   assert.equal(atlas.readUIntLE(27, 3) + 1, h, name);
 }
 
-// The lossless glove uses the VP8L bit layout. Both poses share a sheet.
-const glove = readFileSync(new URL("../web/lantern/gratuity.webp", import.meta.url));
-assert.equal(glove.toString("ascii", 8, 16), "WEBPVP8L");
-assert.equal(glove[20], 0x2f);
-const poses = glove.readUInt32LE(21);
-assert.equal((poses & 0x3fff) + 1, 1472);
-assert.equal(((poses >>> 14) & 0x3fff) + 1, 2176);
-assert(poses & (1 << 28));
+// Lossless WebP stores dimensions and the alpha flag in the VP8L header.
+for (const [name, w, h] of [["gratuity", 1472, 2176], ["mint", 2560, 1280]]) {
+  const atlas = readFileSync(new URL("../web/lantern/" + name + ".webp", import.meta.url));
+  assert.equal(atlas.toString("ascii", 8, 16), "WEBPVP8L", name);
+  assert.equal(atlas[20], 0x2f);
+  const poses = atlas.readUInt32LE(21);
+  assert.equal((poses & 0x3fff) + 1, w, name);
+  assert.equal(((poses >>> 14) & 0x3fff) + 1, h, name);
+  assert(poses & (1 << 28), name + " alpha");
+}
 assert.equal(readFileSync(new URL("../web/lantern/tip.idx", import.meta.url)).length, 128*128);
 
 for (const nativeMarine of [true, false]) {

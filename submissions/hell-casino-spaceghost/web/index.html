@@ -232,12 +232,10 @@
       </nav>
       <div class="notices" aria-live="polite">
         <p id="feedback"></p>
-        <p id="popStatus"></p>
         <p id="compResult"></p>
         <p id="passage"></p>
         <p id="passageState"></p>
       </div>
-      <p id="revueToast" role="status" hidden></p>
       <section id="revueStage" hidden aria-labelledby="revueName">
         <header><h2 id="revueName"></h2><button id="revuePartner" title="Trade a real house coin with another passenger at this act">Tip a partner</button><button id="revueLeave" aria-label="Step away from the revue">×</button></header>
         <canvas id="revueScene" width="320" height="108" aria-label="The revue instrument"></canvas>
@@ -292,7 +290,11 @@
         </div>
         <button id="stand" hidden>Back to the promenade</button>
       </section>
-      <aside id="passengerChat" aria-label="Passenger chat">
+      <aside id="passengerChat" aria-label="Passenger activity">
+        <div id="passengerEvents">
+          <p id="popStatus" role="status"></p>
+          <p id="revueToast" role="status" hidden></p>
+        </div>
         <p id="chatPeek" hidden></p>
         <section id="chatPanel" hidden aria-labelledby="chatLabel">
           <header><strong id="chatLabel">Promenade talk</strong>

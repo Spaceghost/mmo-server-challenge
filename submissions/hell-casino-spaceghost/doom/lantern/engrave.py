@@ -51,6 +51,49 @@ def glove(rgba):
         yield embroider(b"".join(rgba[i] for i in pose), W, H, S)
 
 
+def mint(gold):
+    # The cylinder has two identical faces. Project the face and the
+    # thickness of the reeded edge at each of Doom's eight distinct angles.
+    # Three transparent source pixels surround the filtered silhouette.
+    size, radius = 160, 77
+    width = size*CLOTH
+    sheet = bytearray(width*4*width*2*4)
+    for t in range(8):
+        angle = (t if t <= 4 else t-8)*math.pi/8
+        sine, cosine = math.sin(angle), math.cos(angle)
+        rim = .116*sine
+        patch = bytearray(size*size*4)
+        for j in range(size):
+            v = (j+.5-size/2)/radius
+            if abs(v) >= 1:
+                continue
+            chord = math.sqrt(1-v*v)
+            for i in range(size):
+                u = (i+.5-size/2)/radius
+                if abs(u) > cosine*chord+abs(rim):
+                    continue
+                a = (u-rim)/cosine if cosine > .001 else 2
+                if abs(a) <= chord:
+                    rgb = gold(17.4*a, 17.4*v, sine)
+                else:
+                    # A side-on view catches alternating grooves. The
+                    # reflected band travels along the metal as it turns.
+                    groove = math.cos(104*math.asin(v))
+                    shine = math.exp(-((v+.32-.19*sine)/.22)**2)
+                    energy = .45+.18*groove+.33*shine-.26*v
+                    rgb = tuple(max(0, min(255, round(base+slope*energy)))
+                                for base,slope in ((47,270),(14,208),(-21,131)))
+                p = (j*size+i)*4
+                patch[p:p+4] = bytes((*rgb, 255))
+        pose = embroider(patch, size, size)
+        for y in range(width):
+            at = ((t//4*width+y)*4+t%4)*width*4
+            sheet[at:at+width*4] = pose[y*width*4:(y+1)*width*4]
+    subprocess.run(["magick", "-size", f"{4*width}x{2*width}", "-depth", "8", "rgba:-",
+                    "-define", "webp:lossless=true", "-strip", str(OUT/"mint.webp")],
+                   input=sheet, check=True)
+
+
 def strike(image, rgba):
     # A low relief die. A line is a chain of short, rounded raised strokes.
     # Keep the height field in the unprojected plane of the medallion.
@@ -104,7 +147,7 @@ def strike(image, rgba):
         r = 9 if y < 7 else 6
         stroke([(i,y+.33*math.sin(i*1.28+y*2)) for i in range(-r,r+1)],.18)
 
-    def gold(u,v):
+    def gold(u,v, tilt=None):
         # Sample the projected relief between texel centres. A fixed
         # quarter-unit step keeps the rim's contrast independent of scale.
         x, y = (20+u)*S-.5, (20+v)*S-.5
@@ -117,6 +160,12 @@ def strike(image, rgba):
         edge = .49*(field(at+step)-field(at-step))+.71*(field(at+size*step)-field(at-size*step))
         sheen = math.exp(-((u+.46*v+8)/5)**2)
         energy = .42+.17*h+.64*edge+.19*sheen-.005*(u+v)
+        if tilt is not None:
+            # Follow the reflection across the raised relief. A broader
+            # secondary highlight rolls over the opposite side of the rim.
+            band = math.exp(-((u+.43*v-19*tilt+5)/3.9)**2)
+            opposite = math.exp(-((u-.27*v-21*tilt+18)/7.5)**2)
+            energy += .06 + .29*band + .19*opposite + .19*edge - .09*tilt
         return tuple(round(min(255,max(0,base+slope*energy)))
                      for base,slope in ((35,241),(-3,198),(-46,144)))
 
@@ -134,6 +183,7 @@ def strike(image, rgba):
                 lookup[color] = min(range(255), key=lambda n: sum((a-b)**2 for a,b in zip(color,rgba[n])))
             tip.append(lookup[color])
     (OUT/"tip.idx").write_bytes(tip)
+    mint(gold)
 
     # Oblique face, lit from the upper left. Preserve the original milled
     # edge, the thumb and the artist's silhouette in both poses.

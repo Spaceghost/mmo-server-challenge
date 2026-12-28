@@ -91,8 +91,8 @@ try {
     }
     const { loadWardrobe } = await import("/lantern/wardrobe.js");
     const wardrobe = await loadWardrobe();
-    function costumes() {
-      const address = doom._casino_frame(14 | wardrobe.mode);
+    function costumes(mode = wardrobe.mode) {
+      const address = doom._casino_frame(14 | mode);
       const n = doom._casino_costumes();
       if (n < 1 || n > 64) throw Error("Unbounded cast " + n);
       const mem = doom.HEAPU8.buffer;
@@ -113,25 +113,29 @@ try {
       }
       const rgba = canvas.getImageData(0,0,1280,800).data;
       const seen = new Set();
-      let coverage = 0, onCloth = 0, native = 0;
+      let coverage = 0, onCloth = 0, native = 0, coin = 0, gilded = 0;
       for (let i = 0; i < owners.length; ++i) {
         if (!owners[i]) {
           if (lit[i] && tags[i] >>> 3 === depth) ++native;
           continue;
         }
         const slot = slots[(owners[i]-1)*650];
-        if (slot < 0 || slot >= 112) throw Error("Missing pose " + slot);
+        if (slot < 0 || slot >= 120) throw Error("Missing pose " + slot);
         const at = 4*(2*(i%640)+2560*Math.floor(i/640));
+        if (slot >= 112) {
+          ++coin;
+          if (rgba[at+3]) ++gilded;
+        }
         if (rgba[at+3]) ++onCloth;
         seen.add(slot);
         ++coverage;
       }
       if (coverage < 250 || onCloth < .55*coverage)
         throw Error("Misaligned silhouettes " + onCloth + "/" + coverage);
-      return { n, seen: [...seen], coverage, onCloth, native };
+      return { n, seen: [...seen], coverage, onCloth, native, coin, gilded };
     }
     async function ready(colors) {
-      for (let i = 0; wardrobe.mode >>> 5 !== colors; i++) {
+      for (let i = 0; (wardrobe.mode >>> 5 & 15) !== colors; i++) {
         if (i === 400) throw Error("Missing costume colours " + wardrobe.mode);
         await new Promise(done => setTimeout(done, 50));
       }
@@ -237,7 +241,19 @@ try {
     const mintedTip = frame();
     if (mintedTip.hash === originalTip.hash) throw Error("Die did not change the projected tip");
     if (frame().hash !== mintedTip.hash) throw Error("Drawing advanced the coin clock");
-    for (let i = 0; i < 8; ++i) doom._casino_tick();
+    for (let i = 0; !(wardrobe.mode & 512); ++i) {
+      if (i === 400) throw Error("Missing coin atlas");
+      await new Promise(done => setTimeout(done, 50));
+    }
+    if (costumes(wardrobe.mode & ~512).coin) throw Error("Missing indexed fallback");
+    const spin = [];
+    for (let tick = 0; tick < 8; ++tick) {
+      const { seen, coin, gilded } = costumes();
+      if (!coin || gilded < .80*coin)
+        throw Error("Coin clipped off the die at tic " + tick + " (" + gilded + "/" + coin + ")");
+      spin.push(seen.find(slot => slot >= 112));
+      doom._casino_tick();
+    }
     pose();
     doom._casino_tick();
     pose();
@@ -251,7 +267,7 @@ try {
     pose();
     doom._casino_ring(0, 0);
     pose();
-    return { clothes, packed, walkCycle, standingCoat, empty, single, glove, bodies, poses, front, stack, together, cached, rebased, leave, slots,
+    return { clothes, packed, spin, walkCycle, standingCoat, empty, single, glove, bodies, poses, front, stack, together, cached, rebased, leave, slots,
       capacity, late, gone, reused, walking, stopped, reset, remaining: crowd.passengers.length };
   });
   assert.deepEqual(requested.sort(), [0,1,2,3], "Each translation should be requested once");
@@ -264,6 +280,7 @@ try {
   assert(stats.packed.seen.some(guest));
   assert.deepEqual(stats.walkCycle.map(pose), [1,2,3,4]);
   assert(stats.standingCoat.seen.some(id => guest(id) && pose(id) === 0));
+  assert.deepEqual(stats.spin, [112,113,114,115,116,117,118,119]);
   assert.deepEqual(stats.poses, [1,2,2,1,0,0,0,1]);
   assert.equal(empty.pixels, 0);
   assert.ok(single.pixels > 0);
