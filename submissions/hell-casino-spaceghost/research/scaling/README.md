@@ -264,15 +264,17 @@ taskset -c 0-3 ../../target/release/tide-bot --host 127.0.0.1 --port 28600 \
 
 #### Where the local hold failed at 5,500
 
-Changing the count above to 5,500 crossed both jitter limits in all three runs. Each trial shared CPUs 0–3 between three server workers and three stock referee threads. The second set `FANOUT_RECEIVERS=2`. The third restored inline reception and pinned the main thread to CPU 3 and the two additional workers to CPUs 0 and 1 after startup. The referee could use all four CPUs throughout.
+Changing the count above to 5,500 crossed both jitter limits in four trials. All five runs shared CPUs 0–3. The first three used three server workers and three referee threads. The second set `FANOUT_RECEIVERS=2`. The third restored inline reception and pinned the main thread to CPU 3 and the two additional workers to CPUs 0 and 1 after startup.
 
-| Reception and worker placement | Jitter p95 / p99 ms | Input p95 / p99 ms | Slow loops | Visibility checks | Moves | Late USEs | Verdict |
+| Configuration | Jitter p95 / p99 ms | Input p95 / p99 ms | Slow loops | Visibility checks | Moves | Late USEs | Verdict |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
 | Inline | 86 / 203 | 83 / 117 | 0.694% | 28,730,786 | 33,066,183 | 5 | Fail |
 | Two receivers | 98 / 354 | 84 / 128 | 0.664% | 27,454,432 | 33,115,236 | 7 | Fail |
 | Inline, pinned | 131 / 285 | 82 / 136 | 0.771% | 28,277,904 | 33,017,891 | 157 | Fail |
+| Three senders | 120 / 191 | 79 / 126 | 0.320% | 29,236,542 | 33,098,594 | 170 | Fail |
+| Two referee threads | 101 / 196 | 92 / 135 | 2.468% | 25,751,899 | 33,053,815 | 50 | Void |
 
-Across the three [referee reports](local-holds.json), all 84,463,122 visibility checks and 99,199,310 movement checks passed with zero missed ticks or dropped connections. The server reported no receive budget hits, retries or unsent datagrams. The longest delays starting a tick were 294, 469 and 582 ms respectively. Individual runs on a shared desktop cannot establish the best worker placement on a dedicated machine.
+The fourth trial used `FANOUT_WORKERS=1 FANOUT_SENDERS=3` with three referee threads. The last repeated the first trial with `--threads 2`. The referee voided that run because more than 1% of its own loops were slow. Across the four [non-void runs](local-holds.json), all 113,699,664 visibility checks and 132,297,904 movement checks passed with zero missed ticks or dropped connections. The server reported no receive budget hits, retries or unsent datagrams. The longest delays starting a tick were 294, 469, 582 and 235 ms respectively. Individual runs on a shared desktop cannot establish the best worker placement on a dedicated machine.
 
 ### Bandwidth at 30,000 and 32,000
 

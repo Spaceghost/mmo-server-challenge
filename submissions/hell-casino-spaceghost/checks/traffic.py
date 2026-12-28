@@ -1,4 +1,4 @@
-"""Cross-check the archive, queue model and optional visibility census."""
+"""Cross-check the replay archive, queue model, live holds and optional visibility census."""
 import csv
 import gzip
 import json
@@ -35,6 +35,39 @@ def check_archive():
                        check=True, stdout=subprocess.DEVNULL)
         assert plot.read_bytes() == (scaling / "load.svg").read_bytes()
     print("All 16 traces reproduced the committed traffic chart.")
+
+
+def check_holds():
+    # The stock referee counts overloaded, under-budget runs as void even
+    # when jitter would pass. Keep these and the failures in the archive.
+    data = json.loads((scaling / "local-holds.json").read_text())
+    assert data["warmup"] == "instant" and data["seconds"] == 300
+    outcomes = set()
+    for trial in data["trials"]:
+        report = trial["report"]
+        assert report["mode"] == "hold" and report["valid"]
+        assert report["odds_conclusive"] and report["odds_pass"]
+        step, = report["steps"]
+        c = step["counters"]
+        assert c["vis_near"] and c["vis_far"] and step["visibility"] == 1
+        assert c["vis_near_fail"] == c["vis_far_fail"] == step["drops"] == 0
+        assert c["move_checks"] == c["move_acks"] == c["ticks"] - c["logins"]
+        assert c["move_fail"] == c["move_ack_fail"] == c["proto_violations"] == 0
+        slots = c["tick_slots"]
+        missed = max(c["missed_ticks"], slots - c["ticks"]) / slots
+        assert abs(step["missed"] - missed) < 1e-12
+        assert step["bytes_per_player_s"] < 100_000 and c["dgrams_in"] * 20 < slots * 100
+        assert report["void"] == (100 * c["loop_slow"] > c["loop_iters"])
+        timing = (step["tick_p95"] < 50 and step["tick_p99"] < 100 and
+                  step["input_p95"] < 100 and step["input_p99"] < 150)
+        # Timing and missed ticks are the only server failures in this set.
+        passed = not report["void"] and timing and missed < 0.005
+        verdict = "void" if report["void"] else "pass" if passed else "fail"
+        assert step["verdict"] == verdict and bool(step["failures"]) != passed
+        assert report["score"] == (step["players"] if passed else 0)
+        outcomes.add((step["players"], verdict))
+    assert {(5000, "pass"), (5000, "fail"), (5000, "void"), (5500, "fail")} <= outcomes
+    print(f"Verified {len(data['trials'])} live holds including failures and void runs.")
 
 
 def check_census(program):
@@ -78,5 +111,6 @@ def check_census(program):
 
 if __name__ == "__main__":
     check_archive()
+    check_holds()
     if len(sys.argv) > 1:
         check_census(sys.argv[1])
