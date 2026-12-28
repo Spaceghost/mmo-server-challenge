@@ -191,11 +191,14 @@ node checks/deck.mjs
 gcc -std=gnu11 -O2 -Wall -Wextra -Werror checks/quays.c -lm -o build/check-quays
 ./build/check-quays
 node checks/tip-flags.mjs
-# Offline test of the reliable sender after ./build.sh
+# Offline checks of the reliable sender and visibility index after ./build.sh
 "${NELUA:-nelua}" --no-cache --release --cc=gcc --print-code server.nelua > build/reliable-server.c
 gcc -std=gnu11 -I. -O1 -fwrapv -fno-strict-aliasing -ffp-contract=off \
   checks/reliable-store.c build/linux.o -pthread -lcrypto -lm -o build/reliable-store
 ./build/reliable-store
+gcc -std=gnu11 -I. -O1 -fwrapv -fno-strict-aliasing -ffp-contract=off \
+  checks/visibility.c build/linux.o -pthread -lcrypto -lm -o build/visibility
+./build/visibility
 # Against a fresh server so both guests board together
 python3 -B checks/reliable-window.py 127.0.0.1 7000
 nelua --release checks/rules.nelua

@@ -136,6 +136,10 @@ On the #18 route the old build needs 632 ms to drain its worst burst. With the n
 
 #### Correctness checks
 
+The [circle test](../../checks/visibility.c) compares the generated server with an exhaustive distance check for every viewer. It starts with 191 guests on each of three lines, adds guests across the 192-player indexing threshold, then moves the lines together on one axis while spreading out on the other. It also puts stationary guests exactly 50 and 150 units apart, one float step on either side and on diagonal radii. Eight runs cover the two orientations at the map edges and near the center.
+
+Run `build/visibility` from the [offline checks](../../README.md#reproducing-checks). It verifies the serialized positions, introductions, departures, cell ranges used for chat and distance to the nearest tip recipient. The test consumes all reliable messages on each tick. The [reliable window test](#reusing-the-reliable-window) covers delayed acknowledgements separately.
+
 Each tick’s process timer stops before the audit, queue diagnostics and trace output. Subtracting measured input and decoding CPU inside that interval gives the estimate shown as `server_cpu_ms_per_tick`. The whole-run process timer includes those diagnostics. The [fixture check](../../checks/replay.py) compares serial and parallel delivery through two group boundaries. It independently counts client ticks, reconstructs payload rates, checks the highest 20-tick IPv4 total and reconciles the input and decode CPU counters with the CSV. For small populations the pair oracle checks every viewer and subject.
 
 For a large population use `AUDIT_VIEWERS=32`. The [visibility check](audit.h) samples observers across the arrival order, rotating through all 16 sockets when there are at least 16 clients per stratum. For each observer it compares **every** other guest's exact TICK_END coordinates against the STATE records, including during warmup. It tracks near and far deadlines, names before positions, duplicate rows and missing departures independently of the server's spatial index. `AUDIT=1` still checks everyone for populations up to 512. Turn both off for timing runs.
