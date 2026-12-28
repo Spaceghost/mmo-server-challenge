@@ -27,7 +27,6 @@ static uint32_t frame[WIDTH * HEIGHT], palette[256];
 static int masked_view, capture_sprites, in_ring, horizon_shift;
 static int glass_lights, separate_hand;
 #include "wardrobe.h"
-const int casino_actor_limit = CLOSE_ACTORS;
 int casino_draw_fixture(int type) {
     // These exact map things have sculpted counterparts on the deck.
     // Keep every other actor in Doom's wall-clipped sprite pass.
@@ -160,9 +159,13 @@ void casino_mask(int sprites_drawn) {
     if (!capture_sprites) return;
     if (stitching) {
         // The sharper cutout can expose a sliver of the native backing
-        // between moving legs. Restore the floor behind that pose.
-        for (int i = 0; i < WIDTH*HEIGHT; i++)
-            if (cloth[i]) I_VideoBuffer[i] = before_sprites[i];
+        // between moving legs. Restore only the pixels we will replace.
+        if (costumes > CLOSE_ACTORS) {
+            select_costumes();
+        } else {
+            for (int i = 0; i < WIDTH*HEIGHT; i++)
+                if (cloth[i]) I_VideoBuffer[i] = before_sprites[i];
+        }
     } else if (!glass_lights) {
         for (int i = 0; i < WIDTH*HEIGHT; i++)
             sprite_mask[i] |= before_sprites[i] != I_VideoBuffer[i];
@@ -213,6 +216,8 @@ API uint32_t *casino_frame(int mode) {
     costumes = 0;
     masked_view = (mode & 3) == 1;
     capture_sprites = (mode & 3) != 0;
+    // The compositor can request wider coverage without receiving more poses.
+    costume_limit = capture_sprites && (mode & 1024) ? CANDIDATE_ACTORS : CLOSE_ACTORS;
     D_Display();
     return frame;
 }

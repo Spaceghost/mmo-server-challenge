@@ -131,5 +131,6 @@ export async function loadWardrobe() {
     if (canvas.hidden) canvas.hidden = false;
     return ctx;
   }
-  return { canvas, prepare, draw, hide, get mode() { return 16 | (loaded << 5) | (coins ? 512 : 0); } };
+  // Ask Doom to choose the cast after wall and crowd occlusion.
+  return { canvas, prepare, draw, hide, get mode() { return 1024 | 16 | (loaded << 5) | (coins ? 512 : 0); } };
 }

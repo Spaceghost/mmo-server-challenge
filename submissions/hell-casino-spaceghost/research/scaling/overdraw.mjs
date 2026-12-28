@@ -3,7 +3,7 @@
 import { readFile } from "node:fs/promises";
 import { graphicsArgs } from "../../checks/graphics.mjs";
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || "playwright-core");
-const [base, reference] = process.argv.slice(2);
+const [base, reference, option] = process.argv.slice(2);
 if (!reference) throw Error("Supply the game URL and the earlier engine.wasm");
 const prior = await readFile(reference);
 const browser = await chromium.launch({
@@ -16,7 +16,7 @@ try {
   await p.route(url.href, r => r.fulfill({ contentType: "text/html", body: "<!doctype html>" }));
   await p.route("**/reference.wasm", r => r.fulfill({ contentType: "application/wasm", body: prior }));
   await p.goto(url.href);
-  const summary = await p.evaluate(async () => {
+  const summary = await p.evaluate(async wardrobe => {
     const [{ default: createDoom }, { resources }, { mapBytes, deck }] = await Promise.all([
       import("/doom/engine.js"), import("/doom/resources.js"), import("/map.js"),
     ]);
@@ -34,6 +34,62 @@ try {
     }
     const [old, current] = builds;
     const attempts = [];
+    // Mode 2046 requests the wider search with all sheets available.
+    // Engines predating that mode ignore the additional bit. A changed
+    // choice of actors can change the backing pixels but never the mask.
+    if (wardrobe) {
+      let last = 0;
+      for (const [n, room, samples] of [
+        [8,"room",120], [128,"floor",80], [512,"room",55], [1024,"floor",33],
+        [1500,"room",36], [2048,"desk",24], [4096,"room",18], [600,"group",24],
+        [16384,"floor",8], [28000,"room",21], [65536,"pile",9],
+      ]) {
+        let seed = 413497;
+        const random = () => ((seed = (Math.imul(seed,1664525)+1013904223) >>> 0) / 4294967296);
+        for (let i=0; i<n; ++i) {
+          const a = random()*2*Math.PI, r = Math.sqrt(random());
+          let x = Math.round(Math.cos(a)*r*375), y = Math.round(Math.sin(a)*r*170+72);
+          if (room === "desk") { x = Math.round(x*.17); y = Math.round(y*.15)-48; }
+          if (room === "group") { x = Math.round(x*.09); y = Math.round(y*.1)-100; }
+          if (room === "floor") { x = Math.round(x*2.1); y = Math.round(y*1.9)-35; }
+          if (room === "pile") { x = 0; y = 120; }
+          for (const d of builds) d._casino_peer(i,x,y,1,i+1);
+        }
+        for (let i=n; i<last; ++i) for (const d of builds) d._casino_peer(i,0,0,0,0);
+        last = n;
+        let silhouette;
+        function survey(d) {
+          d._casino_pose(0,-165,90);
+          d._casino_frame(2046);
+          d._casino_frame(2046);
+          const mask = new Uint8Array(d.HEAPU8.buffer, d._casino_sprite_mask(), 640*400);
+          const owners = new Uint8Array(d.HEAPU8.buffer, d._casino_cloth(), mask.length);
+          const poses = d._casino_costumes(), seen = new Set();
+          let pixels = 0;
+          for (let i=0; i<mask.length; ++i) {
+            if (silhouette && mask[i] !== silhouette[i]) throw Error("Changed foreground at " + i);
+            if (!owners[i]) continue;
+            if (owners[i] > poses) throw Error("Bad owner " + owners[i]);
+            ++pixels;
+            seen.add(owners[i]);
+          }
+          silhouette = mask.slice();
+          const times = [];
+          for (let t=0; t<samples; ++t) {
+            d._casino_pose(0,-165,90+4*Math.sin(t/2));
+            const start = performance.now();
+            d._casino_frame(2046);
+            times.push(performance.now()-start);
+          }
+          times.sort((a,b) => a-b);
+          return { pixels, visible: seen.size, median: times[samples>>1] };
+        }
+        const pair = (wardrobe === "reverse" ? [current,old] : builds).map(survey);
+        if (wardrobe === "reverse") pair.reverse();
+        attempts.push({ n, room, samples, baseline: pair[0], current: pair[1] });
+      }
+      return { attempts };
+    }
     let frames = 0, bytes = 0;
     function compare(n, mode, angle) {
       const context = [n, mode, angle].join("/");
@@ -131,7 +187,7 @@ try {
       for (const mode of [2,62,1022]) compare(n,mode,angle);
     }
     return { frames, bytes, attempts };
-  });
+  }, option === "--wardrobe" ? "forward" : option === "--wardrobe-reverse" ? "reverse" : null);
   console.log(JSON.stringify(summary, null, 2));
 } finally {
   await browser.close();

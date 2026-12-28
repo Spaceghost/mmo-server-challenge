@@ -15,13 +15,18 @@ replace('r_things.c','if (!viewangleoffset)', 'extern int casino_seated(void);\n
 replace('r_things.c','void R_DrawMaskedColumn (column_t* column)', '''static int casino_peer_column, casino_remaining;
 extern void casino_column(int,int,int,int);
 extern void casino_post(int);
+static int fit_costume(vissprite_t *vis) {
+    extern int casino_costume(const vissprite_t *,int,int,int,const short *,const short *);
+    return casino_costume(vis, vis->patch+firstspritelump, casino_remaining,
+                          centeryfrac, mceilingclip, mfloorclip);
+}
 #include "overdraw.h"
+#include "posts.h"
 void R_DrawMaskedColumn (column_t* column)''')
-replace('r_things.c','    colfunc ();', '''    if (resolving) draw_peer_post(casino_peer_column, column->length);
-            else {
-                casino_column(dc_x,dc_yl,dc_yh,casino_peer_column);
-                casino_post(column->length);
-            }''')
+replace('r_things.c','    colfunc ();', '''    casino_column(dc_x,dc_yl,dc_yh,casino_peer_column);
+            casino_post(column->length);''')
+replace('r_things.c', '    for (dc_x=vis->x1', '''    if (resolving) draw_peer_sprite(vis, patch);
+    else for (dc_x=vis->x1''')
 replace('r_things.c','vis->mobjflags = thing->flags;', '''vis->mobjflags = thing->flags;
     extern int casino_table_actor(const mobj_t *);
     if (casino_table_actor(thing)) vis->mobjflags |= 0x20000000;
@@ -48,9 +53,7 @@ replace('r_things.c','    patch = W_CacheLumpNum (vis->patch+firstspritelump, PU
         if (depth > 30) depth = 30;
         casino_peer_column |= depth << 2;
     }
-    extern int casino_costume(const vissprite_t *,int,int,int,const short *,const short *);
-    casino_peer_column |= casino_costume(vis, vis->patch+firstspritelump, casino_remaining,
-                                         centeryfrac, mceilingclip, mfloorclip) << 8;
+    casino_peer_column |= (queued_owner >= 0 ? queued_owner : fit_costume(vis)) << 8;
     if (vis->patch < 0) {
         extern void casino_draw_tip(const vissprite_t *,int,const short *,const short *,int);
         casino_draw_tip(vis, centeryfrac, mceilingclip, mfloorclip, casino_peer_column);

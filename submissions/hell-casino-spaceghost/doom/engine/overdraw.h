@@ -1,20 +1,23 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Doom clips from back to front. Between two masked walls or other actors,
-// opaque passenger posts can be resolved from the front. Preserve the last
-// CLOSE_ACTORS in their regular order for the high-resolution clothing pass.
+// opaque passenger posts can be resolved from the front. Record high-resolution
+// clothing in the original projection order before reversing any paint.
 #include <limits.h>
 #include <stdint.h>
 #include <string.h>
 extern void R_DrawVisSprite(vissprite_t *, int, int);
-extern const int casino_actor_limit;
 extern void casino_count_pixels(int);
 
-enum { PEER_BATCH = 4096, CLIP_CAPACITY = 65536 };
+enum { PEER_BATCH = 8192, CLIP_CAPACITY = 131072 };
+_Static_assert(PEER_BATCH <= INT_MAX / (SCREENWIDTH * SCREENHEIGHT),
+               "pixel counter must cover one batch of opaque guests");
 typedef struct {
     vissprite_t *sprite;
     short *floor, *ceiling;
+    int owner;
 } ClippedPeer;
 static ClippedPeer batch[PEER_BATCH];
+static int queued_owner = -1;
 // Variable-width clips. The left margin keeps the base pointers valid
 // for a sprite that starts in the rightmost column of the display.
 static short floors[SCREENWIDTH+CLIP_CAPACITY], ceilings[SCREENWIDTH+CLIP_CAPACITY];
@@ -59,10 +62,7 @@ static void draw_peer_post(int peer, int length) {
 
 static void flush_peers(void) {
     if (!queued) return;
-    const int saved = casino_remaining;
     short *floor = mfloorclip, *ceiling = mceilingclip;
-    // These sprites were outside the wardrobe window when queued.
-    casino_remaining = casino_actor_limit + 1;
     resolving = queued >= 8;
     if (resolving) memset(run_count, 0, sizeof run_count);
     covered_pixels = 0;
@@ -71,6 +71,7 @@ static void flush_peers(void) {
         vissprite_t *spr = p->sprite;
         mfloorclip = p->floor;
         mceilingclip = p->ceiling;
+        queued_owner = p->owner;
         R_DrawVisSprite(spr, spr->x1, spr->x2);
     }
     // The public counter includes every projected pixel, even on top
@@ -78,12 +79,12 @@ static void flush_peers(void) {
     casino_count_pixels(covered_pixels);
     mfloorclip = floor;
     mceilingclip = ceiling;
-    casino_remaining = saved;
+    queued_owner = -1;
     resolving = queued = used = 0;
 }
 
 static void clipped_peer(vissprite_t *spr) {
-    if (casino_remaining <= casino_actor_limit || !(spr->mobjflags & 0x40000000) ||
+    if (!(spr->mobjflags & 0x40000000) ||
         spr->patch < 0 || !spr->colormap || detailshift ||
         spr->x1 < 0 || spr->x2 >= SCREENWIDTH || spr->x2 < spr->x1) {
         flush_peers();
@@ -96,6 +97,7 @@ static void clipped_peer(vissprite_t *spr) {
     if (queued == PEER_BATCH || used+width > CLIP_CAPACITY) flush_peers();
     ClippedPeer *p = &batch[queued++];
     p->sprite = spr;
+    p->owner = fit_costume(spr);
     if (open) {
         p->floor = mfloorclip;
         p->ceiling = mceilingclip;

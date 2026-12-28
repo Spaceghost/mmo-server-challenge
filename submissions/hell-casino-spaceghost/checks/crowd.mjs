@@ -280,7 +280,46 @@ try {
     pose();
     doom._casino_ring(0, 0);
     pose();
-    return { clothes, packed, spin, walkCycle, standingCoat, empty, single, glove, bodies, poses, front, stack, together, cached, rebased, leave, slots,
+    // Fill several rows at the desk. The same camera sees through
+    // small gaps between the nearest guests. All poses are marked as
+    // decoded for this native test, irrespective of network timing.
+    let rng = 413497;
+    const random = () => (rng = (Math.imul(rng,1664525)+1013904223) >>> 0)/4294967296;
+    for (let i = 0; i < 2048; ++i) {
+      const a = random()*2*Math.PI, r = Math.sqrt(random());
+      doom._casino_peer(i, Math.round(Math.cos(a)*r*64), Math.round(Math.sin(a)*r*26)-37, 1, i+1);
+    }
+    doom._casino_pose(0,-165,90);
+    const desk = backstage(14);
+    function dressed(mode) {
+      const { pixels, mask } = backstage(mode);
+      const n = doom._casino_costumes(), heap = doom.HEAPU8.buffer;
+      if (n !== 64) throw Error("Display budget changed");
+      const owners = new Uint8Array(heap, doom._casino_cloth(), mask.length);
+      const rows = new Int32Array(heap, doom._casino_wardrobe(), n*650);
+      let area = 0, lastScale = 0;
+      for (let i = 0; i < n; ++i) {
+        const scale = rows[650*i+5];
+        if (scale < lastScale) throw Error("Reordered actors");
+        lastScale = scale;
+      }
+      for (let i = 0; i < mask.length; ++i) {
+        if (desk.mask[i] !== mask[i]) throw Error("Different silhouette");
+        if (!owners[i]) {
+          if (pixels[i] !== desk.pixels[i]) throw Error("Missing native sprite");
+          continue;
+        }
+        const slot = (owners[i]-1)*650, x = i%640, y = Math.floor(i/640);
+        const clip = rows[slot+10+x];
+        if (owners[i] > n || !(mask[i]&1) || x<rows[slot+1] || x>rows[slot+2] ||
+            y < (clip&65535) || y >= (clip>>>16)) throw Error("Invalid owner or clipped costume");
+        ++area;
+      }
+      return area;
+    }
+    const closest = dressed(1022), selected = dressed(14 | wardrobe.mode | (15<<5));
+    if (selected <= closest) throw Error("No additional detail on the crowded floor");
+    return { closest, selected, clothes, packed, spin, walkCycle, standingCoat, empty, single, glove, bodies, poses, front, stack, together, cached, rebased, leave, slots,
       capacity, late, gone, reused, walking, stopped, reset, remaining: crowd.passengers.length };
   });
   assert.deepEqual(requested.sort(), [0,1,2,3], "Each translation should be requested once");
