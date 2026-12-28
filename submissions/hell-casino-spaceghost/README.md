@@ -173,6 +173,8 @@ FANOUT_WORKERS=4 FANOUT_RECEIVERS=0 ./build/check-input
 FANOUT_WORKERS=4 FANOUT_RECEIVERS=2 ./build/check-input
 gcc -std=gnu11 -O3 -pthread -Wall -Wextra -Werror checks/udp-output.c -lcrypto -lm -o build/check-output
 ./build/check-output
+gcc -std=c11 -O2 -Wall -Wextra -Werror checks/columns.c -o build/check-columns
+./build/check-columns
 gcc -std=c11 -O2 -Wall -Wextra -Werror checks/crowd.c -o build/check-crowd
 ./build/check-crowd
 python3 -B checks/irradiance.py

@@ -53,6 +53,19 @@ try {
       ++wall;
     }
     if (!wall) throw Error("North exit switch missing from native shot");
+    // The centre of SW1WOOD is a flat composite. Reading its pixels
+    // as post lengths paints horizontal stripes past the wood backing.
+    doom._casino_pose(0, 3168, 90);
+    const panel = backstage(10);
+    for (const x of [256, 384]) {
+      let detailed = 0;
+      for (let y = 30; y < 100; ++y) {
+        const mid = y*640+x;
+        if (new Set(panel.pixels.subarray(mid-26, mid+26)).size > 3) ++detailed;
+      }
+      if (detailed < 25 || panel.mask[260*640+x])
+        throw Error("North switch lost its relief or bled onto the steps");
+    }
     doom._casino_pose(0, -165, 90);
     const crowd = createCrowd(doom, (p) => p), people = new Map();
     let projects = 0;

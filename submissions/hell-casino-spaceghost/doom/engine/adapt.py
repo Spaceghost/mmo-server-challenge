@@ -14,8 +14,9 @@ replace('r_main.c','    R_DrawMasked ();', '''    extern void casino_mask(int);
 replace('r_things.c','if (!viewangleoffset)', 'extern int casino_seated(void);\n    if (!viewangleoffset && !casino_seated())')
 replace('r_things.c','void R_DrawMaskedColumn (column_t* column)', '''static int casino_peer_column, casino_remaining;
 extern void casino_column(int,int,int,int);
+extern void casino_post(int);
 void R_DrawMaskedColumn (column_t* column)''')
-replace('r_things.c','    colfunc ();', '    casino_column(dc_x,dc_yl,dc_yh,casino_peer_column);\n            colfunc ();')
+replace('r_things.c','    colfunc ();', '    casino_column(dc_x,dc_yl,dc_yh,casino_peer_column);\n            casino_post(column->length);')
 replace('r_things.c','vis->mobjflags = thing->flags;', '''vis->mobjflags = thing->flags;
     extern int casino_table_actor(const mobj_t *);
     if (casino_table_actor(thing)) vis->mobjflags |= 0x20000000;
@@ -139,3 +140,15 @@ void R_SortVisSprites (void)
 {
     casino_sort_sprites(vissprites, vissprite_p - vissprites, &vsprsortedhead);
 }''')
+
+# SW1WOOD is an opaque composite mounted on a two-sided line in MAP01.
+p = Path('r_data.c')
+p.write_text(p.read_text() + '\n#include "patches.h"\n')
+p = Path('r_segs.c')
+s = p.read_text()
+a = s.index('col = (column_t *)', s.index('R_RenderMaskedSegRange'))
+b = s.index('R_DrawMaskedColumn (col);', a)
+assert 'R_GetColumn(texnum,maskedtexturecol[dc_x]) -3' in s[a:b]
+replace(p, s[a:b], '''extern column_t *casino_masked_column(int, int);
+            col = casino_masked_column(texnum, maskedtexturecol[dc_x]);
+            ''')
