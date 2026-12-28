@@ -55,6 +55,24 @@ def test_panorama():
     assert field([0,255,255,0,63,65],3) == [0,255,255,0,63,65]
 
 
+def test_shutters():
+    from shadows import shutters
+    # The private ring's iron cover blocks the overhead lamp. The wall
+    # marked at the same coordinates on the public deck stays independent.
+    rings = shutters("boiler-ring", 0, 122, 0, 263)
+    cover = (0, 66, 0, 64, -15, 15)
+    assert cover in rings
+    assert (0, -366, 0, 64, 2353, 2383) not in shutters("promenade", -432, 122, -2368, 263)
+    assert cover not in shutters("boiler-ring", 0, 122, 0, 40)
+    # The winter garden's top panes emit light. The top of its table
+    # casts a shadow, with north and south reversed for SPZ coordinates.
+    table = shutters("winter-garden", 0, 132, 0, 280)
+    assert (1, 26, -91, 91, -61, 61) in table
+    assert all(axis != 1 or plane != 164 for axis, plane, *_ in table)
+    assert (2, -61, -91, 91, 0, 26) in table
+    assert all(a < b and c < d for _, _, a, b, c, d in (*table, *rings))
+
+
 def test_probes():
     stored = json.loads((LANTERN / "irradiance.json").read_text())
     layout = scene(True)[1] | scene(False)[1]
@@ -82,3 +100,4 @@ if __name__ == "__main__":
     test_integral()
     test_panorama()
     test_probes()
+    test_shutters()

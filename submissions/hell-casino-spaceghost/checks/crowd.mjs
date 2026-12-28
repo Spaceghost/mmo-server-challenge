@@ -117,6 +117,13 @@ try {
       const before = lit.slice();
       const clothes = wardrobe.prepare(doom);
       lightActors(lit, pixels, tags, 1, field, "promenade", 0, -165, 41, 0, clothes);
+      const actors = [...clothes.actors()];
+      const expected = [];
+      for (let i=n-1; i>=0; --i)
+        if (slots[650*i] < 112 && clothes.visible[i+1]) expected.push(i+1);
+      if (actors.length !== expected.length || actors.some(({ x, y, owner }, j) =>
+        owner !== expected[j] || x*65536 !== slots[(owner-1)*650+7] ||
+        y*65536 !== slots[(owner-1)*650+8])) throw Error("Incorrect list of shadow casters");
       const canvas = wardrobe.draw(clothes, field, "promenade", null, 0, 1280);
       if (!canvas || canvas.canvas.hidden || canvas.canvas.width !== 1280)
         throw Error("Missing display-resolution actors");

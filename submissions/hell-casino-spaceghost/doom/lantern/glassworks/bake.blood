@@ -1,5 +1,5 @@
 /// One job is one cloud. The little-endian input from optics.py contains
-/// ambient cubes from Retina, local lights, then dye and surface
+/// ambient cubes from Retina, lights and opaque panels, then dye and surface
 /// coordinates for each Gaussian. Output is the SPZ color and SH streams.
 namespace glassworks
 
@@ -43,7 +43,7 @@ priv fn bake(data: [u8]) -> Vec<u8> fails { std.Malformed } {
     let .Some(count) = src.u32_le() else { fail std.Malformed { at: src.pos() } }
     let .Some(points) = src.u32_le() else { fail std.Malformed { at: src.pos() } }
     let radius = number(mut src)?
-    if magic != 0x01344348 || count > 512 || points == 0 || points > 512 || radius <= 0.0 {
+    if magic != 0x02344348 || count > 512 || points == 0 || points > 512 || radius <= 0.0 {
         fail std.Malformed { at: src.pos() }
     }
     let probes = Vec.with_capacity<Direction>(points.to_u64())
@@ -52,13 +52,27 @@ priv fn bake(data: [u8]) -> Vec<u8> fails { std.Malformed } {
         probes.push(triple(mut src)?)
         for _ in 0..6 { fill.push(rgb(mut src)?) }
     }
+    let panels = Vec.with_capacity<Panel>(256)
     let lamps = Vec.with_capacity<Lamp>(count.to_u64())
     for _ in 0..count.to_u64() {
         let pos = triple(mut src)?
         let tint = rgb(mut src)?
         let reach = number(mut src)?
         if reach <= 0.0 { fail std.Malformed { at: src.pos() } }
-        lamps.push(Lamp { pos, tint, reach })
+        let .Some(n) = src.u32_le() else { fail std.Malformed { at: src.pos() } }
+        if n > 4096 { fail std.Malformed { at: src.pos() } }
+        let first = panels.len()
+        for _ in 0..n.to_u64() {
+            let .Some(axis) = src.u32_le() else { fail std.Malformed { at: src.pos() } }
+            let plane = number(mut src)?
+            let u0 = number(mut src)?
+            let u1 = number(mut src)?
+            let v0 = number(mut src)?
+            let v1 = number(mut src)?
+            if axis > 2 || u0 >= u1 || v0 >= v1 { fail std.Malformed { at: src.pos() } }
+            panels.push(Panel { axis, plane, u0, u1, v0, v1 })
+        }
+        lamps.push(Lamp { pos, tint, reach, first, end: panels.len() })
     }
     if src.remaining() == 0 || src.remaining() % 28 != 0 { fail std.Malformed { at: src.pos() } }
     let n = src.remaining()/28
@@ -73,7 +87,7 @@ priv fn bake(data: [u8]) -> Vec<u8> fails { std.Malformed } {
         let .Some(finish) = src.u8() else { fail std.Malformed { at: src.pos() } }
         if finish == 0 || (finish > 15 && finish != 255) { fail std.Malformed { at: src.pos() } }
         let dye = color.Rgb.from_srgb_u8(r, g, b)
-        shade(mut out, 3*i, Surface { pos, normal, dye, finish }, lamps, probes, fill, radius)
+        shade(mut out, 3*i, Surface { pos, normal, dye, finish }, lamps, panels, probes, fill, radius)
     }
     out
 }

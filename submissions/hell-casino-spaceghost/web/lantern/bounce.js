@@ -77,6 +77,31 @@ export function fabricLight(fields, key, x, y, h, yaw) {
 
 const width = 640, stride = 80, columns = width / stride + 1;
 const cube = new Float32Array(18);
+// Differences between opposing faces estimate the direction of incident
+// light. Project away from the brighter side and limit the length at dusk.
+function luminance(i) {
+  return .2126*cube[i] + .7152*cube[i+1] + .0722*cube[i+2];
+}
+export function shadowAxis(field, x, y, h, height) {
+  if (!field || !(height > 0)) return;
+  ambient(field, x, h + height*.5, y, cube);
+  const east = luminance(3) - luminance(0);
+  const north = luminance(12) - luminance(15);
+  const lift = Math.max(.08, luminance(6) - luminance(9));
+  const tilt = Math.hypot(east, north);
+  if (tilt < .003) return;
+  const length = .82*height / Math.hypot(tilt, lift);
+  return { x: east*length, y: north*length, strength: Math.min(.52, 3.8*tilt) };
+}
+
+// Transform the feet into local probe coordinates, including the 40-unit
+// change in floor height at the north landing.
+export function deckShadow(camera, q, floor) {
+  const [field, z, h] = room(camera.lights, camera.key,
+    q.y - (camera.origin?.y ?? 0), floor);
+  return shadowAxis(field, q.x - (camera.origin?.x ?? 0), z, h, 56);
+}
+
 const lit = new Float32Array(32 * columns * 3);
 const used = new Uint8Array(32 * columns), spans = new Uint8Array(32 * width / stride);
 const gains = new Uint32Array(32 * width);

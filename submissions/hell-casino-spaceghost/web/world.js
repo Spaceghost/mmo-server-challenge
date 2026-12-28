@@ -663,7 +663,7 @@ export function createWorld(canvas, interact, revue, arena, [doom, iwad]) {
           null, camera.yaw, viewWidth * (devicePixelRatio || 1));
         lens.publicView.putImageData(lens.composite,0,0);
         if (glass) {
-          groundActors(lens.cast || lens.publicView, mask, { ...camera, x, y, h }, 1, deck, passengers);
+          groundActors(lens.cast || lens.publicView, mask, { ...camera, x, y, h, clothes, lights, key: "promenade" }, 1, deck, passengers);
         }
         else lens.ctx.drawImage(lens.publicView.canvas,0,0);
       }
@@ -963,7 +963,8 @@ export function createWorld(canvas, interact, revue, arena, [doom, iwad]) {
       scenery.draw(split ? foregroundPixels : pixels, spriteMask, now, !reducedMotion.matches);
     surface.putImageData(split ? foreground : image, 0, 0);
     if (split || (masked && litDeck))
-      groundActors(cast || surface, spriteMask, deckCamera, tableRoom || onLanding ? 4 : 1, deck, passengers);
+      groundActors(cast || surface, spriteMask, { ...deckCamera, clothes, lights, key: lightKey,
+        origin: tableGlass ? room : null }, tableRoom || onLanding ? 4 : 1, deck, passengers);
     let previewBackend;
     if (windows.length) {
       const handVisible = !pose && windows.some(({outline: o}) => o.x + o.width > 438 && o.y + o.height > 264);

@@ -9,6 +9,8 @@ import struct
 import subprocess
 import tempfile
 
+from shadows import shutters
+
 HERE = Path(__file__).resolve().parent
 OUT = Path(os.environ.get("CLOUD_DIR", HERE.parents[1] / "web" / "lantern"))
 BAKER = Path(os.environ.get("GLASSWORKS", HERE.parents[1] / "build" / "glassworks"))
@@ -86,11 +88,14 @@ def bake(name, cloud):
     with tempfile.TemporaryDirectory() as work:
         src, dst = Path(work)/"samples", Path(work)/"coefficients"
         with src.open("wb") as f:
-            f.write(struct.pack("<4sIIf", b"HC4\1", len(cloud.lights), len(cubes), radius))
+            f.write(struct.pack("<4sIIf", b"HC4\2", len(cloud.lights), len(cubes), radius))
             for x, h, z, *faces in cubes:
                 f.write(struct.pack("<21f", x, h, -z, *(v for rgb in faces for v in rgb)))
             for x, h, z, r, g, b, reach in cloud.lights:
-                f.write(struct.pack("<7f", x, h, -z, r, g, b, reach))
+                panels = shutters(cloud.probe or name, x, h, z, reach)
+                f.write(struct.pack("<7fI", x, h, -z, r, g, b, reach, len(panels)))
+                for panel in panels:
+                    f.write(struct.pack("<I5f", *panel))
             f.write(cloud.surfaces)
         subprocess.run([BAKER, src, dst], check=True)
         packed = dst.read_bytes()

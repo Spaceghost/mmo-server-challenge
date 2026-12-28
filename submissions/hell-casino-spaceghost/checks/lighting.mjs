@@ -129,6 +129,69 @@ try {
   assert.equal(foot, 255, "The sprite remains in front of its shadow");
   assert(center > edge && edge > 0 && clear === 0);
   assert(left > gap && right > gap && left > below, "Each sole touches its own shadow");
+
+  const direction = await page.evaluate(async () => {
+    const { shadowAxis, deckShadow } = await import("/lantern/bounce.js");
+    const { groundActors, footprint } = await import("/lantern/contact.js");
+    // Uniform illumination has no horizontal axis. Each cardinal source
+    // casts away from its own cube face, independent of the camera yaw.
+    function lamp(face) {
+      const samples = new Float32Array(21).fill(.125, 3);
+      samples.fill(1, 3+3*face, 6+3*face);
+      return { samples, radius: 128 };
+    }
+    const sample = k => shadowAxis(lamp(k), 0, 0, 0, 50);
+    const eye = { lights: new Map([["gilt-stair", lamp(1)]]), key: "lantern" };
+    const stairs = deckShadow(eye, { x: 0, y: 3742 }, 40);
+    const original = footprint(320,280,160,200,8);
+    const along = footprint(320,280,160,200,8,40,0);
+    const reversed = footprint(320,280,160,200,8,-40,0);
+    const ctx = new OffscreenCanvas(640,400).getContext("2d", { willReadFrequently: true });
+    const mask = new Uint8Array(640*400).fill(1);
+    function shadow(k, obstacle, step) {
+      const q = { x: 0, y: 160 };
+      const deck = { staff: [q], units: 50,
+        sectorAt: x => ({ floorHeight: x && step ? 16 : 0 }),
+        nav: { visible: (a,b) => b === q || !obstacle } };
+      ctx.clearRect(0, 0, 640, 400);
+      const camera = { x: 0, y: 0, yaw: 0, h: 40, horizon: 0, key: "test",
+        lights: new Map([["test", lamp(k)]]) };
+      groundActors(ctx, mask, camera, 1, deck);
+      return [270,370].map(x => ctx.getImageData(x,280,1,1).data[3]);
+    }
+    function pile(n) {
+      const actor = { x: 0, y: 160 };
+      const deck = { staff: [], units: 50, sectorAt: () => ({ floorHeight: 0 }),
+        nav: { visible: () => true } };
+      const clothes = {
+        owners: new Uint8Array(mask.length).fill(1),
+        *actors() {
+          for (let owner = n; owner > 0; --owner) yield { ...actor, owner };
+        },
+      };
+      ctx.clearRect(0,0,640,400);
+      groundActors(ctx, mask, { x: 0, y: 0, yaw: 0, h: 40, horizon: 0, clothes }, 1, deck);
+      return ctx.getImageData(316,280,1,1).data[3];
+    }
+    return {
+      single: pile(1), stacked: pile(64),
+      east: sample(0), west: sample(1), south: sample(4), north: sample(5),
+      overhead: sample(2) ?? null, stairs, original, along, reversed,
+      left: shadow(0), right: shadow(1), blocked: shadow(0,true), raised: shadow(0,false,true),
+      flat: shadow(2),
+    };
+  });
+  assert(direction.single > 0 && direction.single < 255);
+  assert.equal(direction.stacked, direction.single, "Only visible boots cast a shadow");
+  assert(direction.east.x < 0 && direction.west.x > 0 && direction.stairs.x > 0);
+  assert(direction.south.y > 0 && direction.north.y < 0);
+  assert.equal(direction.overhead, null);
+  assert(direction.along.a > direction.original.a);
+  assert.deepEqual(direction.along, direction.reversed);
+  assert(direction.left[0] > direction.flat[0] + 40);
+  assert(direction.right[1] > direction.flat[1] + 40);
+  assert.deepEqual(direction.blocked, direction.flat);
+  assert.deepEqual(direction.raised, direction.flat);
   const result = await page.evaluate(async gpu => {
     const { landing } = await import("/lantern/paint.js");
     const canvas = document.querySelector("canvas");

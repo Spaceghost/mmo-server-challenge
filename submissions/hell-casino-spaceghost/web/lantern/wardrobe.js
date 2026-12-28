@@ -101,6 +101,17 @@ export async function loadWardrobe() {
     if (!canvas.hidden) canvas.hidden = true;
   }
 
+  // Traverse only poses that actually survived the foreground pass.
+  // The closest guests get the limited set of floor shadows first.
+  function* actors() {
+    const { rows, visible, n } = this;
+    for (let j = n-1; j >= 0; --j) {
+      const i = j*stride;
+      if (!visible[j+1] || rows[i] >= 112) continue; // coins are airborne
+      yield { x: rows[i+7]/unit, y: rows[i+8]/unit, owner: j+1 };
+    }
+  }
+
   // Call immediately after Doom has drawn the actor columns. The
   // foreground pass marks which owners survive wall and room clipping.
   function prepare(doom) {
@@ -111,7 +122,7 @@ export async function loadWardrobe() {
     const rows = new Int32Array(memory, doom._casino_wardrobe(), n*stride);
     for (let j = 0; j < n; ++j) request(rows[j*stride]);
     visible.fill(0);
-    return { owners, visible, rows, n };
+    return { owners, visible, rows, n, actors };
   }
 
   function draw(clothes, fields, key, origin, yaw, pixels) {

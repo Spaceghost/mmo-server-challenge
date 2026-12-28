@@ -5,7 +5,8 @@ import { cast, mobHeight } from "./cast.js";
 import { wallDepth, cacheNames } from "./district.js";
 import { slabDistance } from "./geometry.js";
 import { guns } from "./roster.js";
-import { contact, footprint } from "../lantern/contact.js";
+import { shadowAxis } from "../lantern/bounce.js";
+import { bodyShadow, contact, footprint } from "../lantern/contact.js";
 import { bolt, glow, spark } from "./light.js";
 let sheets;
 export function loadCast() {
@@ -204,6 +205,8 @@ export function ringPainter(canvas, preview = false) {
       const actor = glass && plate(p.rivalSkin ? "marshal" : "diver");
       const { side, firing, mirror, index } = rivalPose(p, now, quiet, !actor && !p.rivalSkin);
       behindCover(rival, size, () => {
+        if (glass && light) bodyShadow(c, rival, horizon, sn, cs,
+          shadowAxis(light, p.ex, p.ey, 0, short ? 25 : 54), short ? 5.5 : 8);
         contact(c, rival.x, rival.y, rival.depth, horizon, short ? 6 : 8.5);
         if (p.rivalFlags & 1) spark(c, rival.x, rival.y - size * 0.48, size * 0.62, "#84dcff");
         const levels = exposure(light, p.ex, p.ey, short ? 13 : 27, p.yaw, firing && !quiet ? .32 : 0);
@@ -274,6 +277,9 @@ export function ringPainter(canvas, preview = false) {
         const frame = m.hurt ? 3 : m.tell ? 2 : !quiet && Math.floor(m.stride / 10) % 2 ? 1 : 0;
         behindCover(pt, size, () => {
           const shade = m.hp ? 1 : Math.min(1, m.hurt / 5);
+          if (glass && light) bodyShadow(c, pt, horizon, sn, cs,
+            shadowAxis(light, m.x, m.y, actor.float || 0, mobHeight(m)), mobHeight(m)*.15,
+            shade * (actor.float ? .55 : 1));
           contact(c, pt.x, pt.y, pt.depth, horizon, mobHeight(m) * 0.15,
             shade * (actor.float ? 0.55 : 1));
           if (m.chilled) spark(c, pt.x, foot - size * 0.45, size * 0.47, "#9bdfff");

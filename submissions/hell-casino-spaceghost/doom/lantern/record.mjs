@@ -241,7 +241,8 @@ try {
           } else if (!arena) {
             const cast = wardrobe.draw(clothes, lights, key, room, yaw, width);
             plate.putImageData(front, 0, 0);
-            groundActors(cast || plate, mask, { x: xx, y: yy, h: eye, yaw, horizon: 0 }, layer, deck);
+            groundActors(cast || plate, mask,
+              { x: xx, y: yy, h: eye, yaw, horizon: 0, lights, key, origin: room, clothes }, layer, deck);
             if (cast) video.drawImage(cast.canvas, 0, 0, width, height);
             video.drawImage(plate.canvas, 0, 0, width, height);
             if (hand) {

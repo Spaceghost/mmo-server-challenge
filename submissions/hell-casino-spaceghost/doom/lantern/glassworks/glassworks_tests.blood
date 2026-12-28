@@ -188,3 +188,37 @@ test "Doom's translations dye the coat while preserving the buttons" {
     assert cloth[24] > cloth[25]
     assert cloth[36] > cloth[24]
 }
+
+test "a lamp across a partition casts a soft edge on either side" {
+    let panel = Panel { axis: 0, plane: 0.0, u0: -10.0, u1: 10.0, v0: -10.0, v1: 10.0 }
+    let eye = Direction { x: 10.0, y: 0.0, z: 0.0 }
+    let light = Direction { x: -10.0, y: 0.0, z: 0.0 }
+    assert shadow(eye, light, 4.0, panel) == 1.0
+    assert shadow(light, eye, 4.0, panel) == 1.0
+    assert shadow(eye, eye, 4.0, panel) == 0.0
+    eye.x = 0.2
+    assert shadow(eye, light, 4.0, panel) == 0.0
+    eye.x = 10.0
+    eye.y = 20.0
+    assert std.f32.abs(shadow(eye, light, 4.0, panel)-0.5) < 0.0001
+    eye.y = 21.0
+    let edge = shadow(eye, light, 4.0, panel)
+    assert edge > 0.0 && edge < 0.5
+    eye.z = 45.0
+    assert shadow(eye, light, 4.0, panel) == 0.0
+}
+
+test "blocking the same part of a lamp twice preserves the penumbra" {
+    let panel = Panel { axis: 2, plane: 2.0, u0: -10.0, u1: 0.0, v0: -5.0, v1: 17.0 }
+    let posts = [panel, panel]
+    let lamp = Lamp { pos: Direction { x: 0.0, y: 0.0, z: 24.0 },
+                     tint: color.Rgb.new(1.0, 0.5, 0.1), reach: 100.0, first: 0, end: 2 }
+    let p = Direction { x: 0.0, y: 0.0, z: -10.0 }
+    assert visibility(p, lamp, posts) == 0.5
+    p.x = -8.0
+    assert visibility(p, lamp, posts) == 0.0
+    lamp.first = 2
+    assert visibility(p, lamp, posts) == 1.0
+    let canopy = Panel { axis: 1, plane: 4.0, u0: -12.0, u1: 1.0, v0: -15.0, v1: -5.0 }
+    assert shadow(p, Direction { x: 0.0, y: 6.0, z: -10.0 }, 1.0, canopy) == 1.0
+}

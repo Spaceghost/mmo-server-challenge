@@ -7,6 +7,8 @@ priv struct Lamp {
     pos: Direction
     tint: color.Rgb
     reach: f32
+    first: u64
+    end: u64
 }
 
 @derive(Copy)
@@ -87,7 +89,7 @@ priv fn ambient(probes: [Direction], fill: [color.Rgb], radius: f32, p: Directio
     cube
 }
 
-priv fn shade(mut out: Vec<u8>, offset: u64, face: Surface, lights: [Lamp], probes: [Direction], fill: [color.Rgb], radius: f32) {
+priv fn shade(mut out: Vec<u8>, offset: u64, face: Surface, lights: [Lamp], panels: [Panel], probes: [Direction], fill: [color.Rgb], radius: f32) {
     let p = face.pos
     let n = face.normal
     let diffuse = face.dye
@@ -122,10 +124,12 @@ priv fn shade(mut out: Vec<u8>, offset: u64, face: Surface, lights: [Lamp], prob
         let to = Direction { x: light.pos.x-p.x, y: light.pos.y-p.y, z: light.pos.z-p.z }
         let r2 = dot(to, to) / (light.reach*light.reach)
         if r2 >= 1.0 { continue }
+        let visible = visibility(p, light, panels)
+        if visible <= 0.0 { continue }
         let dir = unit(to)
         let cosine = std.f32.clamp(dot(normal, dir), 0.0, 1.0)
         let falloff = (1.0-r2)*(1.0-r2)/(1.0+3.5*r2)
-        let amount = falloff*(0.12 + 0.88*cosine)
+        let amount = visible*falloff*(0.12 + 0.88*cosine)
         spill.r += light.tint.r*amount
         spill.g += light.tint.g*amount
         spill.b += light.tint.b*amount
