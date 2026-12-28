@@ -451,6 +451,42 @@ env PORT=29110 BIND_ADDRESS=127.0.0.1 HOTSPOT_SEED=148577804 REPLAY_CLOCK=1 \
   "${SERVER:-./build/hellcasino}"
 ```
 
+#### Cost of the reliable window at 28,000
+
+I ran two five-minute, fixed-load replays per binary on each of two routes from [Subota](https://github.com/arjaythedev/mmo-server-challenge/pull/18#issuecomment-8000132092) and [Openwater](https://github.com/arjaythedev/mmo-server-challenge/pull/13#issuecomment-8120216170). Both builds used the same terrain. The table compares the [previous writer](https://github.com/Spaceghost/mmo-server-challenge/commit/e6747a3963d69a585d242650b15981ff66535b9a) with [the reusable window](https://github.com/Spaceghost/mmo-server-challenge/commit/b4c651164a51a8452da5784ee4e7e391929966f2) in run order. CPU excludes the replay's input generation and packet decoding. The busy column is the average CPU per tick across the 20 consecutive ticks with the most IPv4 bytes.
+
+| Hotspot seed | Build | CPU ms/tick | Busy ms/tick | Wall time p95 / p99 ms | Ticks over 50 ms | Peak RSS MiB |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 718494030 | `e6747a3` | 30.065 | 31.436 | 80.02 / 121.17 | 1,529 | 99.51 |
+| 718494030 | `b4c6511` | 28.571 | 30.764 | 76.42 / 111.74 | 1,178 | 119.25 |
+| 718494030 | `b4c6511` | 28.477 | 31.244 | 73.80 / 102.48 | 1,314 | 117.71 |
+| 718494030 | `e6747a3` | 29.875 | 32.086 | 76.66 / 108.39 | 1,565 | 99.16 |
+| 321857849 | `b4c6511` | 28.739 | 32.651 | 91.60 / 133.39 | 2,198 | 124.55 |
+| 321857849 | `e6747a3` | 29.725 | 34.281 | 77.23 / 112.47 | 1,398 | 98.06 |
+| 321857849 | `e6747a3` | 29.820 | 34.038 | 78.97 / 116.31 | 1,502 | 97.35 |
+| 321857849 | `b4c6511` | 28.321 | 32.600 | 77.60 / 118.27 | 1,337 | 124.65 |
+
+Mean server CPU fell 4.5% from 29.871 to 28.527 ms/tick. Mean peak resident memory for the whole process grew from 98.52 to 121.54 MiB. The four CPUs were shared with other work including a low-priority Retina bake. Mean wall p99 rose from 114.59 to 116.47 ms. These in-memory runs show a CPU saving at a memory cost. They give no evidence of better live jitter.
+
+For each seed, all four runs matched on payload bytes and datagram count for every tick. Each run delivered 168,000,000 TICK_END frames with zero gaps, incomplete snapshots or decode errors.
+
+| Seed | Position records | Payload bytes | Datagrams | Peak IPv4 at 20 Hz |
+| --- | ---: | ---: | ---: | ---: |
+| 718494030 | 63,693,672,461 | 858,065,543,319 | 737,482,282 | 34.141 Gbit/s |
+| 321857849 | 61,209,459,134 | 824,621,370,485 | 713,357,311 | 32.054 Gbit/s |
+
+Use the same replay library for both executables. Change `tag`, `HOTSPOT_SEED` and `SERVER` for each run. Compare the first three columns of the CSV files for the same seed.
+
+```sh
+python3 -B research/scaling/build_nav.py
+tag=window-a-718494030-b4c6511
+env PORT=28332 BIND_ADDRESS=127.0.0.1 HOTSPOT_SEED=718494030 REPLAY_CLOCK=1 \
+  CROWD=28000 CROWD_NAMES=1 CHASE_PERCENT=40 FANOUT_WORKERS=4 \
+  WARM_TICKS=2400 SAMPLE_TICKS=6000 CROWD_TICK_TRACE="build/$tag.csv" \
+  CASINO_REFERENCE_MAP="$PWD/terrain.txt" LD_PRELOAD="$PWD/build/stock-nav/replay.so" \
+  "${SERVER:-./build/hellcasino}" >"build/$tag.json"
+```
+
 #### Five minutes with names of all lengths
 
 I repeated the fixed-load test above with the [original entry](https://github.com/Spaceghost/mmo-server-challenge/commit/f71818acbacae0d2a418f5d96a9b2f5d9d22c208) and [452b788](https://github.com/Spaceghost/mmo-server-challenge/commit/452b78880f292dbd8fafd553f9d085accf09db42). These runs include both the map and server changes. Use each revision’s own terrain, the same replay library and the command above with `WARM_TICKS=2400 SAMPLE_TICKS=6000`. The two seeds come from [#18](https://github.com/arjaythedev/mmo-server-challenge/pull/18#issuecomment-8000132092) and [#20](https://github.com/arjaythedev/mmo-server-challenge/pull/20#issuecomment-8127918330). The rows follow execution order.
