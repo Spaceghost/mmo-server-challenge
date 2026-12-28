@@ -208,7 +208,13 @@ try {
       }
       view.draw(...pose);
       resting = [canvas.width, canvas.height];
-      view.draw(0, -82, 41, .001, w, h, 1);
+      // Wait for a submitted frame. The streaming deck may still have
+      // two WebGPU draws in flight when a slow adapter finishes sorting.
+      for (let i=0; ; ++i) {
+        if (view.draw(0,-82,41,.001,w,h,1)) break;
+        if (i >= 120) throw Error("No frame available for "+place);
+        await new Promise(done => setTimeout(done, 25));
+      }
       moving = [canvas.width, canvas.height];
       dest.clearRect(0, 0, w, h);
       dest.drawImage(canvas, 0, 0);
@@ -222,6 +228,19 @@ try {
         view.draw(0, -82, 41, .01 * (i + 1), w, h, 1)).filter(Boolean).length;
       const first = await sample("boiler-ring");
       const reduced = await sample("without-four");
+      // Put a bulkhead across just the left half of the promenade, 18
+      // units ahead of the eye. A depth-only draw must hide the lamps,
+      // leave alpha clear and go away again on entering the next room.
+      const { barriers } = await import("/lantern/tiles.js");
+      barriers.push([-16,-2,0,-2,-96,320]);
+      const split = await sample("promenade");
+      barriers.pop();
+      let hidden = 0, open = 0;
+      for (let i=0; i<w*h; ++i) {
+        const alpha = split[4*i+3];
+        if (i%w < 315 && alpha) ++hidden;
+        if (i%w > 325 && alpha > 128) ++open;
+      }
       const repeat = await sample("boiler-ring");
       let changed = 0, unstable = 0, visible = 0;
       for (let i = 0; i < first.length; i += 4) {
@@ -241,7 +260,7 @@ try {
       await new Promise(done => setTimeout(done, 420));
       view.draw(...dense);
       const settled = [canvas.width, canvas.height];
-      return { backend: view.backend, ...view.stats(), visible, changed, unstable,
+      return { backend: view.backend, ...view.stats(), visible, changed, unstable, hidden, open,
         resting, moving, turning, settled, burst };
     } finally {
       view.dispose();
@@ -259,6 +278,8 @@ try {
     assert.deepEqual(result.settled, [2560, 1600]);
   }
   assert(result.visible > 50000);
+  assert.equal(result.hidden, 0, "Splats showing through the wall");
+  assert(result.open > 25000, "The wall blocked the open half of the deck");
   assert(result.changed > 100 + result.unstable, "Missing degree-four contribution");
 } finally {
   await browser.close();

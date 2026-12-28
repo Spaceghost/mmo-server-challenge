@@ -24,17 +24,18 @@ try {
   await interrupted.goto(url.href);
   await interrupted.locator("#boardPacket").waitFor();
   assert.equal(workers, 0);
+  let release;
+  await interrupted.route("**/maps/hellcasino.wad", r => release(r));
   const tile = interrupted.context().waitForEvent("request", {
     predicate: r => r.url().endsWith("/deck/0_0.spz"), timeout: 60000,
   });
-  let release;
   const map = new Promise((resolve, reject) => {
     const timeout = setTimeout(() => reject(Error("The map was never requested")), 60000);
     release = r => { clearTimeout(timeout); resolve(r); };
   });
-  await interrupted.route("**/maps/hellcasino.wad", r => release(r));
-  await interrupted.locator("#boardPacket").click();
-  const [request] = await Promise.all([map, tile]);
+  // Catch errors from all three operations before the click can fail
+  // and closing the browser cancels a pending tile request.
+  const [request] = await Promise.all([map, tile, interrupted.locator("#boardPacket").click()]);
   assert.equal(workers, 1);
   await request.fulfill({ status: 503, body: "" });
   await interrupted.getByText("The gangway could not open.", { exact: false }).waitFor();

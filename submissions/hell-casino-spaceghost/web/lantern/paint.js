@@ -55,9 +55,10 @@ export async function landing(canvas, gpu, lost, { capture = false } = {}) {
     144, // Include the full length of the promenade in either direction.
   );
   const sets = new Map();
-  let active, stairs, deck;
+  let active, stairs, deck, releaseWalls;
   let painter;
   function dispose() {
+    releaseWalls?.();
     deck?.dispose();
     for (const clouds of sets.values()) for (const cloud of clouds) cloud.dispose();
     sets.clear();
@@ -187,16 +188,21 @@ export async function landing(canvas, gpu, lost, { capture = false } = {}) {
     async function select(place, pose) {
       if (place === active) return;
       if (deck) {
+        releaseWalls();
+        releaseWalls = null;
         deck.dispose();
         deck = null;
         active = null;
       }
       if (place === "promenade") {
-        const { promenade } = await import("./stream.js");
+        const [{ promenade }, { partition }] = await Promise.all([
+          import("./stream.js"), import("./bulkheads.js"),
+        ]);
         if (active) scene.remove(...sets.get(active));
         painter.clearSplats();
         stairs = false;
         active = place;
+        releaseWalls = partition(scene);
         deck = promenade(scene, makeMesh, () => { dirty = true; }, software);
         await deck.prime(pose[0], pose[1]);
         // Missing scenery affects just this tile. The next occupied tile

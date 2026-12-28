@@ -11,7 +11,8 @@ npm install --prefix "$tmp" --no-audit --no-fund --no-save --package-lock=false 
 sed -i 's/window\.location\.href/globalThis.location.href/g' \
   "$tmp/node_modules/gaussian-splat-lite/dist/gaussian-splat-lite.module.js"
 cat > "$tmp/renderer.mjs" <<'JS'
-export { WebGLRenderer, Scene, PerspectiveCamera } from "three";
+export { WebGLRenderer, Scene, PerspectiveCamera,
+  Mesh, BufferGeometry, Float32BufferAttribute, MeshBasicMaterial } from "three";
 export { WebGPURenderer } from "three/webgpu";
 export { GaussianSplatRenderer, SplatMesh } from "gaussian-splat-lite";
 JS

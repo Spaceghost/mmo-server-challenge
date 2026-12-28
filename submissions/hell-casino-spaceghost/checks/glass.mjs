@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
 import { inView, neighborhood, promenade } from "../web/lantern/stream.js";
-import { size, tiles, bay, aisles, left as westEdge, right as eastEdge, bottom as southEdge } from "../web/lantern/tiles.js";
+import { size, tiles, bay, aisles, barriers, left as westEdge, right as eastEdge, bottom as southEdge } from "../web/lantern/tiles.js";
 import { sight } from "../web/lantern/sight.js";
 import { footprint } from "../web/lantern/contact.js";
 import { ambient, lightActors, readLights } from "../web/lantern/bounce.js";
@@ -250,6 +250,19 @@ const wad = readFileSync(new URL("../web/maps/hellcasino.wad", import.meta.url))
 const deck = decodeDeck(wad.buffer.slice(wad.byteOffset, wad.byteOffset + wad.byteLength));
 const { left: west, bottom, width, height, step } = deck.nav;
 assert(tiles.length < 128);
+// Every metre of a depth barrier must face an open sector, including
+// the short walls either side of a door and the risers of the stair.
+assert(barriers.length > 0);
+for (const [x,y,u,v,foot,head] of barriers) {
+  assert((x === u) !== (y === v) && foot < head);
+  const dx = Math.sign(u-x), dy = Math.sign(v-y);
+  for (let i=.5; i<Math.abs(x-u)+Math.abs(y-v); ++i) {
+    const east = x+dx*i+dy*.5, north = y+dy*i-dx*.5;
+    const row = aisles[Math.floor(north)-southEdge];
+    assert(row.some((a,k) => !(k%2) && a <= east && east < row[k+1]),
+      "Reversed wall at "+[east,north]);
+  }
+}
 assert.equal(step, bay);
 assert(west >= westEdge * bay && west + width * step <= eastEdge * bay);
 assert(bottom >= southEdge * bay && bottom + height * step <= (aisles.length + southEdge) * bay);
