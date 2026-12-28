@@ -214,6 +214,8 @@ All measured visibility checks passed. The largest recorded tick start delays fo
 
 Two further 4,000-player trials on that build tested CPU placement under heavy contention. Both used the same seeds and instant warmup. With four server and two referee threads sharing CPUs 0–3 the referee **voided** the run (6.5% slow loop iterations). Tick jitter was 1,664 / 2,001 ms, with 20,059,874 visibility checks passed. Pinning one server thread to CPU 3 and three referee workers to CPUs 0–2 **failed** with 2,001 / 2,001 ms jitter and connection losses. A late sample of Linux `/proc/<pid>/schedstat` on the latter run showed 76 s of execution and 146 s waiting to run on the server thread. Neither run established a higher live count.
 
+A 3,500-player hold on the same shared CPUs with two workers per process and inline receive also **failed**. The referee logged 2,001 / 2,001 ms jitter, 145 / 292 ms input latency and 6.69% dropped connections. It also flagged 746 of 147,090 USEs as late and reported 44% of chasers at the hotspot. All 18,287,462 measured visibility checks passed. None of the live hold counts here are official challenge results.
+
 Run the server and the referee in two terminals, both in the submission directory. This reproduces the local comparison on CPUs 0 through 3. Change the paths and CPU numbers if necessary.
 
 ```sh

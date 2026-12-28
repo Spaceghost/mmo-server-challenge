@@ -1,3 +1,4 @@
+import { trackPeople } from "./doom/crowd.js";
 import { TipReader } from "./tips.js";
 import { approachDistance } from "./arena/portals.js";
 import { deck, enginePortals } from "./layout.js";
@@ -40,6 +41,7 @@ const tips = new TipReader();
 const reliableTips = new WeakSet();
 const keys = new Set(),
   people = new Map();
+const passengers = separate ? null : trackPeople(people);
 let own = 0,
   x = 5000,
   y = 5000,
@@ -468,7 +470,8 @@ export function closeFloor() {
   generation++;
   clearTimeout(retry);
   keys.clear();
-  people.clear();
+  if (separate) people.clear();
+  else passengers.clear();
   cart = undefined;
   coreLayer = 0;
   platformAvailable = false;
@@ -517,20 +520,14 @@ export function coreFloor(op, b) {
   }
   if (op === 0x83) {
     for (let i = 0; i < b.getUint16(4, true); i++)
-      people.delete(b.getUint32(6 + 4 * i, true));
+      passengers.leave(b.getUint32(6 + 4 * i, true));
   }
   if (op === 0x82) {
     const count = b.getUint16(4, true);
     for (let i = 0; i < count; i++) {
       const k = 6 + 13 * i;
       const id = b.getUint32(k, true);
-      let guest = people.get(id);
-      if (!guest) {
-        guest = {};
-        people.set(id, guest);
-      }
-      guest.x = b.getFloat32(k + 4, true);
-      guest.y = b.getFloat32(k + 8, true);
+      passengers.state(id, b.getFloat32(k + 4, true), b.getFloat32(k + 8, true));
     }
   }
   if (op === 0x87) draw();
@@ -937,6 +934,7 @@ function draw() {
     destination,
     own,
     people,
+    delta: passengers?.take(),
     self,
     origin: self && center(self),
     project,

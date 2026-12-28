@@ -21,7 +21,7 @@ try {
   });
   await page.goto(url);
   const stats = await page.evaluate(async () => {
-    const [{ default: createDoom }, { resources }, { mapBytes }, { createCrowd }] =
+    const [{ default: createDoom }, { resources }, { mapBytes }, { createCrowd, trackPeople }] =
       await Promise.all(["doom/engine", "doom/resources", "map", "doom/crowd"]
         .map((file) => import("/" + file + ".js")));
     const [doom, iwad] = await Promise.all([createDoom(), resources(mapBytes)]);
@@ -173,26 +173,30 @@ try {
     const capacity = doom._casino_capacity();
     for (let i = 1; i < capacity; ++i) people.set(i, { x: i % 80, y: -300 });
     people.set(capacity, mark);
-    crowd.sync(floor);
+    const wire = trackPeople(people);
+    function deliver() {
+      crowd.sync({ ...floor, delta: wire.take() });
+    }
+    deliver();
     const slots = new Set(crowd.passengers.map((p) => p.slot)).size;
     const late = frame();
-    people.delete(capacity);
+    wire.leave(capacity);
     // INFO can precede a usable STATE by one or more ticks.
     people.set(capacity + 1, { name: "arrival" });
-    crowd.sync(floor);
+    deliver();
     const gone = frame();
-    people.set(capacity + 1, mark);
-    crowd.sync(floor);
+    wire.state(capacity + 1, mark.x, mark.y);
+    deliver();
     const reused = frame();
-    mark.x = 24;
-    crowd.sync(floor);
+    wire.state(capacity + 1, 24, mark.y);
+    deliver();
     const walkCycle = [];
     for (let step = 0; step < 4; ++step) {
       if (step) for (let tick = 0; tick < 4; ++tick) doom._casino_tick();
       walkCycle.push(costumes().seen.find(id => id >= 12));
     }
     const walking = frame();
-    crowd.sync(floor);
+    deliver();
     const stopped = frame();
     const standingCoat = costumes();
     crowd.sync({ ...floor, self: null });

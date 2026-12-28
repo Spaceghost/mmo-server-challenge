@@ -141,6 +141,27 @@ DoomGeneric runs the original Doom 1.9 BSP, wall, plane, clipping, sprite and au
 
 Both engines use Doom’s sector lists for passengers. The [browser](../web/doom/crowd.js) reuses a slot until the guest leaves and reprojects stationary guests when the viewer crosses a salon boundary. The [engine](engine/casino.c) can address all 65,536 server slots and allocates actors as they arrive. They have the original player walk states and no collision or AI. The visible sprite array grows past Doom’s original 128 entries on demand. A [stable radix sort](engine/crowd.h) keeps the original draw order at matching depths. The [crowd check](../checks/crowd.mjs) projects all 65,536 passengers at once, verifies depth ties and tests slot reuse, walking poses, stopping and removal with the actual WebAssembly engine. Server load is measured [separately](../research/scaling/README.md).
 
+The [stock receiver](../web/lobby.js) keeps positioned guests in a table indexed by the server's 16-bit slot. It checks the full ID before every reuse. At each TICK_END the renderer releases departing slots first and projects only this tick's movers and the previous tick's movers. The second visit lets Doom stop a walking animation even when the wire position has stopped changing. When more than one eighth of the room changes, the renderer switches to a linear pass. A skipped notification, lost view, full snapshot from the WebRTC gateway or salon change also triggers a full pass. The [roster test](../checks/roster.mjs) checks generation collisions, partial arrivals, overflow, reconnects, the final settling pose and 1,200 randomized ticks.
+
+The [passenger benchmark](../research/scaling/passengers.mjs) times the STATE payloads through the WAD projection and counts placements at a mock WebAssembly boundary. It includes every passenger in every update, including those standing still. Each STATE contains up to 105 records. After warming up, I ran four comparisons in old, new, new, old order with Node 26.10.0 on the shared host. The table gives the mean of eight per-run medians per build. Placements, removals and order-independent checksums matched for all trials.
+
+| Passengers | Moving | Replaced each tick | Updates per run | 5c61580, ms | With slot table, ms |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 7,000 | 0 | 0 | 360 | 1.049 | 0.186 |
+| 7,000 | 700 | 35 | 360 | 1.469 | 0.414 |
+| 7,000 | 7,000 | 0 | 360 | 1.986 | 1.220 |
+| 28,000 | 1,800 | 0 | 180 | 6.233 | 1.242 |
+| 28,000 | 1,800 | 42 | 180 | 6.823 | 1.774 |
+
+These synthetic measurements exclude the network, WASM execution, rendering and display. A viewer in the challenge sees only people within range. The 28,000-record trials stress the client with a much larger crowd in one place. To reproduce from the submission directory, provide an earlier module as the optional argument.
+
+```sh
+node checks/roster.mjs
+mkdir -p build
+git show 5c61580:submissions/hell-casino-spaceghost/web/doom/crowd.js > build/crowd-prev.mjs
+node research/scaling/passengers.mjs build/crowd-prev.mjs
+```
+
 To compare automatic selection across builds, run the same scripted forward walk and poker seat in a 1000 × 625 Chromium viewport. The check counts updates to the main Doom canvas and measures the 95th percentile of both the gaps between updates and the nontrivial JavaScript frame callbacks. The maximum gap includes stalls at either end of the walk. `traceDraws` counts completed path-tracing submissions on the worker during the same interval. The direct path and native-only modes leave this counter at zero. `renderer` and `finalRenderer` record any change between the beginning and end of the walk. These are browser timings, without a display presentation timestamp. The `deckMs` timer starts at New Game and ends on the first Doom foreground update with the splat deck ready. It stays null if the deck has yet to open when the walk ends. A failed table visit leaves the walking sample intact with `deskMs` set to null. Use `CASINO_VULKAN=1 node checks/frame-pacing.mjs URL splat webgl2` or change the backend to `webgpu` to time the illuminated floor on a native device. The WebRTC gateway covers 400 Doom units per second on a straight, unobstructed course. [Frame sampling script](../checks/frame-pacing.mjs)
 
 ## The Doom menu and demo loop
