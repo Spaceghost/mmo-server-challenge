@@ -76,7 +76,8 @@ export function blitSprite(
 }
 
 export function revueScenery(deck, revue, project) {
-  const offsets = { music: 256, lights: 104, engine: 112, river: 132 };
+  // The Orpheum's instrument sits at x = -2080 on the lip of the dais.
+  const offsets = { music: 160, lights: 104, engine: 112, river: 132 };
   const widths = { music: 75, lights: 55, engine: 43, river: 57, boat: 515 };
   const props = [],
     visible = [],

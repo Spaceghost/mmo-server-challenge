@@ -52,6 +52,11 @@ try {
   p.on("request", (r) => requests.push(new URL(r.url()).pathname));
   await p.goto(url.href);
   await moving(p);
+  const [width, height] = await p.locator("#attractReel").evaluate((v) => [
+    v.videoWidth,
+    v.videoHeight,
+  ]);
+  assert.deepEqual([width, height], [1920, 1200]);
   assert.equal(await focus(p), "boardPacket");
   assert.equal(await p.locator("#mainList button").count(), 4);
   for (const name of ["New Game", "Options", "Read This!", "Watch Demo"]) {
@@ -106,7 +111,7 @@ try {
     v.currentTime = d - 0.25;
     return d;
   });
-  assert(length > 10);
+  assert(Math.abs(length - 31) < .1);
   await p.waitForFunction(
     () =>
       document.querySelector("video").currentTime < 1 &&
@@ -114,42 +119,67 @@ try {
   );
   await p.keyboard.press("Space");
   await p.locator("#mainList").waitFor();
+  // A video may resume playback several times as it buffers. Those
+  // events must not postpone the idle tour.
+  await p.evaluate(() => {
+    setTimeout(() => document.querySelector("video").dispatchEvent(new Event("playing")), 10000);
+  });
   await p.locator("#demoReturn").waitFor({ timeout: 25000 });
   await p.keyboard.press("Enter");
   await p.locator("#mainList").waitFor();
   assert.equal(sockets, 0);
   assert(
     !requests.some((path) =>
-      /\/(?:game\.js|engine\.wasm|freedoom-base\.gz|hellcasino\.wad|deployment\.json)$/.test(
+      /\/(?:game\.js|engine\.wasm|freedoom-base\.gz|hellcasino\.wad|deployment\.json|[^/]+\.spz)$/.test(
         path,
       ),
     ),
   );
+  const sheets = ["saloon.css", "revue.css", "arena/arena.css", "gaming-floor.css"];
+  const count = name => requests.filter(path => path.endsWith("/" + name)).length;
+  assert(sheets.every(name => count(name) === 0), "Title loaded game-only CSS");
+  assert(!requests.some(path => path.includes("/comparison/")));
   await p.locator("#boardPacket").click();
   await opened(p);
+  assert(sheets.every(name => count(name) === 1), "Missing or repeated game styles");
+  const engine = ["doom/freedoom-base.gz", "doom/engine.wasm", "maps/hellcasino.wad"];
+  assert(engine.every(name => count(name) === 1), "Missing or repeated game data");
+  assert(await p.evaluate(() => Array.from(document.querySelectorAll("link[rel=stylesheet]"))
+    .every(link => !!link.sheet)));
   assert.equal(sockets, 1);
   assert.equal(await p.locator("#bank").textContent(), "100");
   assert(!(await p.locator("#widowTable").evaluate((d) => d.open)));
   assert(await p.locator("video").evaluate((v) => v.paused));
+  assert.equal(await p.locator("#attractReel source[src]").count(), 0);
+  assert(!requests.some(path => path.endsWith(".spz")), "Classic mode downloaded splats");
   await p.keyboard.press("Escape");
   await p.getByRole("button", { name: "Resume Game" }).waitFor();
   await moving(p);
   await p.keyboard.press("Escape");
   await opened(p);
   assert.equal(sockets, 1);
+  assert(sheets.every(name => count(name) === 1), "Resume requested styles twice");
   await p.locator("#openMenu").click();
   await p.reload();
   await p.getByRole("button", { name: "New Game" }).waitFor();
   assert.equal(sockets, 1);
-  await p.route(
-    "**/maps/hellcasino.wad",
-    (request) => request.fulfill({ status: 503, body: "" }),
-    { times: 1 },
-  );
+  // Hold the ship's WAD while the base archive and WASM start. Joining
+  // before all three succeed would leave a ghost behind the title screen.
+  const started = Promise.all(engine.map(name => p.waitForRequest(
+    r => new URL(r.url()).pathname.endsWith("/" + name),
+  )));
+  let release;
+  const blocked = new Promise(resolve => { release = resolve; });
+  await p.route("**/maps/hellcasino.wad", route => release(route), { times: 1 });
   await p.getByRole("button", { name: "New Game" }).click();
+  const [map] = await Promise.all([blocked, started]);
+  assert.equal(sockets, 1);
+  await map.fulfill({ status: 503, body: "" });
   await p.getByText("The gangway could not open.", { exact: false }).waitFor();
+  assert.equal(sockets, 1, "Map failure opened another connection");
   await p.getByRole("button", { name: "New Game" }).click();
   await opened(p);
+  assert.equal(sockets, 2);
   await desktop.close();
   const phone = await browser.newContext({
     viewport: { width: 390, height: 844 },
@@ -186,6 +216,17 @@ try {
   await moving(m);
   await m.locator("#demoReturn").tap();
   assert(await m.locator("video").evaluate((v) => v.paused));
+  let cssRequests = 0;
+  await m.route("**/revue.css", route => {
+    if (++cssRequests === 1) return route.fulfill({ status: 503, body: "" });
+    return route.continue();
+  });
+  await m.locator("#boardPacket").tap();
+  await opened(m);
+  assert.equal(cssRequests, 2);
+  const loaded = await m.evaluate(() => Array.from(document.styleSheets,
+    s => s.href && new URL(s.href).pathname).filter(Boolean));
+  assert.deepEqual(loaded.slice(0, 5), ["style.css", ...sheets].map(name => "/" + name));
   await phone.close();
   assert.deepEqual(errors, []);
   console.log(

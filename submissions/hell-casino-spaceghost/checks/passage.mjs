@@ -20,7 +20,11 @@ await page.addInitScript(() => {
   document.addEventListener("world:floor", ({ detail: d }) => {
     if (!d.self) return;
     const p = d.project(d.self, d.self);
-    window.doomLocation = { x: Math.round(p.x * 50), y: Math.round(-p.z * 50) };
+    window.doomLocation = {
+      x: Math.round(p.x * 50),
+      y: Math.round(-p.z * 50),
+      walking: d.guided,
+    };
   });
 });
 async function photo(name) {
@@ -43,7 +47,7 @@ async function walk(label) {
       (label) => {
         const b = document.querySelector("#inspect");
         return (
-          !b.hidden &&
+          !window.doomLocation.walking && !b.hidden &&
           (b.textContent.includes(label) ||
             (label === "Purser’s bell" && b.textContent.includes("purser")) ||
             (label === "Cabin Zero" && b.textContent.includes("trunk")))

@@ -1,6 +1,10 @@
 # Hell Casino
 
-A Mississippi palace packet is taking on passengers in 1878. Choose **New Game** at the skull cursor to board on foot and follow the runner between II and III. A recorded multiplayer run plays behind the menu. **Watch Demo** opens the view across the entire screen. The grand stair climbs again every time it reaches the landing. A vampire maître d’hôtel, a horned porter, a skeleton waiter and Madame Celeste attend the tables and promenades. The client runs the original Doom renderer at 640 × 400, with James Randall’s WebGPU path tracer on supported browsers. [The WAD, engine and multiplayer proof](doom/README.md)
+[Watch the 31-second tour](web/art/menu/riverboat-demo.mp4) · [Compare twelve views](web/compare.html) · [Explore the ship](doom/README.md#gaussian-splats-across-the-packet) · [Read the 28,000-player comparison](research/scaling/README.md#the-28000-player-replay)
+
+![Boarding the packet beneath a brass chandelier, facing the stained-glass screens](doom/proof/saloon-glass.jpg)
+
+A Mississippi palace packet is taking on passengers in 1878. Choose **New Game** at the skull cursor to board on foot and follow the runner between II and III. An in-engine camera tour plays behind the menu. **Watch Demo** opens the view across the entire screen. The grand stair climbs again every time it reaches the landing. A vampire maître d’hôtel, a horned porter, a skeleton waiter and Madame Celeste attend the tables and promenades. Doom and JFBuild draw the ship. The browser adds Gaussian splats with fourth-order spherical harmonics, local lighting baked in Blood and indirect light sampled with [Retina](https://github.com/BenGFly/retina/tree/ecaa89131bae8a8e12eb156e196633ba78c3deb5). The Doom view also supports James Randall’s WebGPU path tracer. Use `?renderer=classic` for the original software view. [The WAD, engine and multiplayer proof](doom/README.md)
 
 Walk up to a table from any open aisle. The floor opens onto Crown Keep’s sandstone bluff, the Signal Yard’s rain-bright railway or Celeste’s moonlit Winter Garden. Walk around the felt, sit on either side with **E**, and walk away when the hand is over. The passage register can guide you to a chair. [Table worlds](doom/README.md#the-table-worlds)
 
@@ -39,7 +43,7 @@ To tour the whole **Build-engine Hellboat**, open the passage register and choos
 
 ## The fighting rings
 
-Take the **Passage register → Fighting rings** to the Boiler Ring or Moonwake Ring. Open the fight card when you arrive. Two passengers on the same landing choose the same stake. You can play as the Freedoom Marine carrying the Marshal’s shrinker in JFBuild, or take a Doom super shotgun onto the moon deck as the Marshal. Each player can switch character, weapon and engine view during the bout.
+Take the **Passage register → Fighting rings** to the Boiler Ring or Moonwake Ring. Open the fight card when you arrive. Two passengers on the same landing choose the same stake. You can play as the Freedoom Marine carrying the Marshal’s shrinker in JFBuild, or take a Doom super shotgun onto the moon deck as the Marshal. Each player can switch character, weapon and engine view during the bout. With splats enabled the Marine wears the [salvage diver’s suit](doom/lantern/atelier/diver.png). Classic mode keeps the Freedoom uniform.
 
 ![A Freedoom Marine and Packet Marshal duel across the Boiler and Moonwake rings in Doom and JFBuild](doom/proof/fighting-rings.gif)
 
@@ -114,9 +118,15 @@ TIDE_SERVER=127.0.0.1:7100 ./target/release/tide-bridge \
   --terrain submissions/hell-casino-spaceghost/terrain.txt
 ```
 
-Open `http://127.0.0.1:8090`. The browser uses the official bridge. The chip cart visits sixteen 100 × 100-unit cashier exchanges on one continuous 10,000-unit map. Boarding parties of up to twelve meet at reception desks 1,500 to 4,800 units from the current cart. Each desk receives one party before the next round begins. Open the **Passage register** and choose **Walk to the chip cart** to follow its live HOTSPOT. At any exchange you can step onto its cashier platform and back down. The entire floor is walkable. Nearby guests see one another across platforms, salons and UDP ports. All humans and bots use the same build, rules, extensions and UDP transport. [Frozen challenge rules](https://github.com/arjaythedev/mmo-server-challenge/blob/6df619e9f5155a57cbf3c3f9f25cf39c335bbe8f/docs/CORE.md)
+Open `http://127.0.0.1:8090` to play. The title and film load before the table, revue and arena styles. Choosing **New Game** opens the packet with the official bridge.
+
+Open [the comparison](web/compare.html) directly from disk or visit `http://127.0.0.1:8090/compare.html` on the running bridge. Drag the divider across matched views of the old and new ship. Press **Z** to zoom, **F** to fill the window and **↑** or **↓** to change rooms. The game never downloads the comparison frames.
+
+The chip cart visits sixteen 100 × 100-unit cashier exchanges on one continuous 10,000-unit map. Boarding parties of up to twelve meet at reception desks 1,500 to 4,800 units from the current cart. Each desk receives one party before the next round begins. Open the **Passage register** and choose **Walk to the chip cart** to follow its live HOTSPOT. At any exchange you can step onto its cashier platform and back down. The entire floor is walkable. Nearby guests see one another across platforms, salons and UDP ports. All humans and bots use the same build, rules, extensions and UDP transport. [Frozen challenge rules](https://github.com/arjaythedev/mmo-server-challenge/blob/6df619e9f5155a57cbf3c3f9f25cf39c335bbe8f/docs/CORE.md)
 
 ## Game and network architecture
+
+The browser’s [movement worker](web/pilot.js) sends regular MOVE frames over the stock bridge. For a guided walk it schedules a stop at the waypoint. For held keys it checks the walkable path up to the next wall, doorway or deck crossing. Inside a table pavilion it repeats one step at a time. A step on the outer deck covers 94 map units, a quarter of the width of the Winter Garden. The worker can send the stop while the page compiles shaders. An authoritative TICK_END confirms where the guest landed. A new key or destination replaces the pending move. WebRTC keeps the gateway’s own swept movement.
 
 The challenge runs at 20 Hz. Each passenger receives TICK_END every tick, exact positions within 50 units every tick, and a full 150-unit survey every fourth tick. The server orders 13-byte STATE records in horizontal strips, subdividing the busiest strips by longitude. It shares large runs of records and tests the circle edges with an AVX2 or portable mask. A [lookup table](research/scaling/README.md#packing-rows-along-the-edge) gathers the selected edge records into the same packets as the remaining runs. Five ticks of shared position history and a list of fresh arrivals let a worker send reliable names before the first matching position.
 
@@ -144,7 +154,7 @@ The optional deployment supports numbered salons up to 999,999,999,999,999,999. 
 
 A plain core USE chooses the nearest eligible visible passenger within 150 units. The server identifies both participants privately in each recipient’s tick. The self flags can point to an exact player ID in the same datagram, patch the recipient’s own ID or identify a member of staff. A longer ID patch costs a four- to seven-byte frame including framing.
 
-The browser sends an explicit aim immediately before USE. For an accepted aim the server sends the original 12-byte `0xA5` receipt with the sender, recipient and tick on the reliable stream to each participant. A lost snapshot can no longer swallow the coin toss. The reliable window suppresses duplicate receipts and the self flags stay clear of tip data for this toss. For staff it checks the target against the same WAD roster as the gateway, validates range and acknowledges the gratuity. Each member of staff has a line of their own. An empty toss lands on the deck. WebRTC carries targeting and a 9-byte gratuity event locally. Seated browsers discard late effects. The gateway receives a versioned availability flag, with periodic refresh for packet loss.
+The browser sends an explicit aim immediately before USE. For an accepted aim the server sends the original 12-byte `0xA5` receipt with the sender, recipient and tick on the reliable stream to each participant. A lost snapshot can no longer swallow the coin toss. The reliable window suppresses duplicate receipts and the self flags stay clear of tip data for this toss. For staff it checks the target against the same WAD roster as the gateway, validates range and acknowledges the gratuity. Each member of staff has a line of their own. An empty toss lands on the deck. WebRTC carries targeting and a 9-byte gratuity event locally. The browser advertises the `tips-v1` protocol on its ordered `chat-v1` channel. A one-byte `0xF1` reply confirms support. Targeting then uses this channel and the gateway picks the delivery channel separately for each recipient. Older peers keep the original unordered `lobby-v1` route. Seated browsers discard late effects. The gateway receives a versioned availability flag, with periodic refresh for packet loss.
 
 Floor speech reaches passengers within 150 units on the same landing. Tournament and duel opponents can talk across their table even if they boarded in different salons. A line allows 120 UTF-8 bytes. Each passenger can send once every two seconds. The HUD keeps the last 32 lines.
 
@@ -155,6 +165,18 @@ Parlor rounds use one optional reliable `0xAE` request with a session sequence, 
 ## Reproducing checks
 
 ```sh
+mkdir -p build
+gcc -std=gnu11 -O3 -ffp-contract=off -Wall -Wextra -Werror checks/row-spans.c -o build/check-rows
+./build/check-rows
+gcc -std=gnu11 -O3 -pthread -Wall -Wextra -Werror checks/udp-input.c linux.c -lcrypto -lm -o build/check-input
+FANOUT_WORKERS=4 FANOUT_RECEIVERS=0 ./build/check-input
+FANOUT_WORKERS=4 FANOUT_RECEIVERS=2 ./build/check-input
+gcc -std=gnu11 -O3 -pthread -Wall -Wextra -Werror checks/udp-output.c -lcrypto -lm -o build/check-output
+./build/check-output
+gcc -std=c11 -O2 -Wall -Wextra -Werror checks/crowd.c -o build/check-crowd
+./build/check-crowd
+python3 -B checks/irradiance.py
+node checks/glass.mjs
 node checks/deck.mjs
 gcc -std=gnu11 -O2 -Wall -Wextra -Werror checks/quays.c -lm -o build/check-quays
 ./build/check-quays
@@ -168,14 +190,40 @@ node checks/tournament.mjs http://127.0.0.1:8090/
 node checks/cashiers.mjs http://127.0.0.1:8090/
 ```
 
+The graphics checks use headless Chromium. Set `CASINO_VULKAN=1` to run the engine and splat checks on a native Vulkan device. The WebGPU tests use SwiftShader by default.
+
 With Playwright Core and Chromium installed, the optional two-browser check takes one or more game URLs. Set `CHROME_BIN` if Chromium is installed separately. It checks two-way tipping, UTF-8 chat and keyboard focus, privacy at the table, and a real hand. In WebRTC mode it also checks room travel, play through a gateway interruption, and return to the same salon on reload.
 
 ```sh
 node checks/solo-simulation.mjs
+node checks/trace.mjs
+node checks/pilot.mjs http://127.0.0.1:8090/
+node checks/lantern.mjs http://127.0.0.1:8090/ webgl2
+node checks/lantern.mjs http://127.0.0.1:8090/ webgpu
+node checks/lantern.mjs http://127.0.0.1:8090/ classic
+node checks/lighting.mjs http://127.0.0.1:8090/ webgl2
+node checks/lighting.mjs http://127.0.0.1:8090/ webgpu
+node checks/table-worlds.mjs http://127.0.0.1:8090/ webgl2
+node checks/table-worlds.mjs http://127.0.0.1:8090/ webgpu
+node checks/build-deck.mjs http://127.0.0.1:8090/
+node checks/deck-fallback.mjs http://127.0.0.1:8090/
+node checks/duke-portals.mjs http://127.0.0.1:8090/
+node checks/arena.mjs http://127.0.0.1:8090/
+QUAY_RENDERER=splat node checks/quays.mjs http://127.0.0.1:8090/
 node checks/solo.mjs http://127.0.0.1:8090/
+RING_GRAPHICS=webgpu RING_DPR=2 node checks/solo.mjs http://127.0.0.1:8090/
+RING_GRAPHICS=webgl2 RING_NATIVE_ART=1 node checks/solo.mjs http://127.0.0.1:8090/
 node checks/menu.mjs http://127.0.0.1:8090/
 node checks/promenade.mjs http://127.0.0.1:8090/
+node checks/crowd.mjs http://127.0.0.1:8090/
 node checks/doom-multiplayer.mjs http://127.0.0.1:8090/ /tmp/hellcasino-proof
+REQUIRE_SPLATS=webgpu node checks/doom-multiplayer.mjs http://127.0.0.1:8090/ /tmp/hellcasino-glass
+# With WebGPU, compare asynchronous and direct path tracing during live play.
+TRACE_THREAD=worker node checks/doom-multiplayer.mjs http://127.0.0.1:8090/
+TRACE_THREAD=main node checks/doom-multiplayer.mjs http://127.0.0.1:8090/
+# On a copy configured for WebRTC, also test with lost movement-channel tips and a mixed pair.
+RTC_TIPS=reliable REQUIRE_SPLATS=webgl2 node checks/doom-multiplayer.mjs http://127.0.0.1:8090/
+RTC_TIPS=mixed node checks/doom-multiplayer.mjs http://127.0.0.1:8090/
 node checks/passage.mjs http://127.0.0.1:8090/
 node checks/revue.mjs http://127.0.0.1:8090/ all
 node checks/widow.mjs http://127.0.0.1:8090/

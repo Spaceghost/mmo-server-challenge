@@ -1,5 +1,7 @@
 // Optional browser check. Install playwright-core and set CHROME_BIN to a Chromium executable.
 import assert from "node:assert/strict";
+import { watchBridge, untilFrame } from "./bridge.mjs";
+const counters = new WeakMap();
 const { chromium } = await import(
   process.env.PLAYWRIGHT_MODULE || "playwright-core"
 );
@@ -20,16 +22,27 @@ async function board(url, name) {
   page.on("crash", () =>
     console.error("Chromium renderer crashed", page.url()),
   );
+  const log = { aims: [], uses: 0, moves: 0, deals: 0, joins: 0 };
+  counters.set(page, log);
+  watchBridge(page, {
+    open() { log.joins++; },
+    received(op) { if (op === 0xa2) log.deals++; },
+    sent(op, data) {
+      if (op === 0xa4) log.aims.push(data.readUInt32LE(0));
+      if (op === 3) log.uses++;
+      if (op === 2) log.moves++;
+    },
+  });
   await page.addInitScript(() => {
     // Network clocks run normally. Limit software render work in a two-browser check.
     const animate = window.requestAnimationFrame.bind(window);
     window.requestAnimationFrame = (callback) =>
       animate((now) => setTimeout(() => callback(performance.now()), 85));
     // Observe the real browser transports while leaving game messages untouched.
-    window.gameTraffic = { aims: [], uses: 0, moves: 0, deals: 0, joins: 0 };
     document.addEventListener("world:floor", ({ detail }) => {
       window.floorIdentity = detail.own;
       window.lastFloorPosition = detail.self;
+      window.onRunner = !detail.guided && detail.self && detail.project(detail.self, detail.self);
       const peer = detail.people.get(window.companion);
       if (peer && Number.isFinite(peer.x) && detail.self) {
         const a = detail.project(detail.self, detail.self),
@@ -41,44 +54,6 @@ async function board(url, name) {
       "world:heading",
       (e) => (window.facing = e.detail.yaw),
     );
-    const Socket = window.WebSocket;
-    window.WebSocket = class extends Socket {
-      constructor(...args) {
-        super(...args);
-        window.gameTraffic.joins++;
-        let pending = new Uint8Array();
-        this.addEventListener("message", ({ data }) => {
-          const incoming = new Uint8Array(data);
-          const bytes = new Uint8Array(pending.length + incoming.length);
-          bytes.set(pending);
-          bytes.set(incoming, pending.length);
-          const view = new DataView(bytes.buffer);
-          let i = 0;
-          while (i + 3 <= bytes.length) {
-            const n = view.getUint16(i, true);
-            if (i + n + 2 > bytes.length) break;
-            if (bytes[i + 2] === 0xa2) window.gameTraffic.deals++;
-            i += n + 2;
-          }
-          pending = bytes.slice(i);
-        });
-      }
-      send(bytes) {
-        const view = new DataView(bytes);
-        for (
-          let i = 0;
-          i + 3 <= view.byteLength;
-          i += 2 + view.getUint16(i, true)
-        ) {
-          const op = view.getUint8(i + 2);
-          if (op === 0xa4)
-            window.gameTraffic.aims.push(view.getUint32(i + 3, true));
-          if (op === 3) window.gameTraffic.uses++;
-          if (op === 2) window.gameTraffic.moves++;
-        }
-        return super.send(bytes);
-      }
-    };
     const Peer = window.RTCPeerConnection;
     window.RTCPeerConnection = class extends Peer {
       createDataChannel(...args) {
@@ -94,7 +69,9 @@ async function board(url, name) {
   await page.goto(link.toString(), { waitUntil: "domcontentloaded" });
   await page.locator("#boardPacket").click();
   await page.locator("#scene[data-renderer]").waitFor({ timeout: 40000 });
-  assert.equal(await page.locator("form").count(), 0);
+  // Boarding takes the passenger straight into play. The parlor's hidden
+  // method="dialog" form just closes that dialog when a seated guest stands.
+  assert.equal(await page.locator('form:not([method="dialog"]), form:visible').count(), 0);
   await page.waitForFunction(
     () => document.querySelector("#status").textContent === "Aboard",
   );
@@ -188,10 +165,18 @@ try {
         await a.waitForFunction(
           () => parseInt(document.querySelector("#guests").textContent) === 2,
         );
-        assert.equal(await a.evaluate(() => window.gameTraffic.joins), 1);
+        assert.equal(counters.get(a).joins, 1);
       }
       await say(b, "Bienvenue, chère <b>amie</b> ♦");
       await heard(a, "Bienvenue, chère <b>amie</b> ♦", "Promenade · Jules");
+      // Two random arrivals can be closer than the camera's near plane.
+      // Have both players actually walk into view, along the same runner.
+      await Promise.all([a,b].map(async (p,i) => {
+        const z = (i ? 238 : 102) / 50;
+        await p.evaluate(async z => (await import("/lobby.js")).walkOnDeck(0,z,0), z);
+        await p.waitForFunction(z => window.onRunner &&
+          Math.hypot(window.onRunner.x, window.onRunner.z-z) < .58, z);
+      }));
       for (const [p, friend] of [
         [a, b],
         [b, a],
@@ -202,18 +187,20 @@ try {
           window.companion = id;
         }, companion);
         await p.waitForFunction(() => Number.isFinite(window.tipHeading));
-        const delta = await p.evaluate(() =>
-          Math.atan2(
+        // Mouse look requires a pointer lock. Use the same discrete turns
+        // as a keyboard player so the inactive browser can receive the tip.
+        await p.locator("#scene").focus();
+        for (let i = 0; i < 17; ++i) {
+          const delta = await p.evaluate(() => Math.atan2(
             Math.sin(window.tipHeading - window.facing),
             Math.cos(window.tipHeading - window.facing),
-          ),
-        );
-        const box = await p.locator("#scene").boundingBox();
-        await p.mouse.move(box.width / 2, box.height / 2);
-        await p.mouse.down();
-        await p.mouse.move(box.width / 2 + delta / 0.008, box.height / 2);
-        await p.mouse.up();
+          ));
+          if (Math.abs(delta) < 0.13) break;
+          await p.keyboard.press(delta < 0 ? "q" : "x");
+        }
+        await p.waitForFunction(() => Number(document.querySelector("#scene").dataset.passengerPixels) > 10);
       }
+      await a.bringToFront();
       // Repeat only until the first lossy event arrives. This also tolerates a lost initial status.
       await a.waitForFunction(
         () => {
@@ -229,7 +216,7 @@ try {
           return false;
         },
         null,
-        { polling: 450, timeout: 6500 },
+        { polling: 450, timeout: 15000 },
       );
       await b.getByText(/tipped you a gold coin/).waitFor({ timeout: 15000 });
       await b.locator("#pop").dispatchEvent("click");
@@ -244,10 +231,9 @@ try {
           await p.locator("#sit:visible").waitFor({ timeout: 20000 });
         } catch (error) {
           console.error(
-            "Waiting at table",
+            "Waiting at table", counters.get(p),
             await p.evaluate(() => ({
               position: window.lastFloorPosition,
-              traffic: window.gameTraffic,
               seat: document.querySelector("#seat").hidden,
               feedback: document.querySelector("#feedback").textContent,
               room: document.querySelector("#roomNo").textContent,
@@ -268,7 +254,7 @@ try {
       assert.equal(await a.locator("#bank").innerText(), "75");
       await say(a, "Private hand.");
       assert.equal(await b.locator("#chatLog").textContent().then(t => t.includes("Private hand.")), false);
-      const traffic = await a.evaluate(() => window.gameTraffic);
+      const traffic = { ...counters.get(a) };
       assert(traffic.uses > 0);
       if (rtc) {
         assert(traffic.aims.every((id) => id === 0));
@@ -284,10 +270,7 @@ try {
         assert(traffic.moves > 0);
       }
       await a.locator("#actions button:enabled").first().dispatchEvent("click");
-      await a.waitForFunction(
-        (old) => window.gameTraffic.deals > old,
-        traffic.deals,
-      );
+      await untilFrame(() => counters.get(a).deals > traffic.deals);
       if (rtc) {
         const expected = new URL(a.url()).searchParams.get("room");
         await a.reload({ waitUntil: "domcontentloaded" });

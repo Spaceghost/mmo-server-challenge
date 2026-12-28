@@ -1,0 +1,473 @@
+// Verify the committed payloads independently of the painter or a GPU.
+import assert from "node:assert/strict";
+import { readFileSync, readdirSync } from "node:fs";
+import { gunzipSync } from "node:zlib";
+import { inView, neighborhood, promenade } from "../web/lantern/stream.js";
+import { size, tiles, bay, aisles, left as westEdge, right as eastEdge, bottom as southEdge } from "../web/lantern/tiles.js";
+import { sight } from "../web/lantern/sight.js";
+import { footprint } from "../web/lantern/contact.js";
+import { ambient, lightActors, readLights } from "../web/lantern/bounce.js";
+import { rivalPose } from "../web/arena/paint.js";
+import { exposure } from "../web/arena/relight.js";
+import { bolt, shotMotion } from "../web/arena/light.js";
+import { clipDoor, stairExit } from "../web/lantern/clip.js";
+import { decodeDeck } from "../web/deck.js";
+
+for (const [name, w, h] of [
+  ["salvage", 3072, 1536], ["packet", 2048, 1536], ["mobs", 1280, 1920],
+  ["marshal", 2560, 3072], ["diver", 2560, 3072], ["wardrobe", 3072, 1728], ["portraits", 2048, 1536],
+  ...[0,1,2,3].map(color => ["livery-" + color, 1920, 3200]),
+]) {
+  const atlas = readFileSync(new URL("../web/lantern/" + name + ".webp", import.meta.url));
+  assert.equal(atlas.toString("ascii", 8, 16), "WEBPVP8X", name);
+  assert(atlas[20] & 16, name + " alpha");
+  assert.equal(atlas.readUIntLE(24, 3) + 1, w, name);
+  assert.equal(atlas.readUIntLE(27, 3) + 1, h, name);
+}
+
+// The lossless glove uses the VP8L bit layout. Both poses share a sheet.
+const glove = readFileSync(new URL("../web/lantern/gratuity.webp", import.meta.url));
+assert.equal(glove.toString("ascii", 8, 16), "WEBPVP8L");
+assert.equal(glove[20], 0x2f);
+const poses = glove.readUInt32LE(21);
+assert.equal((poses & 0x3fff) + 1, 1472);
+assert.equal(((poses >>> 14) & 0x3fff) + 1, 2176);
+assert(poses & (1 << 28));
+assert.equal(readFileSync(new URL("../web/lantern/tip.idx", import.meta.url)).length, 128*128);
+
+for (const nativeMarine of [true, false]) {
+  const played = new Set();
+  for (let direction = 0; direction < 8; direction++) {
+    const p = { x: 0, y: 0, ex: 0, ey: 50, enemyYaw: Math.PI - direction*Math.PI/4,
+      rivalFired: -1000, moving: false };
+    const side = Math.min(direction, 8-direction);
+    const idle = rivalPose(p, 120, false, nativeMarine);
+    const mirror = nativeMarine && side > 0 && side < 4 ? direction <= 3 : direction >= 5;
+    assert.deepEqual(idle, { side, firing: false, mirror, index: side });
+    played.add(idle.index);
+    p.moving = true;
+    assert.deepEqual(rivalPose(p, 120, true, nativeMarine), idle, "reduce motion");
+    for (let step = 0; step < 4; step++) {
+      const pose = rivalPose(p, step*120, false, nativeMarine);
+      assert.equal(pose.index, 5*(nativeMarine ? step : step+1)+side);
+      played.add(pose.index);
+    }
+    p.rivalFired = 10;
+    const aim = rivalPose(p, 159, false, nativeMarine);
+    played.add(aim.index);
+    assert(aim.firing && aim.index === 5*(nativeMarine ? 4 : 5)+side);
+    assert(!rivalPose(p, 160, false, nativeMarine).firing);
+  }
+  assert.equal(played.size, nativeMarine ? 25 : 30);
+}
+
+// Unfolded deck coordinates and the screen-space opening agree from
+// either side of the last stair. Looking downriver needs no second view.
+assert.equal(stairExit(0, 3550, 65, 0), null);
+assert.equal(stairExit(0, -3550, 41, 0), null);
+assert.deepEqual(stairExit(0, -3744, 41, Math.PI), stairExit(0, 3744, 81, Math.PI));
+for (const x of [-222, 0, 222]) {
+  for (const y of [3376, 3744, -3376, -3744]) {
+    for (let i = 0; i < 64; i++) {
+      const yaw = Math.PI*i/32;
+      const view = stairExit(x, y, 41, yaw);
+      assert.equal(!!view, Array.from({length: 449}, (_, j) => j-224-x)
+        .some(dx => {
+          const dy = 3168 - (y < 0 ? y+7488 : y);
+          const z = dx*Math.sin(yaw) + dy*Math.cos(yaw);
+          return Math.abs(dx*Math.cos(yaw) - dy*Math.sin(yaw)) < z;
+        }));
+      if (!view) continue;
+      assert(!/NaN|Infinity/.test(view.clip));
+      assert.equal(view.eye, y < 0 ? 81 : 41);
+    }
+  }
+}
+
+// The projected floor ellipse should tilt on each side of the lens, flatten
+// towards the horizon and preserve its integrated opacity under filtering.
+const center = footprint(320, 281, 160, 200, 8);
+const left = footprint(120, 281, 160, 200, 8);
+const right = footprint(520, 281, 160, 200, 8);
+assert.equal(center.b, 0);
+assert(left.b < 0 && left.b === -right.b);
+assert(left.a === right.a && left.d === right.d);
+assert(center.a > center.d && center.d > footprint(320, 200, 160, 200, 8).d);
+assert(footprint(320, 365, 80, 200, 8).a > center.a);
+assert.equal(footprint(320, 281, 0, 200, 8), undefined);
+assert(Math.abs(center.a * center.d * center.opacity -
+  256 * Math.hypot(81 / 320, 0.1)) < 1e-8);
+
+// Moving lights preserve flux and lean in the projected direction of
+// travel. A shot headed directly down the sight line has no screen streak.
+const pt = { x: 320, y: 200, depth: 160 };
+const still = bolt(pt, {}, 200, 0, 1, false);
+const move = { dx: 16, dy: 0, dz: 8 };
+const diagonal = bolt(pt, move, 200, 0, 1, false);
+assert(diagonal.a > still.a && diagonal.b < 0);
+assert.deepEqual(bolt(pt, move, 200, 0, 1, true), still);
+assert.deepEqual(bolt(pt, {dx:0, dy:16, dz:0}, 200, 0, 1, false), still);
+assert(Math.abs(diagonal.a*diagonal.d*diagonal.opacity -
+  still.a*still.d*still.opacity) < 1e-8);
+const plasma = { gun:7, x:3, y:4, z:41 };
+const last = { ticks:26, shots:1, rivalShots:2, projectiles:[plasma, plasma] };
+const next = { ticks:24, shots:1, rivalShots:3,
+  projectiles:[{ ...plasma, x:35, z:57 }, { ...plasma, y:20 }] };
+shotMotion(last,next);
+assert.deepEqual(next.projectiles[0], { ...plasma, x:35, z:57, ...move });
+assert.equal(next.projectiles[1].dy, undefined);
+const gap = { ...next, ticks:18, projectiles:[{ ...plasma }] };
+shotMotion(last,gap);
+assert.equal(gap.projectiles[0].dx, undefined);
+
+// At both ends of an arch, a panel just in front of the threshold must
+// disappear while its neighbour beyond the threshold remains visible.
+for (const gpu of [true, false]) for (const side of [1, -1]) {
+  for (const angle of [-.77, 0, .77]) {
+    const yaw = angle + (side > 0 ? 0 : Math.PI);
+    const matrix = new Float64Array(16);
+    clipDoor(matrix, side * 2, yaw, 60, gpu);
+    for (const x of [-.4, 0, .4]) for (const step of [-.01, .01]) {
+      const north = side * (2 + step);
+      const u = Math.cos(yaw) * x - Math.sin(yaw) * north;
+      const w = Math.sin(yaw) * x + Math.cos(yaw) * north;
+      const depth = (matrix[2] * u - matrix[10] * w + matrix[14]) / w;
+      assert.equal(depth >= (gpu ? 0 : -1) && depth <= 1, step > 0);
+    }
+  }
+}
+
+const directory = new URL("../web/lantern/", import.meta.url);
+
+// The live pass shares the exact probe centres with the Blood baker.
+// Each colour channel has a maximum quantization error of half a step.
+const packed = readFileSync(new URL("bounce.bin", directory));
+const binary = packed.buffer.slice(packed.byteOffset, packed.byteOffset + packed.byteLength);
+const fields = readLights(binary);
+assert.throws(() => readLights(binary.slice(0, -1)));
+assert.throws(() => readLights(binary.slice(4)), /HCL1/);
+for (const index of [4, 5, 7]) {
+  const broken = binary.slice(0);
+  new DataView(broken).setUint16(index, 0, true);
+  assert.throws(() => readLights(broken), /Invalid light field/);
+}
+const source = JSON.parse(readFileSync(new URL("../doom/lantern/irradiance.json", import.meta.url)));
+assert.equal(fields.size, Object.keys(source).length);
+for (const [name, probes] of Object.entries(source)) {
+  const { samples } = fields.get(name);
+  assert.equal(samples.length, 21 * probes.length);
+  for (const [i, row] of probes.entries()) {
+    for (const [k, value] of row.flat().entries()) {
+      assert(Math.abs(samples[21*i+k] - value) <= (k < 3 ? 0 : .002501), name);
+    }
+  }
+}
+{
+  const warm = Array(18).fill(.9), cool = Array(18).fill(.5);
+  const field = { radius: 4, samples: [0,41,-2,...warm, 0,41,2,...cool] };
+  const cube = new Float32Array(18);
+  assert(ambient(field,0,41,0,cube).every(v => Math.abs(v-.7) < 1e-6));
+  assert(ambient(field,0,41,20,cube).every(v => v === .5));
+  const ink = new Uint32Array(640).fill(0xff908070);
+  const mask = new Uint8Array(640).fill(253);
+  mask[88] = 2; mask[89] = 5; mask[90] = 1;
+  const copy = ink.slice();
+  lightActors(copy, ink, mask, 4, null, "lantern", 0,3500,80,0);
+  assert.equal(copy[0], ink[0]);
+  assert.equal(copy[90], 0);
+  lightActors(copy, ink, mask, 4, fields, "lantern", 0,3500,80,0);
+  assert.equal(copy[88], 0);
+  assert.equal(copy[89], ink[89]);
+  assert.equal(copy[90], 0);
+  assert.equal(copy[639], copy[0]);
+  assert.notEqual(copy[0], ink[0]);
+  const local = ink.slice();
+  lightActors(local, local, mask, 4, fields, "gilt-stair", 0,-244,40,0);
+  assert.deepEqual(copy, local);
+
+  // The WASM mask is aligned, but a subview can start anywhere. Compare
+  // both paths and exercise the skip over transparent groups in place.
+  const unaligned = new Uint8Array(641).subarray(1);
+  mask.fill(0, 12, 613);
+  unaligned.set(mask);
+  local.set(ink);
+  lightActors(copy, ink, unaligned, 4, fields, "gilt-stair", 0,-244,40,0);
+  lightActors(local, local, mask, 4, fields, "gilt-stair", 0,-244,40,0);
+  assert.equal(copy[16], 0);
+  assert.deepEqual(copy, local);
+
+  // A costume only replaces pixels on this side of a wall. Check both
+  // source layouts, the edges of a group and a partial last group.
+  for (const n of [639, 640]) for (const lighting of [null, fields]) {
+    for (const tags of [mask, unaligned]) {
+      const owners = new Uint8Array(n);
+      owners[0] = 2;
+      owners[15] = owners[16] = 1;
+      owners[613] = 3;
+      owners[n-1] = 64;
+      const source = ink.slice(0, n);
+      const expected = source.slice();
+      lightActors(expected, source, tags.subarray(0, n), 4, lighting, "gilt-stair", 0,-244,40,0);
+      for (let i = 0; i < n; ++i) if (owners[i]) expected[i] = 0;
+      for (const buffer of [source.slice(), source]) {
+        const visible = new Uint8Array(65);
+        lightActors(buffer, source, tags.subarray(0, n), 4, lighting, "gilt-stair", 0,-244,40,0,
+          { owners, visible });
+        assert.deepEqual(buffer, expected);
+        assert.deepEqual(Array.from(visible.keys()).filter(i => visible[i]), [2, 3, 64]);
+      }
+    }
+  }
+  local.set(ink);
+  lightActors(local, local, new Uint8Array(640), 3, fields, "gilt-stair", 0,-244,40,0);
+  assert(local.every(x => x === 0));
+}
+{
+  assert.equal(exposure(null), undefined);
+  for (const key of ["boiler-ring", "moonwake-ring", "bonded-freight", "dead-letter-quay"]) {
+    const field = fields.get(key);
+    const dim = exposure(field, 0, 0, 25, 0);
+    const fired = exposure(field, 0, 0, 25, 0, .6);
+    assert.equal(dim.length, 6);
+    assert(dim.every(v => Number.isInteger(v) && v > 0 && v <= 96), key);
+    assert(dim.every((v, c) => c < 3 ? fired[c] > v : fired[c] === v), key);
+  }
+  // A red light to the west and blue to the north. A billboard faces
+  // the camera, so west should light it when the camera looks east.
+  const field = { radius: 1, samples: [0,0,0, 0,0,0, 1,0,0, 0,0,0, 0,0,0, 0,0,0, 0,0,1] };
+  const west = exposure(field, 0, 0, 0, Math.PI/2);
+  const north = exposure(field, 0, 0, 0, Math.PI);
+  assert(west[0] > west[2]);
+  assert(north[2] > north[0]);
+}
+const wad = readFileSync(new URL("../web/maps/hellcasino.wad", import.meta.url));
+const deck = decodeDeck(wad.buffer.slice(wad.byteOffset, wad.byteOffset + wad.byteLength));
+const { left: west, bottom, width, height, step } = deck.nav;
+assert(tiles.length < 128);
+assert.equal(step, bay);
+assert(west >= westEdge * bay && west + width * step <= eastEdge * bay);
+assert(bottom >= southEdge * bay && bottom + height * step <= (aisles.length + southEdge) * bay);
+const floors = new Map();
+const origins = new Map();
+// Match the committed floor splats to the playable cells of the native BSP.
+// A ceiling, a wall or a tile manifest entry alone cannot satisfy this test.
+for (let i = 0; i < width * height; ++i) {
+  const x = west + (i % width + .5) * step;
+  const y = bottom + (Math.floor(i / width) + .5) * step;
+  if (deck.nav.canWalk(x, y, 0)) {
+    const row = aisles[Math.floor(y / bay) - southEdge];
+    const col = Math.floor(x / bay);
+    assert(row.some((a, j) => j % 2 === 0 && a <= col && col < row[j+1]), "Missing open sector");
+    floors.set(i, deck.sectorAt(x / deck.units, -y / deck.units).floorHeight);
+  }
+}
+const walkable = floors.size;
+assert(walkable > 0);
+const files = new Map([
+  "gilt-stair", "moon-deck", "crown-keep", "winter-garden", "signal-yard",
+  "boiler-ring", "moonwake-ring", "bonded-freight", "dead-letter-quay",
+].map(key => [key, null]));
+for (const [x, y, count] of tiles) {
+  const name = "deck/" + x + "_" + y;
+  assert(!files.has(name), name);
+  assert(count > 0);
+  files.set(name, count);
+  origins.set(name, [x * size, y * size]);
+  assert.equal(neighborhood(x * size, y * size, 0)[0].count, count);
+}
+for (const prefix of ["", "deck/"]) {
+  const local = readdirSync(new URL(prefix, directory)).filter(name => name.endsWith(".spz"));
+  for (const name of local) assert(files.has(prefix + name.slice(0, -4)), "Stale cloud " + name);
+}
+let total = 0, bytes = 0, fourthOrder = 0;
+for (const [name, expected] of files) {
+  const packed = readFileSync(new URL(name + ".spz", directory));
+  const data = gunzipSync(packed);
+  const count = data.readUInt32LE(8);
+  assert.equal(data.toString("ascii", 0, 4), "NGSP", name);
+  assert.equal(data.readUInt32LE(4), 3);
+  assert.deepEqual([...data.subarray(12, 16)], [4, 12, 1, 0]);
+  assert.equal(data.length, 16 + 92 * count, name);
+  if (expected != null) assert.equal(count, expected, name);
+  const origin = origins.get(name);
+  let glossy = 0;
+  for (let i = 0; i < count; ++i) {
+    const pos = 16 + 9 * i;
+    if (expected != null) {
+      // Twelve fractional bits and 64 map units per SPZ unit.
+      const east = data.readIntLE(pos, 3) / 64, south = data.readIntLE(pos + 6, 3) / 64;
+      assert(Math.abs(east) <= size / 2 && Math.abs(south) <= size / 2);
+      const col = Math.floor((origin[0] + east - west) / step);
+      const row = Math.floor((origin[1] - south - bottom) / step);
+      const cell = row * width + col;
+      if (col >= 0 && col < width && floors.has(cell) && data[16 + 9 * count + i] > 0 &&
+          Math.abs(data.readIntLE(pos + 3, 3) / 64 - floors.get(cell)) <= 2)
+        floors.delete(cell);
+    }
+    const q = data.readUInt32LE(16 + 16 * count + 4 * i);
+    let length = 0, largest = 0;
+    for (const shift of [0, 10, 20]) {
+      const component = ((q >>> shift) & 511) / (511 * Math.SQRT2);
+      length += component ** 2;
+      largest = Math.max(largest, component);
+    }
+    assert(1 - length + .004 >= largest ** 2, "Invalid rotation in " + name);
+    const order4 = 16 + count * 20 + 72 * i + 45;
+    for (let j = order4; j < order4 + 27; ++j) {
+      if (data[j] !== 128) {
+        glossy++;
+        break;
+      }
+    }
+  }
+  assert(glossy, "No fourth-order coefficients in " + name);
+  fourthOrder += glossy;
+  total += count;
+  bytes += packed.length;
+}
+
+assert.equal(floors.size, 0, "Deck cells without a floor splat at the BSP height");
+const boarding = sight(0, -165, 0);
+const lookingAcross = sight(0, -165, Math.PI / 2);
+const forwardStair = tiles.findIndex(([x,y]) => x === 0 && y === 4);
+const aftStair = tiles.findIndex(([x,y]) => x === 0 && y === -4);
+assert.equal(boarding[forwardStair], 1, "Open north sightline must reach the stair");
+assert.equal(boarding[aftStair], 0);
+assert.equal(lookingAcross[forwardStair], 0);
+assert(!sight(0, 10000, 0).some(Boolean));
+assert(!inView({x:0, y:-1800}, 0, 0, 0));
+assert(inView({x:0, y:-1800}, 0, 0, Math.PI));
+// If a corner of the tile is inside the frustum, it must survive culling.
+for (let i = 0; i < 120; ++i) {
+  const a = i * Math.PI / 60;
+  for (const t of neighborhood(85, -123, 1400)) {
+    for (const u of [-.5,.5]) for (const v of [-.5,.5]) {
+      const dx = t.x + size * u - 85, dy = t.y + size * v + 123;
+      const forward = dx * Math.sin(a) + dy * Math.cos(a);
+      const sideways = dx * Math.cos(a) - dy * Math.sin(a);
+      if (Math.abs(sideways) <= forward) assert(inView(t, 85, -123, a));
+    }
+  }
+}
+// Complete two in-flight loads after a teleport and another after disposal.
+// Neither the obsolete meshes nor the old room can be attached to the scene.
+const turn = () => new Promise(resolve => setImmediate(resolve));
+const live = new Set(), waiting = [], allocated = new Set();
+const scene = {
+  add(mesh) { assert(!live.has(mesh)); live.add(mesh); },
+  remove(mesh) { assert(live.delete(mesh)); },
+};
+function open(key) {
+  const mesh = {
+    numSplats: files.get(key),
+    splats: { getNumSh: () => 4 },
+    initialized: new Promise(resolve => waiting.push(resolve)),
+    position: { set(x, h, z) {
+      assert.equal(key, "deck/" + (x * 64 / size) + "_" + (-z * 64 / size));
+      assert.equal(h, 0);
+    } },
+    dispose() { assert(!live.has(mesh)); assert(allocated.delete(mesh)); },
+  };
+  allocated.add(mesh);
+  return mesh;
+}
+const stream = promenade(scene, open, () => {}, false);
+const loaded = stream.prime(0, 0);
+waiting.shift()();
+await loaded;
+assert.equal(live.size, 1);
+assert(stream.ready());
+stream.update(0, 0);
+assert.equal(waiting.length, 2);
+assert(!stream.complete(), "the camera is ready while adjacent tiles are still loading");
+stream.update(0, 3500);
+assert.equal(live.size, 0);
+assert(!stream.ready());
+for (const finish of waiting.splice(0)) finish();
+await turn();
+assert.equal(live.size, 0);
+while (waiting.length) {
+  assert(waiting.length <= 2);
+  waiting.shift()();
+  await turn();
+}
+const around = neighborhood(0, 3500, 870);
+assert(stream.ready());
+assert(stream.complete());
+assert.equal(stream.meshes().length, around.filter(t => inView(t, 0, 3500, 0)).length);
+stream.update(0, 3500, Math.PI);
+while (waiting.length) {
+  waiting.shift()();
+  await turn();
+}
+const south = neighborhood(0, 3500, 870, sight(0, 3500, Math.PI));
+assert(south.some(t => t.key === "0_0"));
+assert.equal(stream.meshes().length, south.filter(t => inView(t, 0, 3500, Math.PI)).length);
+assert(stream.complete());
+stream.update(0, 3500, 0);
+assert.equal(waiting.length, 0, "The reverse view should stay resident");
+stream.update(0, 0);
+stream.dispose();
+for (const finish of waiting.splice(0)) finish();
+await turn();
+assert.equal(allocated.size, 0);
+assert.equal(waiting.length, 0);
+// Repeatedly look past either side of the register. The extra tiles
+// disappear from the draw list, then return without a fresh download.
+const visits = new Map();
+const glances = promenade(scene, key => {
+  visits.set(key, 1 + (visits.get(key) || 0));
+  const mesh = open(key);
+  waiting.pop()();
+  return mesh;
+}, () => {}, false);
+await glances.prime(0, -165);
+for (const yaw of [0, .55, 0, .55, 0]) {
+  glances.update(0, -165, yaw);
+  await turn();
+  assert(glances.complete());
+  const plan = neighborhood(0, -165, 870, sight(0, -165, yaw)).filter(t => inView(t, 0, -165, yaw));
+  assert.equal(glances.meshes().length, plan.length);
+}
+assert(Math.max(...visits.values()) === 1);
+glances.dispose();
+assert.equal(allocated.size, 0);
+// Reject an invalid LOD as well as a failed transfer. Do not continuously
+// reload the same tile. Walking away and back should retry it once.
+let requests = 0;
+const warnings = [];
+const warn = console.warn;
+const interrupted = promenade(scene, key => {
+  const mesh = open(key);
+  if (key === "deck/0_0") {
+    if (++requests === 1) mesh.initialized = Promise.reject(Error("transfer failed"));
+    if (requests === 2) mesh.splats.getNumSh = () => 0;
+  }
+  waiting.pop()();
+  return mesh;
+}, () => {}, true);
+try {
+  console.warn = (...args) => warnings.push(args);
+  await interrupted.prime(0, 0);
+  assert(!interrupted.ready());
+  assert(!interrupted.complete());
+  for (let i = 1; i <= 2; i++) {
+    interrupted.update(60, 0);
+    await turn();
+    assert.equal(requests, i);
+    assert(!interrupted.ready());
+    interrupted.update(0, 3500);
+    await turn();
+    assert(interrupted.ready());
+    interrupted.update(0, 0);
+    await turn();
+  }
+  assert(interrupted.ready());
+  assert.equal(requests, 3);
+  assert.equal(warnings.length, 2);
+} finally {
+  console.warn = warn;
+  interrupted.dispose();
+}
+assert.equal(allocated.size, 0);
+console.log({ clouds: files.size, total, fourthOrder, bytes, walkable });

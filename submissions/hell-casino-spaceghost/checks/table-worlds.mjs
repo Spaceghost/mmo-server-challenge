@@ -1,5 +1,6 @@
 // Walk the real floor, buy a hand at each table, stand up and return across the open floor.
 import assert from "node:assert/strict";
+import { boardPacket, graphicsArgs } from "./graphics.mjs";
 import { mkdir } from "node:fs/promises";
 const { chromium } = await import(
   process.env.PLAYWRIGHT_MODULE || "playwright-core"
@@ -7,24 +8,10 @@ const { chromium } = await import(
 const [base, mode = "webgl2", photos] = process.argv.slice(2);
 if (!base || !["classic", "webgl2", "webgpu"].includes(mode))
   throw Error("Supply a game URL, renderer and optional screenshot directory");
-const flags =
-  mode === "webgpu"
-    ? [
-        "--enable-unsafe-webgpu",
-        "--use-angle=swiftshader",
-        "--use-vulkan=swiftshader",
-        "--enable-features=Vulkan",
-      ]
-    : ["--disable-webgpu"];
 const browser = await chromium.launch({
   executablePath: process.env.CHROME_BIN,
   headless: true,
-  args: [
-    "--no-proxy-server",
-    "--enable-unsafe-swiftshader",
-    "--disable-gpu-watchdog",
-    ...flags,
-  ],
+  args: graphicsArgs(mode),
 });
 const page = await browser.newPage({ viewport: { width: 1040, height: 650 } });
 const sockets = [],
@@ -41,23 +28,50 @@ await page.addInitScript(() => {
       y: -pos.z * 50,
       salon: detail.room.key,
       layer: detail.layer,
+      guided: detail.guided,
     };
   });
 });
+// Schedule keyup from the press, without waiting for Chromium to finish a
+// frame and acknowledge keydown. The authoritative clock keeps running.
+async function stride(key, ms) {
+  const down = page.keyboard.down(key);
+  await new Promise(resolve => setTimeout(resolve, ms));
+  await Promise.all([down, page.keyboard.up(key)]);
+}
 async function cross(key, predicate, arg) {
-  await page.keyboard.down(key);
-  try {
-    await page.waitForFunction(predicate, arg, { polling: 20, timeout: 7000 });
-  } finally {
-    await page.keyboard.up(key);
+  for (let i = 0; i < 16; i++) {
+    await stride(key, 95);
+    await page.waitForTimeout(150);
+    if (await page.evaluate(predicate, arg)) return;
   }
+  assert.fail("did not cross the threshold with " + key);
+}
+// Release before waiting for a response. A single step on the outer deck
+// covers 94 map units. Waiting for the GPU and a round trip with the key
+// held can walk straight through the far side of the pavilion.
+async function sidestep(sign, tickMs) {
+  const [start, east] = await page.evaluate(() =>
+    [window.tablePose.x, Math.cos(window.tableYaw || 0) > 0 ? 1 : -1],
+  );
+  // A press and release can land in the same server tick. Also let any
+  // second step arrive before choosing the origin of the return walk.
+  const key = sign === east ? "d" : "a";
+  for (let i = 0; i < 4; i++) {
+    await stride(key, tickMs + 4);
+    await page.waitForTimeout(250);
+    const x = await page.evaluate(() => window.tablePose.x);
+    if (sign * (x - start) > 12) return;
+    assert(Math.abs(x - start) <= 12, "sidestep moved in the wrong direction");
+  }
+  assert.fail("no movement from lateral input");
 }
 async function painted() {
   if (mode === "classic") return;
   const colors = await page.waitForFunction(
     () => {
       const glass = document.querySelector(".lantern-glass:not([hidden])");
-      if (!glass || !document.body.classList.contains("splat-table"))
+      if (glass?.dataset.degree !== "4" || !document.body.classList.contains("splat-table"))
         return false;
       const ctx = new OffscreenCanvas(32, 20).getContext("2d");
       ctx.drawImage(glass, 0, 0, 32, 20);
@@ -86,12 +100,17 @@ async function photograph(name) {
 try {
   const url = new URL(base);
   if (mode === "classic") url.searchParams.set("renderer", "classic");
-  await page.goto(url.href);
-  await page.locator("#boardPacket").click();
+  await boardPacket(page, url.href);
   await page.waitForFunction(
     () => !document.querySelector("#voyage").hidden && Number(document.querySelector("#scene").dataset.frames) > 0 &&
       window.tablePose && !document.querySelector("#pop").disabled,
   );
+  // Wait for the cold renderer to finish before holding a movement key.
+  // The server keeps walking even while the browser compiles shaders.
+  if (mode !== "classic") {
+    await page.locator('.deck-glass[data-ready="true"][data-degree="4"]:not([hidden])')
+      .waitFor({ timeout: 60000 });
+  }
   if (photos) await mkdir(photos, { recursive: true });
   const start = await page.evaluate(() => window.tablePose);
   // The spawn faces north between the poker tables. Walk sideways through
@@ -102,6 +121,11 @@ try {
     await painted();
     await cross("d", () => !document.querySelector("#scene").dataset.tableWorld);
   }
+  // The optional presence gateway steps every 100 ms, the stock bridge
+  // every 50 ms. A 46 ms tap can miss every tick on the slower clock.
+  const tickMs = await page.evaluate(async () =>
+    (await import("/lobby.js")).separate ? 100 : 50,
+  );
   const rooms = [
     ["Hold’em Keep", "crown-keep"],
     ["Five-Card Front", "signal-yard"],
@@ -115,13 +139,20 @@ try {
     await page.locator('#scene[data-table-world="' + key + '"]').waitFor();
     await page.locator("#sit:visible").waitFor();
     await painted();
-    const entrance = await page.evaluate(() => window.tablePose);
-    await cross("d", (x) => window.tablePose.x > x + 12, entrance.x);
+    await page.waitForFunction(() => !window.tablePose.guided);
+    // Arrival can put the chair on either side. Take the first step
+    // towards its centre so even a two-tick press fits on the floor.
+    const direction = await page.evaluate(async key => {
+      const { tableRooms } = await import("/table-rooms.js");
+      return window.tablePose.x <= tableRooms.find(room => room.key === key).x ? 1 : -1;
+    }, key);
+    await sidestep(direction, tickMs);
     assert.equal(
       await page.locator("#scene").getAttribute("data-table-world"),
       key,
     );
-    await cross("a", (x) => window.tablePose.x <= x + 6, entrance.x);
+    await sidestep(-direction, tickMs);
+    assert.equal(await page.locator("#scene").getAttribute("data-table-world"), key);
     if (await page.locator("#walkChair").isVisible())
       await page.locator("#walkChair").click();
     await page.locator("#sit:visible").waitFor();

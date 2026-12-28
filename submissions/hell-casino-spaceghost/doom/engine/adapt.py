@@ -12,16 +12,49 @@ replace('r_main.c','    R_DrawMasked ();', '''    extern void casino_mask(int);
     R_DrawMasked ();
     casino_mask(1);''')
 replace('r_things.c','if (!viewangleoffset)', 'extern int casino_seated(void);\n    if (!viewangleoffset && !casino_seated())')
-replace('r_things.c','void R_DrawMaskedColumn (column_t* column)', '''static int casino_peer_column;
+replace('r_things.c','void R_DrawMaskedColumn (column_t* column)', '''static int casino_peer_column, casino_remaining;
 extern void casino_column(int,int,int,int);
 void R_DrawMaskedColumn (column_t* column)''')
 replace('r_things.c','    colfunc ();', '    casino_column(dc_x,dc_yl,dc_yh,casino_peer_column);\n            colfunc ();')
 replace('r_things.c','vis->mobjflags = thing->flags;', '''vis->mobjflags = thing->flags;
     extern int casino_table_actor(const mobj_t *);
     if (casino_table_actor(thing)) vis->mobjflags |= 0x20000000;
-    if (thing->type == MT_PLAYER && !thing->player) vis->mobjflags |= 0x40000000;''')
+    if (thing->type == MT_PLAYER && !thing->player) {
+        vis->mobjflags |= 0x40000000;
+        // PLAYA is shared by the idle and first walking pose.
+        if (thing->state >= &states[S_PLAY_RUN1] && thing->state <= &states[S_PLAY_RUN4])
+            vis->mobjflags |= 0x10000000;
+    }''')
+# Negative patch numbers identify the spinning, minted tip. Keep Doom's
+# regular sprite placement, sorting and clipped column extents.
+replace('r_things.c', '    vis->patch = lump;\n    \n    // get light level',
+        '''    extern int casino_tip_patch(const mobj_t *,int);
+    vis->patch = thing->type == MT_PUFF ? casino_tip_patch(thing, lump) : lump;
+    // get light level''')
 replace('r_things.c','    patch = W_CacheLumpNum (vis->patch+firstspritelump, PU_CACHE);','''    casino_peer_column = (vis->mobjflags >> 29) & 3;
+    // Recover view depth from Doom's 16.16 scale. The upper five mask
+    // bits encode round(31*d/(d+256)). Reserve 31 for the held chip.
+    if (vis->scale > 0) {
+        const int unit = centerx * (FRACUNIT / 256);
+        const int denom = unit + vis->scale;
+        int depth = (31 * unit + denom / 2) / denom;
+        if (depth < 1) depth = 1;
+        if (depth > 30) depth = 30;
+        casino_peer_column |= depth << 2;
+    }
+    if (vis->patch < 0) {
+        extern void casino_draw_tip(const vissprite_t *,int,const short *,const short *,int);
+        casino_draw_tip(vis, centeryfrac, mceilingclip, mfloorclip, casino_peer_column);
+        casino_peer_column = 0;
+        return;
+    }
+    extern int casino_costume(const vissprite_t *,int,int,int,const short *,const short *);
+    casino_peer_column |= casino_costume(vis, vis->patch+firstspritelump, casino_remaining,
+                                         centeryfrac, mceilingclip, mfloorclip) << 8;
     patch = W_CacheLumpNum (vis->patch+firstspritelump, PU_CACHE);''')
+replace('r_things.c','    R_SortVisSprites ();','''    R_SortVisSprites ();
+    casino_remaining = vissprite_p - vissprites;''')
+replace('r_things.c','    R_DrawSprite (spr);','    R_DrawSprite (spr); --casino_remaining;')
 replace('r_things.c','    colfunc = basecolfunc;\n}', '    colfunc = basecolfunc;\n    casino_peer_column = 0;\n}')
 replace('r_main.c','    R_ClearPlanes ();','    extern void casino_begin_view(void);\n    casino_begin_view();\n    R_ClearPlanes ();')
 replace('r_plane.c','    colfunc ();','    extern void casino_column(int,int,int,int);\n                    casino_column(dc_x,dc_yl,dc_yh,-1);\n                    colfunc ();')
@@ -72,7 +105,37 @@ replace('r_main.c','    R_SetupFrame (player);', """    R_SetupFrame (player);
 # The virtual camera can look through the back of an entry sprite. Negative
 # view modes hide only that Doom thing type, leaving passengers and staff in view.
 replace('r_things.c', '    for (thing = sec->thinglist', """    extern int casino_private_view(void);
+    extern int casino_draw_fixture(int);
     int view = casino_private_view();
     if (view > 0) return;
     for (thing = sec->thinglist""")
-replace('r_things.c', 'R_ProjectSprite (thing);', 'if (!view || thing->spawnpoint.type != -view) R_ProjectSprite (thing);')
+replace('r_things.c', 'R_ProjectSprite (thing);', '''if ((!view || thing->spawnpoint.type != -view) &&
+            casino_draw_fixture(thing->spawnpoint.type)) R_ProjectSprite (thing);''')
+
+# Sector traversal appends one sprite at a time. Doom stores list pointers
+# only after projection is complete, so this vector may grow during a view.
+replace('r_things.h', 'vissprites[MAXVISSPRITES]', '*vissprites')
+replace('r_things.c', 'vissprites[MAXVISSPRITES];', '*vissprites;\nstatic size_t sprite_capacity;')
+replace('r_things.c', '    vissprite_p = vissprites;', '''    if (!vissprites) {
+        sprite_capacity = MAXVISSPRITES;
+        vissprites = malloc(sprite_capacity * sizeof(*vissprites));
+        if (!vissprites) I_Error("Cannot allocate sprite buffer");
+    }
+    vissprite_p = vissprites;''')
+replace('r_things.c', '''    if (vissprite_p == &vissprites[MAXVISSPRITES])
+\treturn &overflowsprite;''', '''    if (vissprite_p == vissprites + sprite_capacity) {
+        vissprite_t *buffer = realloc(vissprites, 2 * sprite_capacity * sizeof(*buffer));
+        if (!buffer) I_Error("Cannot grow sprite buffer");
+        vissprites = buffer;
+        vissprite_p = buffer + sprite_capacity;
+        sprite_capacity *= 2;
+    }''')
+p = Path('r_things.c')
+text = p.read_text()
+start = text.index('void R_SortVisSprites (void)\n{')
+end = text.index('\n}', start) + 2
+replace(p, text[start:end], '''#include "crowd.h"
+void R_SortVisSprites (void)
+{
+    casino_sort_sprites(vissprites, vissprite_p - vissprites, &vsprsortedhead);
+}''')

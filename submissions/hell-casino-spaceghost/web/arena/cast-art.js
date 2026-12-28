@@ -1,3 +1,28 @@
+import { drawTile } from "./relight.js";
+
+// Keep native sheets available immediately. A missing, still loading or stale
+// high-resolution atlas must never turn the opponent or a weapon invisible.
+const plates = new Map();
+const dimensions = {
+  marshal: [2560, 3072],
+  diver: [2560, 3072],
+  packet: [2048, 1536],
+  salvage: [3072, 1536],
+  mobs: [1280, 1920],
+};
+export function plate(name) {
+  if (!plates.has(name)) {
+    const [width, height] = dimensions[name];
+    const image = new Image();
+    image.src = new URL("../lantern/" + name + ".webp", import.meta.url);
+    plates.set(name, null);
+    image.decode().then(() => {
+      if (image.naturalWidth === width && image.naturalHeight === height) plates.set(name, image);
+    }).catch(() => {}); // Keep the native sheet.
+  }
+  return plates.get(name);
+}
+
 let house;
 const local = [null, null];
 export function warmMobs() {
@@ -31,13 +56,14 @@ function drownedArt(sheet) {
   c.putImageData(pixels,0,0);drownedSheets.set(sheet,image);
   return image;
 }
-export function mobTile(ctx, kind, frame, x, y, size, drowned=false) {
+export function mobTile(ctx, kind, frame, x, y, size, drowned=false, levels, glass=false) {
   warmMobs();
   const pack = local[Math.floor(kind / 3)],
     custom = pack?.rows[kind % 3],
-    sheet = custom ? pack.sheet : house;
+    painted = !custom && glass && plate("mobs"),
+    sheet = custom ? pack.sheet : painted || house;
   if (!custom && (!sheet.complete || !sheet.naturalWidth)) return;
   const row = custom ? kind % 3 : kind;
-  ctx.imageSmoothingEnabled = kind >= 3 && !custom;
-  ctx.drawImage(drowned ? drownedArt(sheet) : sheet, frame * 160, row * 160, 160, 160, x - size / 2, y - size, size, size);
+  ctx.imageSmoothingEnabled = !!painted || (kind >= 3 && !custom);
+  drawTile(ctx, drowned ? drownedArt(sheet) : sheet, frame, row, painted ? 320 : 160, x - size / 2, y - size, size, levels);
 }

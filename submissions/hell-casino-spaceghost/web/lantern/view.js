@@ -1,8 +1,16 @@
 // Compile shaders and sort splats off the socket and input thread when available.
 function initialPose(place) {
   const stairs = place === "lantern";
-  return [0, stairs ? 3540 : place.endsWith("-ring") ? -82 : -205, stairs ? 65 : 43, 0,
+  const deck = place === "promenade";
+  return [0, deck ? -165 : stairs ? 3540 : place.endsWith("-ring") ? -82 : -205,
+    deck ? 41 : stairs ? 65 : 43, 0,
     innerWidth, innerHeight, devicePixelRatio || 1];
+}
+
+function stats(canvas, { splats, degree, ready }) {
+  if (canvas.dataset.splats !== String(splats)) canvas.dataset.splats = String(splats);
+  if (canvas.dataset.degree !== String(degree)) canvas.dataset.degree = String(degree);
+  if (canvas.dataset.ready !== String(ready)) canvas.dataset.ready = String(ready);
 }
 
 async function offscreen(canvas, gpu, lost, place) {
@@ -38,6 +46,7 @@ async function offscreen(canvas, gpu, lost, place) {
   }
   worker.onerror = (e) => fatal(Error(e.message || "Renderer worker failed"));
   worker.onmessage = ({ data }) => {
+    if (data.stats) stats(canvas, data.stats);
     if (data.backend) {
       resolveSelection(data.backend);
       resolveSelection = rejectSelection = null;
@@ -70,12 +79,15 @@ export async function openLantern(lost, place = "lantern") {
     for (const gpu of nativeGPU ? [true, false] : [false]) {
       const canvas = document.createElement("canvas");
       canvas.setAttribute("aria-hidden", "true");
-      canvas.className = "lantern-glass";
+      canvas.className = place === "promenade" ? "deck-glass" : "lantern-glass";
       try {
         if (inWorker) return await offscreen(canvas, gpu, lost, place);
         const { landing } = await import("./paint.js");
         const view = await landing(canvas, gpu, lost);
-        const select = (key) => view.select(key, initialPose(key));
+        async function select(key) {
+          await view.select(key, initialPose(key));
+          stats(canvas, view.stats());
+        }
         try {
           await select(place);
         } catch (error) {
@@ -83,7 +95,11 @@ export async function openLantern(lost, place = "lantern") {
           throw error;
         }
         return {
-          canvas, backend: view.backend, draw: view.draw, select,
+          canvas, backend: view.backend, select,
+          draw(...pose) {
+            view.draw(...pose);
+            if (place === "promenade") stats(canvas, view.stats());
+          },
           dispose() { view.dispose(); canvas.remove(); },
         };
       } catch (error) {

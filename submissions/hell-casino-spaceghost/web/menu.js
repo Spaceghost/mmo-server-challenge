@@ -1,4 +1,5 @@
 import { soundEnabled } from "./saloon-sound.js";
+import { startDeck, cancelDeck } from "./lantern/boarding.js";
 
 const $ = (id) => document.getElementById(id);
 const title = $("titleScreen"),
@@ -40,8 +41,12 @@ function rememberView(view) {
     sessionStorage.setItem("hellcasino-view", view);
   } catch {}
 }
-function resetIdle() {
+function clearIdle() {
   clearTimeout(idleTimer);
+  idleTimer = null;
+}
+function resetIdle() {
+  clearIdle();
   if (
     !title.hidden &&
     page === "main" &&
@@ -52,14 +57,23 @@ function resetIdle() {
     !reel.paused
   ) {
     idleTimer = setTimeout(() => {
-      if (document.hasFocus()) openPage("demo");
+      idleTimer = null;
+      if (document.hasFocus() && !reel.paused && !reel.error) openPage("demo");
     }, 20000);
   }
 }
 function syncReel() {
-  if (title.hidden || document.hidden || (page !== "demo" && !motion.checked)) {
+  if (loading || title.hidden || document.hidden || (page !== "demo" && !motion.checked)) {
     reel.pause();
-    clearTimeout(idleTimer);
+    clearIdle();
+    // Give the first deck tiles priority over the rest of the tour. A
+    // paused video can otherwise keep downloading while the game loads.
+    if (loadedReel && (loading || title.hidden)) {
+      for (const source of reel.querySelectorAll("source"))
+        source.removeAttribute("src");
+      reel.load();
+      loadedReel = false;
+    }
     return;
   }
   if (!loadedReel) {
@@ -130,27 +144,51 @@ function openTitle() {
   rememberView("menu");
   openPage("main", board);
 }
+// The title and film only use style.css. Move each other sheet into the
+// head once, alongside engine startup, before revealing the game controls.
+function dressDeck() {
+  const sheets = $("deckStyles").content.querySelectorAll("link");
+  return Promise.all(Array.from(sheets, sheet => new Promise((resolve, reject) => {
+    sheet.onload = resolve;
+    sheet.onerror = () => {
+      // Keep cascade order on retry, even when the later sheets loaded first.
+      const retry = sheet.cloneNode();
+      retry.onload = resolve;
+      retry.onerror = () => reject(new Error("Could not load " + retry.href));
+      sheet.replaceWith(retry);
+    };
+    document.head.append(sheet);
+  })));
+}
 async function embark() {
   if (loading) return;
   loading = true;
-  clearTimeout(idleTimer);
+  syncReel();
   for (const button of pages.main.querySelectorAll("button"))
     button.disabled = true;
   $("boardingNote").textContent = playing ? "" : "Opening the gangway…";
   try {
-    const game = await import("./game.js");
-    await game.enterPacket();
-    playing = true;
+    if (!playing) {
+      startDeck();
+      const [game, world, doom] = await Promise.all([
+        import("./game.js"),
+        import("./world.js"),
+        import("./doom/resources.js").then(m => m.loadDoom()),
+        dressDeck(),
+      ]);
+      await game.enterPacket(world.createWorld, doom);
+      playing = true;
+    }
     board.querySelector(".menuPatch").className = "menuPatch resume";
     board.querySelector(".sr").textContent = "Resume Game";
     board.dataset.key = "r";
     $("menuGuide").dataset.key = "t";
     title.hidden = true;
     voyage.hidden = false;
-    syncReel();
     rememberView("promenade");
     $("scene").focus({ preventScroll: true });
   } catch (error) {
+    cancelDeck();
     reloadToBoard = true;
     rememberView("menu");
     $("boardingNote").textContent =
@@ -158,6 +196,7 @@ async function embark() {
     console.error(error);
   } finally {
     loading = false;
+    if (!title.hidden) syncReel();
     for (const button of pages.main.querySelectorAll("button"))
       button.disabled = false;
     if (!title.hidden) {
@@ -216,7 +255,12 @@ title.addEventListener("pointermove", (e) => {
   const item = e.target.closest(".menuItem");
   if (item) select(item.matches("button") ? item : item.querySelector("input"));
 });
-reel.addEventListener("playing", resetIdle);
+// Resuming playback after a network stall is not user activity. Leave
+// a running countdown alone, including when the tour loops.
+reel.addEventListener("playing", () => {
+  if (!idleTimer) resetIdle();
+});
+window.addEventListener("focus", resetIdle);
 document.addEventListener("visibilitychange", () => {
   syncReel();
   resetIdle();

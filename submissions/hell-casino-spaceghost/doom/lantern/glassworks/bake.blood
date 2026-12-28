@@ -1,0 +1,93 @@
+/// One job is one cloud. The little-endian input from optics.py contains
+/// ambient cubes from Retina, local lights, then dye and surface
+/// coordinates for each Gaussian. Output is the SPZ color and SH streams.
+namespace glassworks
+
+priv fn number(mut src: std.bytes.Reader) -> f32 fails { std.Malformed } {
+    let .Some(bits) = src.u32_le() else { fail std.Malformed { at: src.pos() } }
+    let value = std.f32.from_bits(bits)
+    if !std.f32.is_finite(value) { fail std.Malformed { at: src.pos() } }
+    value
+}
+
+priv fn triple(mut src: std.bytes.Reader) -> Direction fails { std.Malformed } {
+    let x = number(mut src)?
+    let y = number(mut src)?
+    let z = number(mut src)?
+    Direction { x, y, z }
+}
+
+priv fn rgb(mut src: std.bytes.Reader) -> color.Rgb fails { std.Malformed } {
+    let c = triple(mut src)?
+    color.Rgb.new(c.x, c.y, c.z)
+}
+
+priv fn bake(data: [u8]) -> Vec<u8> fails { std.Malformed } {
+    let src = std.bytes.Reader.new(data)
+    let .Some(magic) = src.u32_le() else { fail std.Malformed { at: src.pos() } }
+    if magic == 0x02344748 || magic == 0x02384748 || magic == 0x01344c48 {
+        let .Some(w) = src.u32_le() else { fail std.Malformed { at: src.pos() } }
+        let .Some(h) = src.u32_le() else { fail std.Malformed { at: src.pos() } }
+        // The tallest full-length paintings have 807 source rows. Keep
+        // the original face and braid detail for the 8x Doom cutouts.
+        if w == 0 || h == 0 || w > 512 || h > 864 || src.remaining() != w.to_u64()*h.to_u64()*4 {
+            fail std.Malformed { at: src.pos() }
+        }
+        if magic == 0x01344c48 { return livery(data[12..]) }
+        if magic == 0x02384748 {
+            if w > 184 || h > 136 { fail std.Malformed { at: src.pos() } }
+            return sample_cloth(data[12..], w.to_u64(), h.to_u64(), 8)
+        }
+        return embroider(data[12..], w.to_u64(), h.to_u64())
+    }
+    let .Some(count) = src.u32_le() else { fail std.Malformed { at: src.pos() } }
+    let .Some(points) = src.u32_le() else { fail std.Malformed { at: src.pos() } }
+    let radius = number(mut src)?
+    if magic != 0x01344348 || count > 512 || points == 0 || points > 512 || radius <= 0.0 {
+        fail std.Malformed { at: src.pos() }
+    }
+    let probes = Vec.with_capacity<Direction>(points.to_u64())
+    let fill = Vec.with_capacity<color.Rgb>(points.to_u64()*6)
+    for _ in 0..points.to_u64() {
+        probes.push(triple(mut src)?)
+        for _ in 0..6 { fill.push(rgb(mut src)?) }
+    }
+    let lamps = Vec.with_capacity<Lamp>(count.to_u64())
+    for _ in 0..count.to_u64() {
+        let pos = triple(mut src)?
+        let tint = rgb(mut src)?
+        let reach = number(mut src)?
+        if reach <= 0.0 { fail std.Malformed { at: src.pos() } }
+        lamps.push(Lamp { pos, tint, reach })
+    }
+    if src.remaining() == 0 || src.remaining() % 28 != 0 { fail std.Malformed { at: src.pos() } }
+    let n = src.remaining()/28
+    let out = Vec.with_capacity<u8>(n*75)
+    for _ in 0..(n*3) { out.push(0) }
+    for i in 0..n {
+        let pos = triple(mut src)?
+        let normal = triple(mut src)?
+        let .Some(r) = src.u8() else { fail std.Malformed { at: src.pos() } }
+        let .Some(g) = src.u8() else { fail std.Malformed { at: src.pos() } }
+        let .Some(b) = src.u8() else { fail std.Malformed { at: src.pos() } }
+        let .Some(finish) = src.u8() else { fail std.Malformed { at: src.pos() } }
+        if finish == 0 || (finish > 15 && finish != 255) { fail std.Malformed { at: src.pos() } }
+        let dye = color.Rgb.from_srgb_u8(r, g, b)
+        shade(mut out, 3*i, Surface { pos, normal, dye, finish }, lamps, probes, fill, radius)
+    }
+    out
+}
+
+pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() != 2 {
+            std.sys.Stdio.write_out("glassworks INPUT OUTPUT\n")?
+            return 2
+        }
+        let data = std.sys.Fs.read(args[0])?
+        let output = bake(data)?
+        std.sys.Fs.write(args[1], output)?
+        0
+    }
+}

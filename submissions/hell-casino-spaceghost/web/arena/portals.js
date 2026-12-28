@@ -3,6 +3,10 @@ export const halfOpening = 48;
 export const ringMouth = { x: 0, y: -56 };
 export const eyeHeight = 41;
 
+// One tick in the outer aisles spans up to 156 map units. Start far
+// enough back to get a straight approach and aim beyond the whole arch.
+export const approachDistance = 192;
+
 export function crossDoor(from, to, door) {
   const before = from.y - door.y, after = to.y - door.y;
   if (!before || (before > 0 ? after > 0 : after < 0)) return null;
@@ -26,6 +30,7 @@ export function doorOutline(camera, door) {
   const z = sn * dx + cs * dy, side = cs * dx - sn * dy;
   if (z + halfOpening < 0.1 || Math.abs(side) > z + 2 * halfOpening) return null;
   const horizon = 200 + (camera.horizon || 0);
+  const opening = [];
   function project(outset) {
     const points = shape.map(([x,h]) => {
       const across = x * (1 + outset / halfOpening);
@@ -35,6 +40,7 @@ export function doorOutline(camera, door) {
     let count = 0;
     function vertex([x,h,d]) {
       const sx = 320 + 320*x/d, sy = horizon - 320*h/d;
+      if (!outset) opening.push((sx / 6.4) + "% " + (sy / 4) + "%");
       if (!count++) path.moveTo(sx, sy); else path.lineTo(sx, sy);
       bounds[0] = Math.min(bounds[0], sx); bounds[1] = Math.min(bounds[1], sy);
       bounds[2] = Math.max(bounds[2], sx); bounds[3] = Math.max(bounds[3], sy);
@@ -54,12 +60,55 @@ export function doorOutline(camera, door) {
   const outer = project(7);
   const [left,top,right,bottom] = outer.bounds;
   if (right <= 0 || bottom <= 0 || left >= 640 || top >= 400) return null;
-  return {path: project(0).path, trim: project(2).path, outer: outer.path, distance,
+  return {path: project(0).path, clip: "polygon(" + opening.join(",") + ")",
+    trim: project(2).path, outer: outer.path, distance,
     x: Math.max(0,left), y: Math.max(0,top), width: Math.min(640,right)-Math.max(0,left),
     height: Math.min(400,bottom)-Math.max(0,top)};
 }
 
-export function paintDoor(ctx, outline, liveView, moon) {
+// Clip the engine, splats and foreground to exactly the same projected opening.
+// Leave all three at their own resolution and avoid reading pixels back.
+export function portalLayers(restore) {
+  let base, glass, cast, visible = false;
+  function release() {
+    base.remove();
+    glass.classList.remove("portal-glass");
+    glass.style.clipPath = "";
+    cast?.remove();
+    base = glass = cast = null;
+    restore();
+  }
+  return {
+    project(frame, view, clip, actors = null) {
+      if (base !== frame || glass !== view || cast !== actors) {
+        if (base) release();
+        base = frame;
+        glass = view;
+        base.className = "portal-base";
+        base.setAttribute("aria-hidden", "true");
+        glass.before(base);
+        glass.classList.add("portal-glass");
+        glass.style.opacity = "1";
+        cast = actors;
+        if (cast) {
+          cast.className = "portal-actors";
+          cast.setAttribute("aria-hidden", "true");
+          glass.after(cast);
+        }
+      }
+      base.style.clipPath = glass.style.clipPath = clip;
+      if (cast) cast.style.clipPath = clip;
+      glass.hidden = false;
+      visible = true;
+    },
+    finish() {
+      if (base && !visible) release();
+      visible = false;
+    },
+  };
+}
+
+export function paintDoor(ctx, outline, liveView, moon, cutout = false) {
   // Three narrow mouldings surround the native view. There is no surface across the opening.
   ctx.fillStyle = moon ? "#223d42" : "#322d2e";
   ctx.fill(outline.outer);
@@ -67,6 +116,7 @@ export function paintDoor(ctx, outline, liveView, moon) {
   ctx.fill(outline.trim);
   ctx.save();
   ctx.clip(outline.path);
-  ctx.drawImage(liveView, 0, 0);
+  if (cutout) ctx.clearRect(0, 0, 640, 400);
+  if (liveView) ctx.drawImage(liveView, 0, 0);
   ctx.restore();
 }

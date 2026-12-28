@@ -1,6 +1,7 @@
 import { TipReader } from "./tips.js";
-import { deck } from "./layout.js";
-import { toMap, fromMap } from "./coordinates.js";
+import { approachDistance } from "./arena/portals.js";
+import { deck, enginePortals } from "./layout.js";
+import { toMap, fromMap, salonCenter, deckStride, strideLimit } from "./coordinates.js";
 import { tableRooms, tableDepth, nearestTable, closestChair } from "./table-rooms.js";
 import {
   address,
@@ -55,7 +56,9 @@ let own = 0,
   lastTick,
   lastInput = 0;
 let target = null,
+  brakeTimer, stopPending = false,
   reached = -1,
+  sentMove = 0, appliedMove = 0,
   autoDir = [0, 0], sentDir = [0, 0];
 export let tableRoom = null;
 function enterRoom(room) {
@@ -113,33 +116,12 @@ function directions() {
     dy = -x * Math.sin(yaw) - z * Math.cos(yaw);
   const p = position();
   if (!p) return [0, 0];
-  const c = center(p),
-    a = toMap(p, c, separate);
-  const to = fromMap({ x: a.x + dx * 32, y: a.y + dy * 32 }, c, separate);
-  let nx = to.x - p.x,
-    ny = to.y - p.y;
-  if (!separate) {
-    // The scored core stays an open 10,000-unit world. Test the next player step in the WAD.
-    const len = Math.hypot(nx, ny) || 1;
-    const next = { x: p.x + (nx / len) * 5, y: p.y + (ny / len) * 5 };
-    const step = toMap(next, c, false);
-    if (!deck.nav.visible(a, { x: step.x, y: a.y })) nx = 0;
-    const x = nx ? step.x : a.x;
-    const nextCenter = center(next);
-    if (nextCenter.y !== c.y) {
-      // A single legal core tick can overshoot the end of this copy of MAP01.
-      // Check the walk to the threshold and the remainder on the receiving stair.
-      const seam = nextCenter.y < c.y ? 3744 : -3744;
-      const arrive = toMap(next, nextCenter, false);
-      if (Math.abs(x) >= 224 ||
-          !deck.nav.visible(a, { x, y: seam }) ||
-          !deck.nav.visible({ x, y: -seam }, { x, y: arrive.y })) ny = 0;
-    } else if (!deck.nav.visible(a, { x, y: step.y })) ny = 0;
-  }
-  const length = Math.hypot(nx, ny);
-  return length ? [nx / length, ny / length] : [0, 0];
+  if (!separate) return deckStride(deck.nav, p, dx, dy);
+  // WebRTC uses a uniform map scale. The gateway checks swept movement.
+  const length = Math.hypot(dx, dy);
+  return [dx / length, -dy / length];
 }
-function sendDirection() {
+function sendDirection(ticks = 0) {
   if (!active) return;
   const [dx, dy] = directions();
   const self = position();
@@ -155,7 +137,18 @@ function sendDirection() {
     emit("world:stride", { x: (b.x - a.x) * 20, y: (b.y - a.y) * 20 });
   }
   if (!separate) {
-    if (moveCore(dx, dy)) sentDir = [dx, dy];
+    if (!target && eyeView && self && (dx || dy)) {
+      // A single step on the outer deck covers 94 map units. At a chair,
+      // repeat a held key only after the worker has confirmed a stop.
+      // A frame stall during a tap cannot carry us across the pavilion.
+      ticks = tableRoom ? 1 : strideLimit(deck.nav, enginePortals, self, dx, dy);
+    }
+    const move = moveCore(dx, dy, ticks);
+    if (move) {
+      sentMove = move.seq;
+      stopPending = move.guided;
+      sentDir = [dx, dy];
+    }
     return;
   }
   if (channel?.readyState !== "open" || channel.bufferedAmount > 1024) return;
@@ -449,6 +442,9 @@ async function connectLocation(run) {
 }
 export function openFloor(id, px, py, move, pop, layer, name) {
   closeFloor();
+  sentMove = appliedMove = 0;
+  stopPending = false;
+  sentDir = [0, 0];
   alias = name;
   active = true;
   moveCore = move;
@@ -494,6 +490,12 @@ export function closeFloor() {
 export function coreFloor(op, b) {
   if (separate || !active) return;
   if (op === 0x87) {
+    appliedMove = b.getUint32(4, true);
+    if (stopPending && appliedMove === sentMove) {
+      stopPending = false;
+      sentDir = autoDir = [0, 0];
+      emit("world:stride", { x: 0, y: 0 });
+    }
     x = b.getFloat32(8, true);
     y = b.getFloat32(12, true);
     coreLayer = b.getUint8(17);
@@ -538,11 +540,7 @@ function position() {
   return separate ? people.get(own) : active ? { x, y } : null;
 }
 function center(p) {
-  if (separate) return { x: 1600, y: 2200 };
-  return {
-    x: Math.min(24, Math.max(0, Math.floor(p.x / 400))) * 400 + 200,
-    y: Math.min(24, Math.max(0, Math.floor(p.y / 400))) * 400 + 200,
-  };
+  return separate ? { x: 1600, y: 2200 } : salonCenter(p);
 }
 function project(q, self = position()) {
   const m = toMap(q, center(self || { x: 200, y: 200 }), separate);
@@ -638,12 +636,18 @@ cartRoute.onclick = () => {
     return;
   }
   stepDown();
-  target = { cart: true };
+  startWalk({ cart: true });
+  document.querySelector("#register").close();
+};
+function startWalk(route) {
+  clearTimeout(brakeTimer);
+  target = route;
   keys.clear();
   autoDir = [0, 0];
-  document.querySelector("#register").close();
+  // A new destination supersedes the previous worker's scheduled stop.
+  if (stopPending) sendDirection();
   navigate();
-};
+}
 export function walkTo(kind, after) {
   const chair = rail(kind);
   follow(chair, kind, chair.y > tableRooms[kind].y ? Math.PI : 0, after);
@@ -672,23 +676,21 @@ function follow(to, kind, face, after, gate) {
   } else if (gate) {
     // Line up on the boarding side and actually walk across the film. The
     // waypoint tolerance can stop a walk aimed only at the surface too early.
-    const approach = { x: gate.x, y: gate.y - 94 };
+    const approach = { x: gate.x, y: gate.y - approachDistance };
     const first = deck.nav.path(start, approach), last = deck.nav.path(approach, to);
     if (!first.length || !last.length) return;
     points.push(...first, ...last);
   } else points.push(...deck.nav.path(start, to));
   if (!points.length) return;
   stepDown();
-  keys.clear();
-  target = { points, step: 0, kind, face, after, portal: gate?.portal, chair: next && to };
-  autoDir = [0, 0];
-  navigate();
+  startWalk({ points, origin: center(p), step: 0, kind, face, after, portal: gate?.portal,
+    chair: next && to, crossing: Math.abs(to.y) >= 3744 });
 }
 export function walkOnDeck(x, z, face, after) {
   follow({ x: x * deck.units, y: -z * deck.units }, undefined, face, after);
 }
 export function walkThroughPortal(gate) {
-  follow({ x: gate.x, y: gate.y + 80 }, undefined, 0, undefined, gate);
+  follow({ x: gate.x, y: gate.y + approachDistance }, undefined, 0, undefined, gate);
 }
 export function resumeWalk(names) {
   if (!active || seated) return;
@@ -729,14 +731,11 @@ export function travel(number, freeAnnex = false) {
   if (!separate) {
     const n = Number(number) - 1;
     stepDown();
-    target = {
+    startWalk({
       x: (n % 25) * 400 + 200,
       y: Math.floor(n / 25) * 400 + 200,
       room: number,
-    };
-    keys.clear();
-    autoDir = [0, 0];
-    navigate();
+    });
     return;
   }
   if (
@@ -768,6 +767,39 @@ export function travel(number, freeAnnex = false) {
   draw();
   connectLocation(generation);
 }
+// The last MOVE remains active until the server reads the next one. When a
+// frame stalls, several positions from before the stop can arrive together.
+// Keep the walk guided until a stationary tick confirms we are still there.
+function stopForArrival() {
+  if (!sentDir[0] && !sentDir[1]) {
+    // A WebRTC snapshot does not echo the MOVE sequence. Two snapshots
+    // in a row can be inside the goal while still moving past it.
+    const stop = target?.stop;
+    if (!separate || !stop) return true;
+    const here = position();
+    if (stop.x === here.x && stop.y === here.y) return true;
+    target.stop = here;
+    return false;
+  }
+  autoDir = [0, 0];
+  if (separate) target.stop = position();
+  sendDirection();
+  return false;
+}
+
+// Queue the stop from the requested distance too. Waiting for a round trip
+// before sending it can turn a short approach into a series of overshoots.
+// The next acknowledged tick still decides whether a correction is needed.
+function brakeAtWaypoint(walk, distance) {
+  if (separate || stopPending || !walk.points || walk.braking === walk.step) return;
+  clearTimeout(brakeTimer);
+  const step = walk.braking = walk.step;
+  brakeTimer = setTimeout(() => {
+    if (target !== walk || walk.step !== step) return;
+    walk.braking = undefined;
+    stopForArrival();
+  }, Math.max(1, Math.round(distance / 5)) * 50);
+}
 function navigate() {
   const self = position();
   if (!self) {
@@ -794,44 +826,46 @@ function navigate() {
     routeSeconds = null;
     return;
   }
+  if (!separate && sentMove !== appliedMove) return;
   let goal = target.cart ? cart : target;
   if (target.points) {
     let point = target.points[target.step];
+    const c = center(self), origin = target.origin;
+    const local = c.x === origin.x && c.y === origin.y;
     const last = target.step === target.points.length - 1;
+    goal = fromMap(point, origin, separate);
     const atRail = target.chair && tableRoom?.kind === target.kind && near === target.kind &&
       Math.hypot(target.chair.x - here.x, target.chair.y - here.y) < 84;
-    if (
+    // The steeper outer deck maps 2.6 protocol units to at most 81 map
+    // units, within a parlor's 82-unit reach even midway between two ticks.
+    if (local && (
       atRail ||
       Math.hypot(point.x - here.x, point.y - here.y) < (separate ? 24 : 28) ||
-      (!separate &&
-        Math.hypot(
-          fromMap(point, center(self), false).x - self.x,
-          fromMap(point, center(self), false).y - self.y,
-        ) < 3.8)
-    ) {
+      (!separate && Math.hypot(goal.x - self.x, goal.y - self.y) < (last ? 2.6 : 3.8))
+    )) {
       if (last || atRail) {
+        if (!stopForArrival()) return;
         const after = target.after;
         if (target.face !== undefined) emit("world:face", target.face);
         target = null;
         autoDir = [0, 0];
-        sendDirection();
         after?.();
         return;
       }
       point = target.points[++target.step];
+      goal = fromMap(point, origin, separate);
     }
-    goal = fromMap(point, center(self), separate);
-    emit("world:face", Math.atan2(point.x - here.x, point.y - here.y));
+    if (local) emit("world:face", Math.atan2(point.x - here.x, point.y - here.y));
   }
   const dx = goal.x - self.x,
     dy = goal.y - self.y,
     distance = Math.hypot(dx, dy);
   routeSeconds = target.room || target.cart ? Math.ceil(distance / 100) : null;
   if (routeSeconds !== null && distance <= 5) {
+    if (!stopForArrival()) return;
     target = null;
     routeSeconds = null;
     autoDir = [0, 0];
-    sendDirection();
     return;
   }
   const next = distance
@@ -841,7 +875,9 @@ function navigate() {
       ]
     : [0, 0];
   autoDir = next;
-  if (next[0] !== sentDir[0] || next[1] !== sentDir[1]) sendDirection();
+  if (next[0] !== sentDir[0] || next[1] !== sentDir[1])
+    sendDirection(target.points ? Math.max(1, Math.round(distance / 5)) : 0);
+  brakeAtWaypoint(target, distance);
 }
 function draw() {
   const self = position();
@@ -855,7 +891,10 @@ function draw() {
     (separate && roomInfo.key !== route.key) ||
     !roomInfo.key
   ) {
-    if (!separate && roomInfo.key && roomNumber !== next && target?.points) {
+    // The register has two different trips. The grand stair goes through
+    // the fold (3824). Lantern Glass stops to look at it (3520). If its
+    // stop arrived late, steer back to the original waypoint across the seam.
+    if (!separate && roomInfo.key && roomNumber !== next && target?.crossing) {
       target = null;
       autoDir = [0, 0];
       sendDirection();
@@ -872,6 +911,7 @@ function draw() {
   }
   const guided = !!target;
   const guidedPortal = target?.portal;
+  const destination = target?.points?.at(-1);
   if (active) navigate();
   const onCasinoFloor = active && !seated && !separate;
   const hideCart = !onCasinoFloor || !cart;
@@ -894,9 +934,11 @@ function draw() {
   emit("world:floor", {
     guided,
     guidedPortal,
+    destination,
     own,
     people,
     self,
+    origin: self && center(self),
     project,
     room: roomInfo,
     layer: separate ? route.layer || 0 : Number(roomNumber),

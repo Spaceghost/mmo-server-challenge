@@ -1,5 +1,7 @@
 // Walk through both parlor doorways using the public player's real keyboard or touch pad.
 import assert from "node:assert/strict";
+import { boardPacket, graphicsArgs } from "./graphics.mjs";
+import { watchBridge } from "./bridge.mjs";
 import { mkdir } from "node:fs/promises";
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || "playwright-core");
 const [base, photos] = process.argv.slice(2);
@@ -8,9 +10,8 @@ if (photos) await mkdir(photos, { recursive: true });
 const gpu = process.env.PORTAL_WEBGPU === "1";
 const browser = await chromium.launch({
   executablePath: process.env.CHROME_BIN,
-  args: ["--no-proxy-server", "--enable-unsafe-swiftshader", "--disable-gpu-watchdog", ...(gpu
-    ? ["--enable-unsafe-webgpu", "--use-angle=swiftshader", "--use-vulkan=swiftshader", "--enable-features=Vulkan"]
-    : ["--disable-webgpu"])],
+  headless: true,
+  args: graphicsArgs(gpu ? "webgpu" : "webgl2"),
 });
 const errors = [], arenaPackets = [];
 let frames = 0;
@@ -20,19 +21,7 @@ async function board({ touch = false, renderer, blockMap = false, mapRequest } =
     viewport: touch ? { width: 390, height: 780 } : { width: 960, height: 600 } });
   page.setDefaultTimeout(gpu ? 35000 : 20000);
   page.on("pageerror", e => errors.push(e.message));
-  page.on("websocket", ws => {
-    if (new URL(ws.url()).pathname !== "/ws") return;
-    let rest = Buffer.alloc(0);
-    ws.on("framesent", ({payload}) => {
-      rest = Buffer.concat([rest, Buffer.from(payload)]);
-      while (rest.length >= 3) {
-        const size = rest.readUInt16LE(0) + 2;
-        if (rest.length < size) break;
-        if (rest[2] === 0xac) arenaPackets.push(rest[2]);
-        rest = rest.subarray(size);
-      }
-    });
-  });
+  watchBridge(page, {sent(op) { if (op === 0xac) arenaPackets.push(op); }});
   await page.addInitScript(() => {
     window.openedCard = false;
     document.addEventListener("world:heading", e => { window.deckYaw = e.detail.yaw; });
@@ -52,15 +41,21 @@ async function board({ touch = false, renderer, blockMap = false, mapRequest } =
   if (renderer) url.searchParams.set("renderer", renderer);
   if (mapRequest) await page.route("**/build-engine/hellboat.grp.gz", mapRequest);
   if (blockMap) await page.route("**/build-engine/hellboat.grp.gz", r => r.abort());
-  await page.goto(url.href);
-  if (touch) await page.locator("#boardPacket").tap();
-  else {
-    await page.locator("#boardPacket").waitFor();
-    await page.keyboard.press("Home");
-    await page.keyboard.press("Enter");
+  await boardPacket(page, url.href, touch ? "touch" : "keyboard");
+  try {
+    await page.waitForFunction(() => window.deckPose && document.querySelector("#bank").textContent === "100");
+  } catch (cause) {
+    const state = await page.evaluate(() => ({deck: window.deckPose, note: document.querySelector("#boardingNote").textContent,
+      bank: document.querySelector("#bank").textContent, focus: document.activeElement?.id}));
+    throw Error("Boarding stopped " + JSON.stringify({renderer, state, errors}), {cause});
   }
-  await page.waitForFunction(() => window.deckPose && document.querySelector("#bank").textContent === "100");
   await page.waitForFunction(() => +document.querySelector("#scene").dataset.frames > 0);
+  // The server can carry a held movement key across an entire salon during
+  // a cold shader compile. Exercise the controls once the floor is visible.
+  if (renderer !== "classic") {
+    await page.locator('.deck-glass[data-ready="true"][data-degree="4"]:not([hidden])')
+      .waitFor({timeout: 60000});
+  }
   return page;
 }
 async function movement(page, touch) {
@@ -133,6 +128,22 @@ async function cameraRoll(page, work) {
   const done = record();
   try { await work(); } finally { running = false; await done; }
 }
+async function checkWindow(page, returning) {
+  await page.waitForFunction((returning) => {
+    // A slow renderer can finish after the player has crossed the doorway.
+    if (!returning && !document.querySelector("#ringHud").hidden) return true;
+    const glass = document.querySelector((returning ? ".deck-glass" : ".lantern-glass") + ".portal-glass");
+    const base = glass?.previousElementSibling;
+    const actors = document.querySelector("canvas.portal-actors");
+    const width = Math.min(innerWidth, innerHeight*8/5);
+    if (returning ? actors : (!actors || actors.previousElementSibling !== glass ||
+        actors.style.clipPath !== glass.style.clipPath || actors.width < width)) return false;
+    return base?.classList.contains("portal-base") && glass.dataset.degree === "4" &&
+      !glass.hidden && glass.style.clipPath.startsWith("polygon(") &&
+      base.style.clipPath === glass.style.clipPath &&
+      base.width === 640 && base.height === 400 && glass.width >= width && glass.height >= width*5/8;
+  }, returning);
+}
 async function walkGame(mode, {touch = false, retry = false, renderer, aisle = false} = {}) {
   const page = await board({touch, renderer, blockMap: retry});
   const move = await movement(page, touch);
@@ -171,6 +182,10 @@ async function walkGame(mode, {touch = false, retry = false, renderer, aisle = f
         // In that case the first visible splats belong to the active ring.
         await page.waitForFunction(backend => document.querySelector("#scene").dataset.portalSplats === backend ||
           !document.querySelector("#ringHud").hidden, gpu ? "webgpu" : "webgl2");
+        if (!touch) {
+          await checkWindow(page, false);
+          if (photos) await page.waitForTimeout(550);
+        }
       }
     }
     if (retry && mode === "lantern") {
@@ -194,25 +209,51 @@ async function walkGame(mode, {touch = false, retry = false, renderer, aisle = f
       await page.keyboard.down("f");
       await page.waitForTimeout(460);
       await page.keyboard.up("f");
-      // Turn until the return bubble is directly in the crosshair, then walk into the view.
-      await cross(page, move, "x", () => document.querySelector("#ringTarget").textContent === "Promenade");
+      // Key turning advances at 2.2 rad/s. Turn around first, then line
+      // up the arch with short taps if the release missed a frame.
+      await page.keyboard.press("x", {delay: Math.round(Math.PI / 2.2 * 1000)});
+      for (let i = 0; i < 40; ++i) {
+        await page.waitForTimeout(85);
+        if (await page.locator("#ringTarget").textContent() === "Promenade") break;
+        await page.keyboard.press("q", {delay: 74});
+      }
+      await page.waitForFunction(() => document.querySelector("#ringTarget").textContent === "Promenade");
       await page.locator('#scene[data-portals="promenade"]').waitFor();
+      if (renderer !== "classic") {
+        await page.locator('#scene[data-portal-splats="webgl2"]').waitFor();
+        await checkWindow(page, true);
+      }
       if (photos) await page.waitForTimeout(400);
     }
     // Also exercise walking back along the arrival stride. Software WebGPU
     // can skip a centered crosshair frame while the simulation keeps running.
     await cross(page, move, turnToExit ? "w" : "s", () => document.querySelector("#ringHud").hidden);
     await page.locator("#scene:not([data-ring-key])").waitFor();
+    assert.equal(await page.locator(".deck-glass.portal-glass").count(), 0, "unclip the deck on return");
+    // Backing out can immediately put the outward view in frame again.
+    // There may be actors, but only in that window, under the same clip.
+    const cast = await page.evaluate(() => {
+      const actors = document.querySelector(".portal-actors");
+      if (!actors) return true;
+      const glass = document.querySelector(".lantern-glass.portal-glass");
+      return !!glass && glass.nextElementSibling === actors &&
+        glass.style.clipPath.startsWith("polygon(") && actors.style.clipPath === glass.style.clipPath;
+    });
+    assert(cast, "only show actors in a visible doorway");
     await page.getByText(/Back on the promenade ·/).waitFor();
     // A held key continues moving after return. Sample the actual crossing,
     // before a slow browser can deliver the test driver's keyup/touchend.
     const end = await page.evaluate(() => window.returnPose);
-    assert.equal(end.room, start.room);
-    assert.equal(end.layer, start.layer);
+    assert.equal(end.room, start.room, JSON.stringify({start, entry, end}));
+    assert.equal(end.layer, start.layer, JSON.stringify({start, entry, end}));
     assert(Math.hypot(end.x - entry.x, end.y - entry.y) < 45, "back at the held public position " + JSON.stringify({entry, end}));
     assert.equal(await page.locator("#bank").textContent(), "100");
     assert.equal(await page.evaluate(() => window.openedCard), false, "a crossing never opened a dialog");
     if (photos) await page.waitForTimeout(480);
+    if (!photos && renderer !== "classic") {
+      await faceMouth(page, end.x, end.y - 1000, touch);
+      await page.waitForFunction(() => !document.querySelector(".portal-glass, .portal-actors, .portal-base"));
+    }
   });
   await page.close();
   console.log(mode, touch ? "touch pad" : "keyboard", renderer || "auto", retry ? "with native-map retry" : "", "passed");
@@ -233,9 +274,23 @@ try {
     const move = await movement(waiting, false);
     const gate = await stage(waiting, "lantern");
     await faceMouth(waiting, gate.x, gate.y);
+    // Block rendering immediately after the key reaches the v1 movement
+    // handler. A held forward input would travel through two partitions.
+    await waiting.evaluate(async () => {
+      if ((await import("/lobby.js")).separate) return;
+      window.addEventListener("keydown", e => {
+        if (e.code !== "KeyW") return;
+        const resume = performance.now() + 700;
+        while (performance.now() < resume) {}
+      }, {once: true});
+    });
     await cross(waiting, move, "w", () => document.querySelector("#portalNotice").textContent.startsWith("Opening"));
     await cross(waiting, move, "s", () => document.querySelector("#portalNotice").textContent === "Back on the promenade." && window.deckPose.y < 650);
     releaseMap();
+    // A delayed keyup can carry the player back as far as the centre aisle.
+    // Walk back to the same approach and aim again before the second crossing.
+    await stage(waiting, "lantern");
+    await faceMouth(waiting, gate.x, gate.y);
     await cross(waiting, move, "w", () => !document.querySelector("#ringHud").hidden);
     await waiting.locator('#scene[data-level="HELLBOAT.MAP"][data-ring-key="dead-letter-quay"]').waitFor();
     await waiting.close();

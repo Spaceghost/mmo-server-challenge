@@ -4,6 +4,7 @@ import { drills } from "./cast.js";
 import { inPillar } from "./geometry.js";
 import { canStand, chart } from "./district.js";
 import { guns } from "./roster.js";
+import { shotMotion } from "./light.js";
 import { cue } from "../saloon-sound.js";
 import { deck, enginePortals } from "../layout.js";
 import { halfOpening, crossDoor, ringMouth, throughDoor } from "./portals.js";
@@ -29,7 +30,7 @@ const bindings = {
   Space: 16,
   KeyF: 16,
 };
-function readState(b) {
+export function readState(b) {
   const byte = (i) => b.getUint8(i),
     xy = (i) => b.getInt16(i, true);
   const district = b.byteLength > 48 ? {
@@ -167,7 +168,7 @@ export function fightingRings({ send, ready, eligible, floor, hosted, isBuild, p
     const y = Math.max(-98, Math.min(98, exit.y - entryNormal * Math.max(1, Math.abs(end.y - contact.y))));
     const landing = inPillar(x, y) ? exit : { x, y };
     changed();
-    prepare(rings[site], gate.engine);
+    prepare(rings[site], gate.engine, true);
     notice("Opening " + gate.name + "… Step back to stay on the promenade.", 0);
     try {
       const networked = gate.portal==="hunt" || gate.portal==="extraction";
@@ -217,7 +218,12 @@ export function fightingRings({ send, ready, eligible, floor, hosted, isBuild, p
     if (!ready() || !floor()?.self) {
       waitingDoor = document.querySelector('.duke-pin[data-duke="' + mode + '"]');
       waitingDoor.setAttribute("aria-busy", "true");
-    } else if (eligible()) walkToPortal(gate);
+    } else if (eligible()) {
+      // Decode the destination during the walk, before the first glimpse
+      // through the arch. The actual crossing still waits for the engine.
+      prepare(rings[gate.ring], gate.engine, true);
+      walkToPortal(gate);
+    }
   }
   function clearWaitingDoor() {
     waitingDoor?.removeAttribute("aria-busy");
@@ -246,8 +252,6 @@ export function fightingRings({ send, ready, eligible, floor, hosted, isBuild, p
       }
       const prior = lastStep;
       lastStep = point;
-      if (lastDoor && (Math.abs(point.y - lastDoor.y) > 32 || Math.abs(point.x - lastDoor.x) > halfOpening + 12))
-        lastDoor = null;
       if (prior && !document.querySelector("dialog[open]") &&
           Math.hypot(point.x - prior.x, point.y - prior.y) < 360) {
         for (const gate of enginePortals) {
@@ -258,6 +262,17 @@ export function fightingRings({ send, ready, eligible, floor, hosted, isBuild, p
           enterDoor(gate, contact, point, prior);
           return;
         }
+      }
+      // Several core ticks can arrive between entering the ring and the
+      // public MOVE stopping. Keep the doorway latched for the entire
+      // return across that distance, including the segment that crosses it.
+      if (lastDoor) {
+        const side = (point.y - lastDoor.y) * entryNormal;
+        // Canceling a pending load clears lastStep. Even the first sample
+        // can already be a full stride back on the entry side.
+        const advancing = prior && (point.y - prior.y) * entryNormal < 0;
+        if (side > 32 || (side < -32 && advancing) ||
+            Math.abs(point.x - lastDoor.x) > halfOpening + 12) lastDoor = null;
       }
       next = rings.slice(0,2).findIndex((r) => Math.abs(r.x - p.x * 50) < 160 && Math.abs(r.y + p.z * 50) < 122);
     }
@@ -286,11 +301,11 @@ export function fightingRings({ send, ready, eligible, floor, hosted, isBuild, p
     offer++;
     action = "join";
     $("ringEngine").value = isBuild() ? "build" : "doom";
-    prepare(rings[site], $("ringEngine").value);
     chooseEvent();
   }
   function chooseEvent() {
     const drill = drills[$("ringEvent").value];
+    prepare(rings[site], $("ringEngine").value, !!drill);
     card(
       drill?.name || "Fight card",
       drill
@@ -335,7 +350,7 @@ export function fightingRings({ send, ready, eligible, floor, hosted, isBuild, p
   sign.onclick = enroll;
   $("ringEngine").onchange = () => {
     if (active()) setView($("ringEngine").value);
-    else prepare(rings[site], $("ringEngine").value);
+    else prepare(rings[site], $("ringEngine").value, !!drills[$("ringEvent").value]);
   };
   $("ringSkin").onchange = () => {
     if (active()) input();
@@ -400,7 +415,7 @@ export function fightingRings({ send, ready, eligible, floor, hosted, isBuild, p
   function setView(next) {
     engine = next;
     $("ringEngine").value = next;
-    prepare(rings[site], engine);
+    prepare(rings[site], engine, !!solo);
     $("ringView").textContent = engine === "doom" ? "View · Doom" : "View · JFBuild";
   }
   function equip(step) {
@@ -601,7 +616,7 @@ export function fightingRings({ send, ready, eligible, floor, hosted, isBuild, p
   function reset() {
     offer++;
     clearWaitingDoor();
-    portal = lastStep = entryNormal = null;
+    portal = lastStep = null;
     notice("");
     clearInterval(timer);
     solo = null;
@@ -766,6 +781,7 @@ export function fightingRings({ send, ready, eligible, floor, hosted, isBuild, p
         changed();
         if (pendingCancel) command(2);
       }
+      if (!solo && previous !== n) shotMotion(previous, n);
       if (previous.rivalSkin !== n.rivalSkin)
         $("rivalName").textContent = n.rivalSkin ? "Marshal" : "Marine";
       if (previous.shots !== n.shots) {

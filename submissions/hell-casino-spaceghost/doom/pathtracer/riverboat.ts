@@ -33,7 +33,7 @@ function lightFixtures(scene: SceneData, fixtures: Vec3[]) {
 }
 
 function presentation(
-  canvas: HTMLCanvasElement,
+  canvas: HTMLCanvasElement | OffscreenCanvas,
   device: GPUDevice,
   staged: boolean,
 ) {
@@ -96,12 +96,13 @@ function presentation(
 }
 
 export async function traceDeck(
-  canvas: HTMLCanvasElement,
+  canvas: HTMLCanvasElement | OffscreenCanvas,
   wadBytes: ArrayBuffer,
   camera: Camera,
   lost: () => void,
   fixtures: Vec3[],
   forced: boolean,
+  viewportWidth: number,
 ) {
   const adapter = await navigator.gpu?.requestAdapter({
     powerPreference: "high-performance",
@@ -122,16 +123,8 @@ export async function traceDeck(
     adapter.info?.architecture || "",
   );
   const budget = fallback ? 384 : olderHardware ? 640 : 1440;
-  const maxWidth = Math.min(
-    budget,
-    Math.max(
-      320,
-      Math.round(
-        (canvas.clientWidth || document.documentElement.clientWidth || 960) *
-          Math.min(devicePixelRatio, 1.5),
-      ),
-    ),
-  );
+  // The DOM measures the viewport once, before handing off its canvas.
+  const maxWidth = Math.min(budget, Math.max(320, Math.round(viewportWidth)));
   canvas.width = maxWidth;
   canvas.height = Math.round((maxWidth * 200) / 320);
   let output: ReturnType<typeof presentation> | undefined;
@@ -200,7 +193,7 @@ export async function traceDeck(
         const start = performance.now();
         renderer.render();
         pending = true;
-        target.present().then(
+        return target.present().then(
           () => {
             pending = false;
             if (!forced) {

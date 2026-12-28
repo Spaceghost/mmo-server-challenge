@@ -1,5 +1,7 @@
 // Play the private table through a real bridge. Inspect only this passenger's received snapshots.
 import assert from "node:assert/strict";
+import { watchBridge, untilFrame } from "./bridge.mjs";
+const history = new WeakMap();
 import { mkdir } from "node:fs/promises";
 const { chromium } = await import(
   process.env.PLAYWRIGHT_MODULE || "playwright-core"
@@ -28,31 +30,11 @@ async function view(name, mobile = false) {
     deviceScaleFactor: 1,
   });
   p.on("pageerror", (e) => errors.push(e.message));
-  await p.addInitScript(() => {
-    window.hands = [];
-    const Socket = window.WebSocket;
-    window.WebSocket = class extends Socket {
-      constructor(...args) {
-        super(...args);
-        let pending = new Uint8Array();
-        this.addEventListener("message", ({ data }) => {
-          const a = new Uint8Array(data),
-            bytes = new Uint8Array(pending.length + a.length);
-          bytes.set(pending);
-          bytes.set(a, pending.length);
-          let i = 0;
-          while (i + 3 <= bytes.length) {
-            const n = bytes[i] | (bytes[i + 1] << 8);
-            if (i + 2 + n > bytes.length) break;
-            if (bytes[i + 2] === 0xa9)
-              window.hands.push(Array.from(bytes.slice(i + 3, i + 2 + n)));
-            i += n + 2;
-          }
-          pending = bytes.slice(i);
-        });
-      }
-    };
-  });
+  const records = [];
+  history.set(p, records);
+  watchBridge(p, {received(op, data) {
+    if (op === 0xa9) records.push(Array.from(data));
+  }});
   const url = new URL(address);
   url.searchParams.set("name", name);
   await p.goto(url.href);
@@ -83,7 +65,7 @@ async function view(name, mobile = false) {
   await p.locator("#sit").click();
   await p.locator("#widowActions button").nth(1).waitFor();
   const firstChoiceMs = Date.now() - start;
-  const initial = await p.evaluate(() => ({ hand: window.hands.at(-1) }));
+  const initial = { hand: history.get(p).at(-1) };
   assert.equal(initial.hand.length, 64);
   assert.equal(initial.hand[5], 1);
   assert.equal(initial.hand[6], 5);
@@ -114,16 +96,16 @@ async function view(name, mobile = false) {
   return { p, firstChoiceMs };
 }
 async function press(page, selector, shortcut) {
-  const count = await page.evaluate(() => window.hands.length);
+  const records = history.get(page), count = records.length;
   if (shortcut) await page.keyboard.press(shortcut);
   else await selector.click();
-  await page.waitForFunction((n) => window.hands.length > n, count);
-  return page.evaluate(() => window.hands.at(-1));
+  await untilFrame(() => records.length > count);
+  return records.at(-1);
 }
 try {
   const { p, firstChoiceMs } = await view("Miss Iris");
   const { p: guest } = await view("Mr Jules", true);
-  const occupied = (await guest.evaluate(() => window.hands.at(-1)))[44];
+  const occupied = history.get(guest).at(-1)[44];
   assert(occupied >= 2);
   assert(
     (await guest.locator("#widowGuests").innerText()).includes("passengers"),
@@ -140,7 +122,7 @@ try {
     lost = false,
     hands = 0;
   for (let i = 0; i < 25 && !(cashed && lost); i++) {
-    let state = await p.evaluate(() => window.hands.at(-1));
+    let state = history.get(p).at(-1);
     if (state[4] >= 3)
       state = await press(p, p.getByRole("button", { name: /Deal again/ }));
     const stakeBefore = state[40];

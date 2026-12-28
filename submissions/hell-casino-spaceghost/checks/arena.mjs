@@ -1,27 +1,17 @@
 // Exercise the real bridge, game wallet, both native engines and a third guest at poker.
 import assert from "node:assert/strict";
+import { boardPacket, graphicsArgs, watchCast, checkCast } from "./graphics.mjs";
 import { mkdir } from "node:fs/promises";
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || "playwright-core");
 const [base, photos] = process.argv.slice(2);
 if (!base) throw Error("Supply the private game URL and an optional capture directory.");
 const graphics = process.env.RING_GRAPHICS || "webgl2";
 assert(["classic", "webgl2", "webgpu"].includes(graphics));
-const graphicsFlags =
-  graphics === "webgpu"
-    ? [
-        "--enable-unsafe-webgpu",
-        "--use-angle=swiftshader",
-        "--use-vulkan=swiftshader",
-        "--enable-features=Vulkan",
-      ]
-    : ["--disable-webgpu"];
 const browser = await chromium.launch({
   executablePath: process.env.CHROME_BIN,
+  headless: true,
   args: [
-    "--no-proxy-server",
-    ...graphicsFlags,
-    "--enable-unsafe-swiftshader",
-    "--disable-gpu-watchdog",
+    ...graphicsArgs(graphics),
     "--disable-background-timer-throttling",
     "--disable-renderer-backgrounding",
   ],
@@ -29,15 +19,20 @@ const browser = await chromium.launch({
 const url = new URL(base);
 if (graphics === "classic") url.searchParams.set("renderer", "classic");
 url.searchParams.set("room", "salon-" + (1000000 + Math.floor(Math.random() * 8000000)));
+const nativeCast = graphics === "classic" || process.env.RING_NATIVE_ART === "1";
 const faults = [],
   views = [];
 async function guest(name) {
   const ctx = await browser.newContext({
     hasTouch: !!process.env.RING_TOUCH && name === "Lark",
     viewport: { width: 800, height: 500 },
+    deviceScaleFactor: Number(process.env.RING_DPR || 1),
   });
   const page = await ctx.newPage(),
     events = [];
+  if (process.env.RING_NATIVE_ART === "1")
+    await page.route(/\/lantern\/(salvage|packet|marshal|diver)\.webp$/, route => route.abort());
+  await watchCast(page);
   page.on("pageerror", (e) => faults.push(e.message));
   page.on("console", (m) => {
     if (m.type() === "warning" && /Using the Doom view for|Ring renderer/.test(m.text()))
@@ -67,8 +62,7 @@ async function guest(name) {
   });
   const dest = new URL(url);
   dest.searchParams.set("alias", name);
-  await page.goto(dest.href);
-  await page.locator("#boardPacket").click();
+  await boardPacket(page, dest.href);
   await page.waitForFunction(
     () =>
       document.querySelector("#bank").textContent === "100" && !document.querySelector("#pop").disabled,
@@ -107,6 +101,8 @@ async function clip(p, count) {
     await p.waitForTimeout(55);
   }
 }
+// WebP requests start on the card. Check the actual draw on each side,
+// including after the opponents exchange skins and tools in Moonwake.
 async function photo(p, title) {
   if (!photos) return;
   await p.screenshot({
@@ -155,9 +151,19 @@ try {
           '"]',
       )
       .waitFor({ timeout: 30000 });
+    await p.waitForFunction(mode => {
+      const ink = document.querySelector("#ringInk");
+      const pixels = document.querySelector("#scene").clientWidth * devicePixelRatio;
+      const width = mode === "classic" ? 640 : Math.min(4096, Math.max(640, Math.ceil(pixels / 16)*16));
+      return ink.width === width && ink.height * 8 === width * 5;
+    }, graphics);
     assert(await p.locator("#ringHud").isVisible());
     assert(!(await p.locator("#pop").isVisible()));
   }
+  await Promise.all([
+    checkCast(left, nativeCast, ...nativeCast ? ["packet"] : ["marshal", "packet"]),
+    checkCast(right, nativeCast, ...nativeCast ? ["freedoom"] : ["diver", "salvage"]),
+  ]);
   assert(a.events.some((e) => e.phase === 2 && e.enemySkin === 1 && e.gun === 12 && e.enemyGun === 4));
   assert(b.events.some((e) => e.phase === 2 && e.enemySkin === 0 && e.gun === 4));
   await right.locator("#ringView").click();
@@ -238,6 +244,10 @@ try {
   await right
     .locator('#scene[data-ring-key="moonwake-ring"][data-ring-splats="' + graphics + '"]')
     .waitFor({ timeout: 30000 });
+  await Promise.all([
+    checkCast(left, nativeCast, "packet", nativeCast ? "freedoom" : "diver"),
+    checkCast(right, nativeCast, ...nativeCast ? ["packet", "freedoom"] : ["marshal", "salvage"]),
+  ]);
   await photo(left, "moonwake-build");
   await photo(right, "moonwake-doom");
   await clip(left, 5);

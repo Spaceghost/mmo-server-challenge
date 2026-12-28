@@ -1,0 +1,136 @@
+import { sight } from "./sight.js";
+import { size, tiles } from "./tiles.js";
+
+// Use distance to the nearest point of the square. In particular, all four
+// tiles at a corner need to be ready before the player crosses the boundary.
+export function neighborhood(x, y, reach, distant) {
+  const result = [];
+  for (let index = 0; index < tiles.length; ++index) {
+    const [i, j, count] = tiles[index];
+    const dx = Math.max(0, Math.abs(x - i * size) - size / 2);
+    const dy = Math.max(0, Math.abs(y - j * size) - size / 2);
+    const distance = Math.hypot(dx, dy);
+    if (distance > reach && !distant?.[index]) continue;
+    result.push({ key: i + "_" + j, x: i * size, y: j * size, count, distance });
+  }
+  return result.sort((a, b) => a.distance - b.distance);
+}
+
+// Horizontal FOV is 90° in both engines. Test the two side planes against
+// the whole tile, with room for the outer 3σ of lights and a small turn
+// before the next update. Yaw zero looks north in MAP01.
+export function inView(tile, x, y, yaw) {
+  const s = Math.sin(yaw), c = Math.cos(yaw);
+  const dx = tile.x - x, dy = tile.y - y;
+  const forward = dx * s + dy * c, right = dx * c - dy * s;
+  const margin = (size / 2 + 128) * (Math.abs(c + s) + Math.abs(c - s));
+  return forward + margin >= Math.abs(right);
+}
+
+// The deck always has a native background, including during a fast travel
+// jump. Prioritize the new floor over loads queued for the previous room.
+export function promenade(scene, makeMesh, invalidate, software) {
+  const reach = software ? 370 : 870;
+  const resident = new Map(), loading = new Set(), failed = new Set();
+  const hidden = new Map();
+  let wanted = [], lastX, lastY, lastYaw, disposed = false;
+  async function load(tile) {
+    loading.add(tile.key);
+    let mesh;
+    try {
+      mesh = makeMesh("deck/" + tile.key);
+      await mesh.initialized;
+      if (disposed || !wanted.some(t => t.key === tile.key)) {
+        mesh.dispose();
+        return;
+      }
+      if (mesh.numSplats !== tile.count || mesh.splats.getNumSh() !== 4)
+        throw Error("Unexpected deck tile " + tile.key);
+      mesh.position.set(tile.x / 64, 0, -tile.y / 64);
+      resident.set(tile.key, mesh);
+      scene.add(mesh);
+      invalidate();
+    } catch (error) {
+      mesh?.dispose();
+      if (disposed) return;
+      failed.add(tile.key);
+      console.warn("Using the native deck in tile", tile.key, error.message);
+    } finally {
+      loading.delete(tile.key);
+    }
+  }
+  function pump() {
+    if (disposed) return;
+    for (const tile of wanted) {
+      if (loading.size >= (software ? 1 : 2)) break;
+      const key = tile.key;
+      if (resident.has(key) || loading.has(key) || failed.has(key)) continue;
+      load(tile).finally(pump);
+    }
+  }
+  function release(mesh) {
+    scene.remove(mesh);
+    mesh.dispose();
+  }
+  return {
+    async prime(x, y) {
+      wanted = neighborhood(x, y, reach);
+      if (!wanted.length) throw Error("Outside deck");
+      await load(wanted[0]);
+    },
+    update(x, y, yaw = 0) {
+      if (disposed) return;
+      if (Math.abs(lastX - x) < 18 && Math.abs(lastY - y) < 18 &&
+          Math.abs(lastYaw - yaw) < .035 &&
+          Math.round(lastX / size) === Math.round(x / size) &&
+          Math.round(lastY / size) === Math.round(y / size)) return;
+      const jumped = Math.abs(lastX - x) > size / 2 || Math.abs(lastY - y) > size / 2;
+      lastX = x;
+      lastY = y;
+      lastYaw = yaw;
+      // The camera across the stair crest can stand just beyond MAP01.
+      // Start the sector rays inside the last open bay on that landing.
+      const distant = software ? null : sight(x, Math.min(y, 3743), yaw);
+      wanted = neighborhood(x, y, reach, distant).filter(t => inView(t, x, y, yaw));
+      // Keep the reverse view decoded while nearby. A return through the
+      // same doorway should change visibility without downloading it again.
+      const keep = neighborhood(x, y, reach + 128, distant);
+      // A glance past a pillar can reveal a distant tile for just one
+      // frame. Keep the most recently hidden tiles as space permits, but
+      // never displace the visible deck or delay a jump to another room.
+      let spare = software || jumped ? 0 :
+        Math.min(300000, 1200000 - keep.reduce((sum, t) => sum + t.count, 0));
+      for (const [key, mesh] of resident) {
+        const visible = wanted.some(t => t.key === key);
+        if (mesh.visible !== visible) {
+          mesh.visible = visible;
+          invalidate();
+        }
+        if (keep.some(t => t.key === key)) hidden.delete(key);
+        else {
+          hidden.set(key, mesh);
+          spare -= mesh.numSplats;
+        }
+      }
+      for (const [key, mesh] of hidden) {
+        if (spare >= 0) break;
+        spare += mesh.numSplats;
+        release(mesh);
+        resident.delete(key);
+        hidden.delete(key);
+      }
+      // Retry an interrupted download on the next visit.
+      for (const key of failed) if (!keep.some(t => t.key === key)) failed.delete(key);
+      pump();
+    },
+    ready: () => wanted.some(t => t.distance === 0 && resident.has(t.key)),
+    complete: () => wanted.length > 0 && wanted.every(t => resident.has(t.key)),
+    meshes: () => [...resident.values()].filter(m => m.visible !== false),
+    dispose() {
+      disposed = true;
+      for (const mesh of resident.values()) release(mesh);
+      resident.clear();
+      hidden.clear();
+    },
+  };
+}

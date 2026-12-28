@@ -1,5 +1,7 @@
 // Exercise the two ends of MAP01 using the same register, keys and stock bridge as a player.
 import assert from "node:assert/strict";
+import { boardPacket, graphicsArgs } from "./graphics.mjs";
+import { watchBridge } from "./bridge.mjs";
 import { mkdir } from "node:fs/promises";
 const { chromium } = await import(
   process.env.PLAYWRIGHT_MODULE || "playwright-core"
@@ -10,23 +12,10 @@ if (!base || !["webgpu", "webgl2", "classic"].includes(backend))
   throw Error(
     "Pass the stock bridge URL, webgl2/webgpu/classic and an optional screenshot directory.",
   );
-const flags =
-  backend === "webgpu"
-    ? [
-        "--enable-unsafe-webgpu",
-        "--use-angle=swiftshader",
-        "--use-vulkan=swiftshader",
-        "--enable-features=Vulkan",
-        "--disable-gpu-watchdog",
-      ]
-    : [
-        "--disable-webgpu",
-        ...(backend === "classic" ? ["--disable-webgl"] : []),
-      ];
 const browser = await chromium.launch({
   executablePath: process.env.CHROME_BIN,
   headless: true,
-  args: ["--no-proxy-server", "--enable-unsafe-swiftshader", ...flags],
+  args: graphicsArgs(backend),
 });
 try {
   const page = await browser.newPage({ viewport: { width: 960, height: 600 } });
@@ -37,6 +26,8 @@ try {
   if (backend === "classic") {
     await page.addInitScript(() => {
       Object.defineProperty(navigator, "gpu", { value: undefined });
+      // Exercise the direct socket and its delayed-stop correction too.
+      Object.defineProperty(window, "Worker", { value: undefined });
       Object.defineProperty(
         HTMLCanvasElement.prototype,
         "transferControlToOffscreen",
@@ -51,6 +42,18 @@ try {
     });
   }
   page.context().on("request", (r) => requests.push(r.url()));
+  const motion = [];
+  let ack;
+  watchBridge(page, {
+    sent(op, data) {
+      if (op !== 2) return;
+      motion.push([data.readUInt32LE(), data.readFloatLE(4), data.readFloatLE(8)]);
+      if (motion.length > 6) motion.shift();
+    },
+    received(op, data) {
+      if (op === 0x87) ack = [data.readUInt32LE(), data.readUInt32LE(4)];
+    },
+  });
   page.on("websocket", (s) => sockets.push(s.url()));
   await page.addInitScript(() => {
     document.addEventListener("world:floor", ({ detail: d }) => {
@@ -58,60 +61,154 @@ try {
       const where = d.project(d.self, d.self);
       window.landingPose = {
         y: -where.z * 50,
+        guided: d.guided,
         room: Number(d.room.number),
+        layer: d.layer,
         tickX: d.self.x,
         tickY: d.self.y,
       };
+      const stop = window.stopOnArrival;
+      if (stop && stop.room === window.landingPose.room && stop.layer === d.layer) {
+        // Release on the first reported crossing. A round trip through the
+        // test driver can leave W held for an entire second during a GPU stall.
+        window.stopOnArrival = null;
+        window.dispatchEvent(new KeyboardEvent("keyup", { key: stop.key }));
+      }
     });
   });
   const url = new URL(base);
   url.searchParams.delete("renderer");
-  await page.goto(url.href);
-  await page.locator("#boardPacket").click();
+  // Start once the menu module has run. Waiting for every title asset
+  // can leave an idle tab in the full-screen tour before this click.
+  await boardPacket(page, url.href);
   await page.waitForFunction(
     () =>
       window.landingPose &&
       +document.querySelector("#scene").dataset.frames > 1,
   );
+  const hasSplats = backend !== "classic";
+  const scene = page.locator("#scene");
+  if (hasSplats) {
+    await page.waitForFunction((mode) => {
+      const canvas = document.querySelector(".deck-glass:not([hidden])");
+      if (document.querySelector("#scene").dataset.deckSplats !== mode ||
+          canvas?.dataset.degree !== "4" || +canvas.dataset.splats < 1)
+        return false;
+      const meter = new OffscreenCanvas(32, 20).getContext("2d");
+      meter.drawImage(canvas, 0, 0, 32, 20);
+      const rgba = meter.getImageData(0, 0, 32, 20).data;
+      let covered = 0;
+      for (let i = 3; i < rgba.length; i += 4) if (rgba[i] > 150) ++covered;
+      return covered > 100;
+    }, backend, { timeout: 45000 });
+    assert(requests.some(u => u.endsWith("/deck/0_0.spz")));
+    assert(!requests.some(u => u.endsWith("/deck/0_-4.spz")), "unseen aft deck was loaded on boarding");
+    if (pictures) {
+      await mkdir(pictures, { recursive: true });
+      await page.screenshot({ path: pictures + "/boarding.jpg", quality: 95 });
+    }
+    await page.keyboard.press("v");
+    assert.equal(await scene.getAttribute("data-deck-splats"), null);
+    assert.equal(await page.locator(".deck-glass").isVisible(), false);
+    await page.keyboard.press("v");
+    assert.equal(await scene.getAttribute("data-deck-splats"), backend);
+  }
   assert(
     !requests.some((u) => /\/(gilt-stair|moon-deck)\.spz$/.test(u)),
     "boarding loaded the two distant stair models",
   );
-  const initial = await page.evaluate(() => window.landingPose.room);
+  const separate = await page.evaluate(async () => (await import("/lobby.js")).separate);
+  const initial = await page.evaluate(() => window.landingPose);
+  if (!hasSplats && !separate) {
+    // Delay the first stop until one tick has actually crossed the seam.
+    // The register should bring the guest back to the original landing.
+    await page.evaluate((room) => {
+      const send = WebSocket.prototype.send;
+      WebSocket.prototype.send = function (data) {
+        if (data instanceof ArrayBuffer && data.byteLength === 15) {
+          const frame = new DataView(data);
+          if (frame.getUint8(2) === 2 && !frame.getFloat32(7, true) && !frame.getFloat32(11, true)) {
+            WebSocket.prototype.send = send;
+            const release = () => {
+              if (window.landingPose.room === room) return;
+              window.crossedBeforeStop = true;
+              document.removeEventListener("world:floor", release);
+              send.call(this, data);
+            };
+            document.addEventListener("world:floor", release);
+            release();
+            return;
+          }
+        }
+        send.call(this, data);
+      };
+    }, initial.room);
+  }
   await page.locator("#directory").click();
   await page.locator("#lanternRoute").click();
   await page.waitForFunction(
-    () => Math.abs(window.landingPose.y) > 3350,
+    () => !window.landingPose.guided && Math.abs(window.landingPose.y) > 3350,
     null,
     { timeout: 60000 },
-  );
+  ).catch(async error => {
+    console.error({ initial, motion, ack, sockets, errors,
+      current: await page.evaluate(() => window.landingPose) });
+    throw error;
+  });
   await page.waitForTimeout(700);
   const start = await page.evaluate(() => window.landingPose);
-  assert.equal(start.room, initial, "guided approach crossed the threshold");
+  if (!hasSplats && !separate)
+    assert(await page.evaluate(() => window.crossedBeforeStop), "stop arrived without crossing the seam");
+  assert.equal(start.room, initial.room, "guided approach changed salons");
+  assert.equal(start.layer, initial.layer, "guided approach changed decks");
   const north = start.y > 0;
-  const other = initial + (north ? -25 : 25);
-  const hasSplats = backend !== "classic";
-  const scene = page.locator("#scene");
+  // The stock world folds into the next row of 25 salons. On WebRTC
+  // the same physical threshold moves to the next deck in this salon.
+  const other = separate
+    ? { room: initial.room, layer: initial.layer + (north ? 1 : -1) }
+    : { room: initial.room + (north ? -25 : 25), layer: initial.layer + (north ? -25 : 25) };
   const mode = hasSplats ? "gaussian-splat-" + backend : "doom-software";
   // The guided walk can reach the landing while a cold graphics pipeline compiles.
   await page.waitForFunction((m) => document.querySelector("#scene").dataset.renderer === m,
     mode, { timeout: 45000 });
   assert.equal(await scene.getAttribute("data-renderer"), mode);
+  assert.equal(await scene.getAttribute("data-deck-splats"), north || !hasSplats ? null : backend);
   if (hasSplats) {
+    assert.equal(await page.locator(".lantern-glass").getAttribute("data-degree"), "4");
     for (const file of ["gilt-stair.spz", "moon-deck.spz"])
       assert(
         requests.some((u) => u.endsWith(file)),
         file,
       );
   }
-  if (pictures) await mkdir(pictures, { recursive: true });
+  async function backing(wheelhouse) {
+    // Only the pilothouse end has a view back into MAP01. Read the
+    // actual pixels through the projected opening on both landings.
+    await page.waitForFunction(visible => {
+      const deck = document.querySelector(".deck-glass");
+      if (!visible) return deck?.hidden;
+      if (deck?.hidden || deck?.dataset.ready !== "true" || !deck.style.clipPath.startsWith("polygon("))
+        return false;
+      const ctx = new OffscreenCanvas(32,20).getContext("2d");
+      ctx.drawImage(deck, 0,0,32,20);
+      const data = ctx.getImageData(14,9,4,2).data;
+      return data.filter((v,i) => i%4 === 3 && v > 150).length >= 5;
+    }, wheelhouse, { timeout: 45000 });
+  }
   async function witness(isNorth) {
     if (!hasSplats) return;
     const name = isNorth ? "gilt-stair" : "moon-deck";
-    await page.waitForFunction(
-      (n) => document.querySelector("#scene").dataset.landing === n,
-      name,
-    );
+    try {
+      await page.waitForFunction(
+        (n) => document.querySelector("#scene").dataset.landing === n,
+        name,
+      );
+    } catch (cause) {
+      const pose = await page.evaluate(() => ({
+        ...window.landingPose, ...document.querySelector("#scene").dataset,
+      }));
+      throw Error("Missed " + name + " at " + JSON.stringify(pose), { cause });
+    }
     // Read the painted canvas, independently of the renderer label. The runner
     // underfoot is red damask on the gilt stair and jade on the moon deck.
     const color = await page.waitForFunction(
@@ -140,6 +237,7 @@ try {
       { polling: 150, timeout: 20000 },
     );
     console.log(name, "rendered RGB", await color.jsonValue());
+    await backing(!north);
     if (pictures)
       await page.screenshot({
         path: pictures + "/" + name + ".jpg",
@@ -147,36 +245,48 @@ try {
       });
   }
   await witness(north);
+  if (hasSplats) {
+    for (let i=0; i<13; i++) await page.keyboard.press("q");
+    await backing(north);
+    if (pictures) await page.screenshot({path: pictures + "/return.jpg", quality: 95});
+    for (let i=0; i<13; i++) await page.keyboard.press("x");
+    await backing(!north);
+  }
   await page.keyboard.press("v");
   assert.equal(await scene.getAttribute("data-renderer"), "doom-software");
   await page.keyboard.press("v");
-  async function cross(key, room) {
+  async function cross(key, target) {
+    await page.evaluate(stop => { window.stopOnArrival = stop; }, { ...target, key });
     await page.keyboard.down(key);
     try {
-      await page.waitForFunction((n) => window.landingPose.room === n, room, {
+      await page.waitForFunction(({room, layer}) =>
+        window.landingPose.room === room && window.landingPose.layer === layer, target, {
         polling: 20,
         timeout: 8000,
       });
     } finally {
       await page.keyboard.up(key);
+      await page.evaluate(() => { window.stopOnArrival = null; });
     }
   }
   await cross("w", other);
   await witness(!north);
   await cross("s", initial);
-  assert.equal(await page.evaluate(() => window.landingPose.room), initial);
+  const end = await page.evaluate(() => window.landingPose);
+  assert.equal(end.room, initial.room);
+  assert.equal(end.layer, initial.layer);
   assert.equal(sockets.length, 1);
   assert.equal(new URL(sockets[0]).pathname, "/ws");
   assert.deepEqual(errors, []);
   console.log(
     mode,
     "crossed",
-    initial,
+    initial.room, initial.layer,
     "→",
-    other,
+    other.room, other.layer,
     "→",
-    initial,
-    "through one stock bridge connection",
+    initial.room, initial.layer,
+    separate ? "via WebRTC" : "through one stock bridge connection",
   );
 } finally {
   await browser.close();

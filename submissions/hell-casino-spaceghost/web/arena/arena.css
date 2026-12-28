@@ -8,6 +8,13 @@ body.in-ring #scene {
 body.in-ring .lantern-glass {
   z-index: 1;
 }
+/* Seen through an exit, the two deck layers sit above the ring but below
+   the clipped actors and weapon on #ringInk, the last canvas in DOM order. */
+body.in-ring .portal-base,
+body.in-ring .portal-glass,
+body.in-ring .wardrobe {
+  z-index: 2;
+}
 body.in-ring
   :is(
     .world-labels,
@@ -18,7 +25,7 @@ body.in-ring
     .hud,
     #passengerChat,
     #passageState,
-    #inspect,
+    .nearby-actions,
     #popStatus,
     .revue-ledger,
     .revue-state,
@@ -31,11 +38,6 @@ body.in-ring
   display: none !important;
 }
 #ringSign {
-  position: absolute;
-  z-index: 7;
-  left: 50%;
-  bottom: 20%;
-  transform: translateX(-50%);
   border: 1px solid #e4ab66;
   background: #241914ed;
   color: #ffdda8;
@@ -231,10 +233,6 @@ body.in-ring
 }
 
 #crewSign {
-  position: absolute;
-  bottom: 9.8rem;
-  right: clamp(8px, 2vw, 28px);
-  z-index: 6;
   color: #fff0d3;
   background: #1a302bec;
   border: 1px solid #b29462;
@@ -242,9 +240,6 @@ body.in-ring
   padding: 0.57rem 0.85rem;
   font: inherit;
   box-shadow: 0 2px 12px #08161280;
-}
-body.in-ring #crewSign {
-  display: none;
 }
 #crewTalk {
   width: min(35rem, 92vw);
@@ -267,7 +262,7 @@ body.in-ring #crewSign {
 }
 .crew-face {
   aspect-ratio: 1;
-  background: url(../art/packet-crew.webp) no-repeat;
+  background: url(../lantern/portraits.webp) no-repeat;
   background-size: 400% 300%;
   margin: 0 -0.5rem 0 0.1rem;
 }
@@ -323,7 +318,6 @@ body.in-ring #crewSign {
 }
 @media (max-width: 600px) {
   #crewSign {
-    bottom: clamp(6.8rem, 26vh, 8.3rem);
     font-size: 0.82rem;
   }
 }
@@ -480,7 +474,7 @@ body.in-ring #crewSign {
   }
 }
 
-#parlorSign { position:absolute; left:50%; bottom:24%; transform:translateX(-50%); z-index:5;
+#parlorSign {
   color:#fff1cb; background:#24201b; border:1px solid #c69b61; padding:.55rem 1rem; border-radius:3px; }
 #parlorSeat { width:min(26rem,90vw); color:#f3e5c4; border:1px solid #c4a576; background:#17282a; padding:1.3rem; }
 #parlorSeat header, #parlorSeat footer { display:flex; align-items:center; justify-content:space-between; gap:1rem; }

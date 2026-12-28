@@ -3,7 +3,8 @@ import { readFile } from "node:fs/promises";
 import { WadParser } from "../web/vendor/wad-parser.js";
 import { decodeDeck } from "../web/deck.js";
 import { blitSprite } from "../web/revue-world.js";
-import { eyeHeight, halfOpening, crossDoor, throughDoor, ringMouth } from "../web/arena/portals.js";
+import { approachDistance, eyeHeight, halfOpening, crossDoor, throughDoor, ringMouth } from "../web/arena/portals.js";
+import { deckStride, strideLimit, fromMap, salonCenter, toMap } from "../web/coordinates.js";
 import { doors } from "../web/rooms.js";
 const file = await readFile(
   new URL("../web/maps/hellcasino.wad", import.meta.url),
@@ -50,6 +51,98 @@ for (const name of ["HCNAV", "HCPLACES", "HCSTAFF", "HCGAMES", "HCBASIN"]) {
 assert.equal(deck.map.name, "MAP01");
 assert(deck.map.subsectors.length > 1);
 assert.equal(deck.sectorAt(deck.spawn.x, deck.spawn.z).tag, 1);
+// The last waypoint must cross the door, even from the outer edge of
+// the preceding waypoint's acceptance circle in protocol coordinates.
+const salon = { x: 5000, y: 5000 };
+// A frame stall cannot hold a key through the arch and the wall behind it.
+// Check both approaches on all four doors and the clear run without a door.
+const arches = deck.places.filter(place => place.portal);
+assert.equal(arches.length, 4);
+for (const gate of arches) {
+  for (const side of [1, -1]) {
+    const p = fromMap({x: gate.x, y: gate.y + side * approachDistance}, salon, false);
+    const [dx, dy] = deckStride(deck.nav, p, 0, -side);
+    const ticks = strideLimit(deck.nav, arches, p, dx, dy);
+    const step = n => toMap({x: p.x + 5 * n * dx, y: p.y + 5 * n * dy}, salon, false);
+    assert.equal(ticks, 2, gate.name);
+    assert(crossDoor(step(1), step(2), gate));
+    assert.equal(strideLimit(deck.nav, arches, p, 0, 0), 0);
+  }
+}
+const landing = fromMap({x: 1218, y: 508}, salon, false);
+assert.equal(strideLimit(deck.nav, arches, landing, 0, -1), 2);
+assert.equal(strideLimit(deck.nav, [], landing, 0, -1), 3);
+// The bridge can acknowledge several held-key ticks after a stalled frame.
+// Include the partition north of boarding, both stretched outer decks and
+// cells where a normalized five-unit MOVE can overshoot the nearest floor.
+const stride = (p, x, y) => {
+  const [dx, dy] = deckStride(deck.nav, p, x, y);
+  return { x: Math.fround(p.x + 5 * dx), y: Math.fround(p.y + 5 * dy) };
+};
+let recovered = 0;
+for (let row = -3743; row < 3743; row += 16) {
+  for (let col = -2687; col < 2687; col += 16) {
+    if (deck.nav.canWalk(col, row)) continue;
+    const safe = deck.nav.onDeck(col, row);
+    if (Math.hypot(safe.x - col, safe.y - row) > 172) continue;
+    let p = fromMap({ x: col, y: row }, salon, false);
+    assert.deepEqual(deckStride(deck.nav, p, 0, 0), [0, 0]);
+    for (let tick = 0; tick < 12; ++tick) {
+      p = stride(p, 0, -1);
+      const q = toMap(p, salonCenter(p), false);
+      if (deck.nav.canWalk(q.x, q.y)) break;
+      assert(tick < 11, "stuck at " + col + ", " + row);
+    }
+    ++recovered;
+  }
+}
+assert(recovered > 30000);
+for (const sign of [-1, 1]) {
+  const start = fromMap({ x: 0, y: sign * 3700 }, salon, false);
+  const end = stride(start, 0, sign);
+  assert.equal(salonCenter(end).y, salon.y - sign * 400);
+  assert.deepEqual(stride(end, 0, -sign), {
+    x: Math.fround(start.x), y: Math.fround(start.y),
+  });
+}
+// Wall sliding also tests the full step after rejecting one axis.
+for (const x of [88, 107, 120]) {
+  const start = fromMap({ x, y: -60 }, salon, false);
+  for (const dy of [-1, 0, 1]) {
+    const end = stride(start, 1, dy);
+    assert(deck.nav.visible({ x, y: -60 }, toMap(end, salon, false)));
+  }
+}
+// A final MOVE can settle within 28 map units (24 on WebRTC), or within
+// 2.6 protocol units in the challenge. The latter covers several cells.
+// A pier or a machine between the arrival and the stop hides its prompt.
+for (const tag of [203, 301, 302, 303, 304, 305, 306, 307, 403]) {
+  const stop = deck.places.find(place => place.tag === tag);
+  assert(deck.nav.canWalk(stop.x, stop.y), stop.name + " needs a clear aisle");
+  const center = fromMap(stop, salon, false);
+  for (let angle = 0; angle < 360; angle++) {
+    const a = angle * Math.PI / 180;
+    const edge = (p, r) => ({ x: p.x + r * Math.cos(a), y: p.y + r * Math.sin(a) });
+    const protocol = toMap(edge(center, 2.6), salon, false);
+    assert(deck.nav.visible(protocol, stop), stop.name + " protocol approach " + angle);
+    assert(deck.nav.visible(edge(stop, 28), stop), stop.name + " deck approach " + angle);
+  }
+}
+for (const gate of deck.places.filter(p => p.portal)) {
+  assert(deck.staff.some(s => s.area === gate.parlor && s.greeting), gate.name + " has a host");
+  const from = { x: gate.x, y: gate.y - approachDistance };
+  const to = { x: gate.x, y: gate.y + approachDistance };
+  assert.deepEqual(deck.nav.path(from, to), [to]);
+  const begin = fromMap(from, salon, false), end = fromMap(to, salon, false);
+  for (let i = 0; i < 360; i++) {
+    const angle = i * Math.PI / 180;
+    const edge = (p, r) => toMap({
+      x: p.x + r * Math.cos(angle), y: p.y + r * Math.sin(angle)
+    }, salon, false);
+    assert(crossDoor(edge(begin, 3.8), to, gate), gate.portal + " approach " + i);
+    assert(edge(end, 2.6).y > gate.y, gate.portal + " must finish beyond the arch");
+  }
+}
 for (const [mode, engine] of [["boarding", "doom"], ["lantern", "build"]]) {
   const gate = deck.places.find(p => p.portal === mode);
   assert.equal(gate.engine, engine);

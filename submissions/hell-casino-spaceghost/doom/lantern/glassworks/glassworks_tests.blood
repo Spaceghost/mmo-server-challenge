@@ -1,0 +1,190 @@
+namespace glassworks
+
+test "degree four reconstructs a fourth power lobe in any direction" {
+    let pole = unit(Direction { x: 0.24, y: -0.65, z: 0.1 })
+    let fit = lobe(pole, 4.0)
+    for i in 0..29 {
+        let angle = std.f32.TAU*i.to_f32()/29.0
+        let d = unit(Direction { x: std.f32.sin(angle), y: 0.14, z: std.f32.cos(angle) })
+        let basis = harmonics(d)
+        let sum: f32 = 0.2
+        for j in 0..24 { sum += fit[j]*basis[j] }
+        let v = (1.0 + dot(d, pole))*0.5
+        assert std.f32.abs(sum - v*v*v*v) < 0.00001
+    }
+}
+
+test "two lamps retain separate colours and reflection directions" {
+    let normal = Direction { x: 0.0, y: 1.0, z: 0.0 }
+    let side = Direction { x: 1.0, y: 0.0, z: 0.0 }
+    let gloss = empty_gloss()
+    illuminate(mut gloss, normal, normal, color.Rgb.new(1.0, 0.0, 0.0), 4.0, 0.5)
+    illuminate(mut gloss, normal, side, color.Rgb.new(0.0, 0.0, 1.0), 4.0, 0.75)
+    assert gloss.weight == 1.25
+    let basis = harmonics(Direction { x: 0.0, y: -1.0, z: 0.0 })
+    let rgb = gloss.mean
+    for j in 0..24 {
+        rgb.r += gloss.bands[j].r*basis[j]
+        rgb.g += gloss.bands[j].g*basis[j]
+        rgb.b += gloss.bands[j].b*basis[j]
+    }
+    assert std.f32.abs(rgb.r - 0.5) < 0.00001
+    assert rgb.g == 0.0
+    assert std.f32.abs(rgb.b - 0.75/16.0) < 0.00001
+}
+
+test "the ambient cube chooses the correct side and blends at diagonal normals" {
+    let x = color.Rgb.new(1.0, 0.0, 0.0)
+    let y = color.Rgb.new(0.0, 1.0, 0.0)
+    let z = color.Rgb.new(0.0, 0.0, 1.0)
+    let black = color.Rgb.new(0.0, 0.0, 0.0)
+    let fill = [x, black, black, y, z, black]
+    let d = unit(Direction { x: 1.0, y: -2.0, z: 2.0 })
+    let light = indirect(fill, d)
+    assert std.f32.abs(light.r - 1.0/9.0) < 0.00001
+    assert std.f32.abs(light.g - 4.0/9.0) < 0.00001
+    assert std.f32.abs(light.b - 4.0/9.0) < 0.00001
+    let reverse = indirect(fill, Direction { x: -d.x, y: -d.y, z: -d.z })
+    assert reverse.r + reverse.g + reverse.b == 0.0
+}
+
+test "emissive glass has a DC colour but no view-dependent light" {
+    let out = Vec.with_capacity<u8>(75)
+    for _ in 0..3 { out.push(0) }
+    let black = color.Rgb.new(0.0, 0.0, 0.0)
+    encode(mut out, color.Rgb.from_srgb_u8(255, 128, 0), black, empty_gloss(), 0)
+    assert out.len() == 75
+    assert out[0] == 195 && out[1] == 128 && out[2] == 60
+    for i in 3..75 { assert out[i] == 128 }
+}
+
+test "shared map-space probes give a continuous blend across a tile seam" {
+    let cold = color.Rgb.new(0.0, 0.0, 1.0)
+    let warm = color.Rgb.new(1.0, 0.0, 0.0)
+    let fill = [cold,cold,cold,cold,cold,cold,warm,warm,warm,warm,warm,warm]
+    let probes = [Direction { x: 256.0, y: 56.0, z: 0.0 }, Direction { x: 768.0, y: 56.0, z: 0.0 }]
+    let up = Direction { x: 0.0, y: 1.0, z: 0.0 }
+    let p = Direction { x: 512.0, y: 56.0, z: 0.0 }
+    let seam = indirect(ambient(probes, fill, 512.0, p), up)
+    assert seam.r == 0.5 && seam.b == 0.5 && seam.g == 0.0
+    let edge = indirect(ambient(probes, fill, 512.0, probes[0]), up)
+    assert edge.r == 0.0 && edge.b == 1.0
+    let far = Direction { x: 2048.0, y: 56.0, z: 0.0 }
+    assert indirect(ambient(probes, fill, 512.0, far), up).r == 1.0
+}
+
+priv fn evaluate(g: Gloss, direction: Direction) -> color.Rgb {
+    let value = g.mean
+    let y = harmonics(direction)
+    for i in 0..24 {
+        value.r += y[i]*g.bands[i].r
+        value.g += y[i]*g.bands[i].g
+        value.b += y[i]*g.bands[i].b
+    }
+    value
+}
+
+test "reflected constant light has an exact grazing highlight" {
+    let n = unit(Direction { x: -0.6, y: 0.3, z: -0.1 })
+    let rgb = color.Rgb.new(0.5, 1.0, 0.0)
+    let g = empty_gloss()
+    reflections(mut g, n, [rgb; 6], 1.0)
+    assert g.weight == 1.0
+    for i in 0..64 {
+        let a = std.f32.TAU*i.to_f32()/64.0
+        let d = unit(Direction { x: std.f32.sin(a), y: 0.6, z: std.f32.cos(a) })
+        let sine2 = 1.0 - dot(n, d)*dot(n, d)
+        let expected = 0.18+0.32*sine2*sine2
+        let value = evaluate(g, d)
+        assert std.f32.abs(value.r - expected*0.5) < 0.00001
+        assert std.f32.abs(value.g - expected) < 0.00001
+        assert value.b == 0.0
+    }
+}
+
+test "a chrome floor reflects the colours of opposing walls" {
+    let n = Direction { x: 0.0, y: 1.0, z: 0.0 }
+    let red = color.Rgb.new(1.0, 0.0, 0.0)
+    let blue = color.Rgb.new(0.0, 0.0, 1.0)
+    let g = empty_gloss()
+    reflections(mut g, n, [red,blue,red,blue,red,blue], 1.0)
+    let floor = evaluate(g, Direction { x: 0.0, y: -1.0, z: 0.0 })
+    let left = evaluate(g, Direction { x: -1.0, y: 0.0, z: 0.0 })
+    let right = evaluate(g, Direction { x: 1.0, y: 0.0, z: 0.0 })
+    assert floor.r > floor.b + 0.17
+    assert left.b > left.r + 0.17
+    assert std.f32.abs(right.r - left.b) < 0.00001
+    assert std.f32.abs(right.b - left.r) < 0.00001
+}
+
+test "a uniform silhouette has no preferred stitch direction" {
+    let data: [u8; 4] = [32,64,128,255]
+    let q = stitch(data, 0, 0, 1, 1)
+    assert q.xx == q.yy
+    assert q.xy == 0.0
+    let cloth = embroider(data, 1, 1)
+    assert cloth.len() == 64
+    for i in 0..16 {
+        assert cloth[4*i] == 32
+        assert cloth[4*i+1] == 64
+        assert cloth[4*i+2] == 128
+        assert cloth[4*i+3] > 0
+    }
+}
+
+test "the glove keeps the same centre on the denser grid" {
+    let cloth = sample_cloth([32,64,128,255], 1, 1, 8)
+    assert cloth.len() == 256
+    for i in 0..64 {
+        assert cloth[4*i] == 32
+        assert cloth[4*i+2] == 128
+        assert cloth[4*i+3] == cloth[4*(63-i)+3]
+    }
+    assert cloth[4*27+3] > cloth[3]
+}
+
+test "transparent palette entries contribute neither dye nor coverage" {
+    let cloth = embroider([255,0,0,0], 1, 1)
+    for b in cloth { assert b == 0 }
+}
+
+test "cloth follows a narrow vertical seam without mixing opposite borders" {
+    let seam: [u8; 36] = [
+        0,0,0,0, 120,24,44,255, 0,0,0,0,
+        0,0,0,0, 120,24,44,255, 0,0,0,0,
+        0,0,0,0, 120,24,44,255, 0,0,0,0
+    ]
+    let q = stitch(seam, 1, 1, 3, 3)
+    assert q.xx > q.yy
+    let dye = embroider(seam, 3, 3)
+    assert dye.len() == 12*12*4
+    assert dye[4*(5*12+5)+3] > 192
+    assert dye[4*(5*12)+3] == 0
+}
+
+test "antialiased edges preserve colour with less coverage" {
+    let soft = embroider([240,30,10,112], 1, 1)
+    let full = embroider([240,30,10,255], 1, 1)
+    assert soft[20] == 240
+    assert soft[21] == 30
+    assert soft[23] > 0
+    assert soft[23] < full[23]
+}
+
+test "Doom's translations dye the coat while preserving the buttons" {
+    let cloth = livery([50,55,33,255, 206,149,52,183, 40,84,35,0])
+    assert cloth.len() == 48
+    for j in 0..4 {
+        let i = j*12
+        assert cloth[i+3] == 255
+        assert cloth[i+4] == 206
+        assert cloth[i+5] == 149
+        assert cloth[i+6] == 52
+        assert cloth[i+7] == 183
+        assert cloth[i+11] == 0
+    }
+    assert cloth[1] > cloth[0]
+    assert cloth[14] > cloth[12]
+    assert cloth[24] > cloth[25]
+    assert cloth[36] > cloth[24]
+}

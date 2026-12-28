@@ -51,7 +51,7 @@ crew = [
      "Which way is home?", "Walk beneath the clock when the return stair is open. You can also dial your salon in the register.", 2),
     (0, 156, 28, "Ada, boarding steward", "Grand Saloon",
      "Welcome aboard, friend.", "Got your river legs yet? I’ve a deck plan in my pocket and time to spare.",
-     "What can I do on my own?", "Take the port aisle aft for the Furnace Club and the Doom drill. The Glasshouse is forward to starboard. Look through its silver doorway and you can see Moonwake in the Duke engine.", 3),
+     "What can I do on my own?", "Go aft on the port side for the boarding drill at the Furnace Club. Forward to starboard, take the silver door in the Glasshouse to Last Lantern on Dead Letter Quay.", 3),
     (760, 346, 37, "Remy, mirror keeper", "Mirror passage",
      "I’ll give your reflection a clean collar.", "I’ll hold the lamp while you look. That other hallway always looks a little brighter.",
      "What does the mirror do?", "Its passage opens a paired salon. Take the mirror there and you’ll end up back on this side.", 4),
@@ -66,5 +66,5 @@ crew = [
      "What's through the iron doorway?", "The Boiler Ring. You can watch the boarders from here. Step through and they're yours. The dice and the gunmen keep to their own floors.", None),
     (1154, 600, 32, "Pearl, wheel keeper", "Glasshouse",
      "For the musicians, with thanks.", "Listen for the ivory ball. It rolls a little longer when the boat rounds a bend.",
-     "Where does the moonlit door lead?", "Right out onto Moonwake. Walk back the way you came and I'll keep a place at the wheel for you.", None),
+     "Where does the moonlit door lead?", "To the ferry watch. Light three gold lamps and walk back through the arch. I'll keep a place at the wheel for you.", None),
 ]

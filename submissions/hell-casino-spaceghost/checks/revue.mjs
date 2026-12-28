@@ -30,6 +30,7 @@ async function board(ctx, name) {
         const q = d.project(d.self, d.self);
         window.lastDeck = {
           room: d.room.key,
+          walking: d.guided,
           x: Math.round(q.x * 50),
           y: Math.round(-q.z * 50),
         };
@@ -47,6 +48,18 @@ async function embark(p) {
   await p.locator("#boardPacket").click();
   await p.locator("#scene[data-renderer]").waitFor({ timeout: 45000 });
   await p.locator("#pop:enabled").waitFor({ timeout: 30000 });
+}
+async function checkPrompts(p) {
+  // Beau can stand beside the garden. Both buttons must work in that case.
+  const blocked = await p.locator(".nearby-actions button:visible").evaluateAll(
+    (buttons) => buttons.filter((b) => {
+      const box = b.getBoundingClientRect();
+      return document.elementFromPoint(
+        box.left + box.width / 2, box.top + box.height / 2,
+      ) !== b;
+    }).map((b) => b.id),
+  );
+  assert.deepEqual(blocked, [], "another prompt covered a deck action");
 }
 async function walk(p, title) {
   await p.bringToFront();
@@ -74,6 +87,14 @@ async function walk(p, title) {
         );
         throw error;
       });
+    assert.equal(await p.evaluate(() => window.lastDeck.walking), false);
+    if (title === "Ghost-Light Garden") {
+      const size = p.viewportSize();
+      for (const viewport of [{ width: 390, height: 760 }, { width: 667, height: 375 }, size]) {
+        await p.setViewportSize(viewport);
+        await checkPrompts(p);
+      }
+    }
     if (
       title === "The Borrowed Tune" &&
       !(await p.evaluate(() => navigator.maxTouchPoints))

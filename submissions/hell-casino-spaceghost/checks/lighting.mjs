@@ -1,0 +1,154 @@
+// Read rendered pixels from the shipping painter. A decoder accepting the
+// degree-four header alone does not imply that the shader uses all 24 terms.
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { gunzipSync, gzipSync } from "node:zlib";
+import { graphicsArgs } from "./graphics.mjs";
+
+const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || "playwright-core");
+const [base, backend = "webgl2"] = process.argv.slice(2);
+assert(base && ["webgl2", "webgpu"].includes(backend));
+const file = new URL("../web/lantern/boiler-ring.spz", import.meta.url);
+const packed = await readFile(file);
+const reference = gunzipSync(packed);
+const splats = reference.readUInt32LE(8);
+assert.equal(reference[12], 4);
+// Keep positions, rotation, opacity, base colour and the first three bands.
+// Each point has 24 RGB coefficients. The last nine make up degree four.
+for (let i = 0; i < splats; i++) {
+  const offset = 16 + 20 * splats + 72 * i;
+  reference.fill(128, offset + 45, offset + 72);
+}
+const browser = await chromium.launch({
+  executablePath: process.env.CHROME_BIN,
+  args: graphicsArgs(backend),
+});
+try {
+  const page = await browser.newPage();
+  const url = new URL("/light-test", base).href;
+  await page.route(url, route => route.fulfill({ contentType: "text/html", body: "<canvas></canvas>" }));
+  await page.route("**/lantern/without-four.spz", route => route.fulfill({
+    contentType: "application/octet-stream", body: gzipSync(reference, { level: 1 }),
+  }));
+  await page.goto(url);
+  // Make a tiny two-pose atlas. Changing the bounced light must never
+  // accumulate on the last frame, affect the neighbouring pose or fill
+  // the transparent border of a weapon with black.
+  const tiles = await page.evaluate(async () => {
+    const { drawTile } = await import("/arena/relight.js");
+    const atlas = new OffscreenCanvas(4, 2);
+    const art = atlas.getContext("2d");
+    art.fillStyle = "#406080";
+    art.fillRect(2, 0, 2, 2);
+    art.clearRect(3, 0, 1, 1);
+    const out = new OffscreenCanvas(2, 2).getContext("2d", { willReadFrequently: true });
+    function frame(col, levels) {
+      out.clearRect(0, 0, 2, 2);
+      drawTile(out, atlas, col, 0, 2, 0, 0, 2, levels);
+      return [...out.getImageData(0, 0, 2, 2).data];
+    }
+    const levels = [128, 64, 32, 32, 64, 128];
+    return [frame(1, levels), frame(1, levels.slice()), frame(0, levels),
+      frame(1, levels.slice(3).concat(levels.slice(0, 3))), frame(1), frame(1, levels)];
+  });
+  const [first, repeat, empty, reverse, original, restored] = tiles;
+  assert.deepEqual(first, [128,96,64,255, 0,0,0,0, 32,96,255,255, 32,96,255,255]);
+  assert.deepEqual(repeat, first);
+  assert(empty.every(v => v === 0));
+  assert.deepEqual(reverse, [32,96,255,255, 0,0,0,0, 128,96,64,255, 128,96,64,255]);
+  assert.deepEqual(original.slice(0, 4), [64,96,128,255]);
+  assert.deepEqual(restored, first);
+  const shadows = await page.evaluate(async () => {
+    const { groundActors } = await import("/lantern/contact.js");
+    const ctx = new OffscreenCanvas(640, 400).getContext("2d", { willReadFrequently: true });
+    const mask = new Uint8Array(640 * 400);
+    const camera = { x: 0, y: 0, yaw: 0, h: 48, horizon: 0 };
+    const actor = { x: 0, y: 160 };
+    // Eight units above the main deck. The foot projects to (320, 280).
+    function sample(visible, bits) {
+      const deck = { staff: [actor], sectorAt: () => ({ floorHeight: 8 }), units: 50,
+        nav: { visible: () => visible } };
+      ctx.clearRect(0, 0, 640, 400);
+      ctx.fillStyle = "white";
+      ctx.fillRect(315, 180, 10, 100);
+      mask[270 * 640 + 320] = bits;
+      groundActors(ctx, mask, camera, 4, deck);
+      const column = ctx.getImageData(320, 279, 1, 35).data;
+      return [column[0], column[7], column[31], column.at(-1)];
+    }
+    const samples = [sample(false, 5), sample(true, 1), sample(true, 5)];
+    ctx.clearRect(0, 0, 640, 400);
+    mask.fill(0);
+    for (let y = 270; y <= 279; y++) {
+      if (y < 276) mask.fill(5, y * 640 + 305, y * 640 + 312);
+      mask.fill(5, y * 640 + 329, y * 640 + 336);
+    }
+    const deck = { staff: [], sectorAt: () => ({ floorHeight: 8 }), units: 50,
+      nav: { visible: () => true } };
+    groundActors(ctx, mask, camera, 1, deck, [actor]);
+    const at = (x, y) => ctx.getImageData(x, y, 1, 1).data[3];
+    return [...samples, [at(308, 276), at(320, 280), at(332, 280), at(308, 280)]];
+  });
+  const [wall, outside, [foot, center, edge, clear], [left, gap, right, below]] = shadows;
+  assert.deepEqual(wall, [255, 0, 0, 0]);
+  assert.deepEqual(outside, wall);
+  assert.equal(foot, 255, "The sprite remains in front of its shadow");
+  assert(center > edge && edge > 0 && clear === 0);
+  assert(left > gap && right > gap && left > below, "Each sole touches its own shadow");
+  const result = await page.evaluate(async gpu => {
+    const { landing } = await import("/lantern/paint.js");
+    const canvas = document.querySelector("canvas");
+    const view = await landing(canvas, gpu, () => { throw Error("Lost graphics context"); });
+    const w = 640, h = 400;
+    const dest = new OffscreenCanvas(w, h).getContext("2d", { willReadFrequently: true });
+    const pose = [0, -82, 41, 0, w, h, 1];
+    let resting, moving;
+    async function sample(place) {
+      await view.select(place, pose);
+      for (let i = 0; i < 6; ++i) {
+        view.draw(...pose);
+        await new Promise(done => setTimeout(done, 80));
+      }
+      view.draw(...pose);
+      resting = [canvas.width, canvas.height];
+      view.draw(0, -82, 41, .001, w, h, 1);
+      moving = [canvas.width, canvas.height];
+      dest.clearRect(0, 0, w, h);
+      dest.drawImage(canvas, 0, 0);
+      return dest.getImageData(0, 0, w, h).data;
+    }
+    try {
+      await view.select("boiler-ring", pose);
+      // This burst runs in a single message, before a GPU completion
+      // callback can make room for another submission.
+      const burst = Array.from({ length: 16 }, (_, i) =>
+        view.draw(0, -82, 41, .01 * (i + 1), w, h, 1)).filter(Boolean).length;
+      const first = await sample("boiler-ring");
+      const reduced = await sample("without-four");
+      const repeat = await sample("boiler-ring");
+      let changed = 0, unstable = 0, visible = 0;
+      for (let i = 0; i < first.length; i += 4) {
+        if (first[i + 3] < 220) continue;
+        visible++;
+        const different = other => first[i] !== other[i] ||
+          first[i + 1] !== other[i + 1] || first[i + 2] !== other[i + 2];
+        if (different(repeat)) unstable++;
+        else if (different(reduced)) changed++;
+      }
+      return { backend: view.backend, ...view.stats(), visible, changed, unstable, resting, moving, burst };
+    } finally {
+      view.dispose();
+    }
+  }, backend === "webgpu");
+  console.log(result);
+  assert.equal(result.backend, backend);
+  assert.equal(result.burst, backend === "webgpu" ? 2 : 16);
+  assert.equal(result.splats, splats);
+  assert.equal(result.degree, 4);
+  assert.deepEqual(result.moving, [640, 400]);
+  if (process.env.CASINO_VULKAN === "1") assert.deepEqual(result.resting, [1280, 800]);
+  assert(result.visible > 50000);
+  assert(result.changed > 100 + result.unstable, "Missing degree-four contribution");
+} finally {
+  await browser.close();
+}

@@ -1,3 +1,4 @@
+import { frameReader, moveFrame, openBridge } from "./bridge.js";
 import {
   openFloor,
   closeFloor,
@@ -54,7 +55,6 @@ const streets = [
 let ws,
   online = false,
   rackReady = false,
-  pending = new Uint8Array(),
   wallet = 0,
   seq = 0,
   coreSeq = 0,
@@ -70,7 +70,6 @@ let ws,
 let previewSeat = false,
   compSeq = 0;
 let world,
-  openingWorld,
   lastFloor,
   queueMessage = "",
   roomDigits = "",
@@ -98,25 +97,6 @@ function interact(action, a, b) {
   }
   if (action === "directory") openRegister();
 }
-function loadWorld() {
-  if (!openingWorld) {
-    openingWorld = import("./world.js")
-      .then((m) => m.createWorld(canvas, interact, revue, arena))
-      .then((ready) => {
-        world = ready;
-        setTipAim(world.aim);
-        if (lastFloor) world.sync(lastFloor);
-        render();
-      })
-      .catch((error) => {
-        openingWorld = null;
-        $("feedback").textContent =
-          "The promenade could not open. Use the main menu to try again.";
-        throw error;
-      });
-  }
-  return openingWorld;
-}
 const supper = supperTable({
   send: (revision, action, pick) =>
     send(0xa8, 6, (d, i) => {
@@ -136,8 +116,13 @@ const supper = supperTable({
   returnToDeck: () => canvas.focus(),
   walkOut: () => returnToPromenade(),
 });
-export function enterPacket() {
-  return loadWorld();
+// Only join once the deck is playable. A failed download must not leave
+// a guest logged in behind the title screen while the player retries.
+export async function enterPacket(createWorld, doom) {
+  world = await createWorld(canvas, interact, revue, arena, doom);
+  setTipAim(world.aim);
+  render();
+  board();
 }
 const passage = midnightPassage((rev, stop, pick) =>
   send(0xa6, 6, (d, i) => {
@@ -156,11 +141,8 @@ const arena = fightingRings({
   send, ready: rackAvailable,
   eligible: () => rackAvailable() && !parlors.seated() && !table && !queued && !finalist && !previewSeat && !supper.showing && !tableRoom,
   floor: () => lastFloor, hosted: separate, isBuild: () => world?.aboardBuild,
-  prepare: (ring,engine) => world?.prepareRing(ring,engine),
-  requireRing: async (ring, engine, spawn, yaw) => {
-    await loadWorld();
-    return world.requireRing(ring, engine, spawn, yaw);
-  },
+  prepare: (ring, engine, drill) => world?.prepareRing(ring, engine, drill),
+  requireRing: (ring, engine, spawn, yaw) => world.requireRing(ring, engine, spawn, yaw),
   heading: () => world?.heading ?? 0,
   walkToPortal: walkThroughPortal,
   resumeWalk,
@@ -173,9 +155,9 @@ const crew = crewVisits({
   available: () =>
     online && rackReady && !parlors.seated() && !arena.busy() && !table && !queued && !finalist && !previewSeat && !supper.showing,
   pauseWalk: render,
-  fightCard: (area) => {
-    const index = rings.findIndex((r) => r.name === area);
-    if (index < 0 || arena.busy()) return;
+  approachDoor: arena.approachDoor,
+  fightCard: (index) => {
+    if (arena.busy()) return;
     const ring = rings[index];
     arena.departing(index);
     walkOnDeck(ring.x / deck.units, -ring.y / deck.units, 0);
@@ -257,7 +239,8 @@ for (const button of document.querySelectorAll("button[data-duke]"))
 $("buildRoute").onclick = () => {
   if (!lastFloor?.self || !world) return;
   $("register").close();
-  if (world.buildPassage()) walkOnDeck(buildBoard.x / deck.units, -buildBoard.y / deck.units, Math.PI);
+  // Face the brass boiler bank at the end of the gallery walk.
+  if (world.buildPassage()) walkOnDeck(buildBoard.x / deck.units, -buildBoard.y / deck.units, Math.PI / 2);
 };
 $("buildMark").onclick = () => $("buildRoute").click();
 $("lanternRoute").onclick = () => {
@@ -429,6 +412,14 @@ $("leave").onclick = () => {
   }
   command(6);
 };
+function move(x, y, ticks) {
+  if (ws?.readyState !== WebSocket.OPEN) return;
+  const frame = moveFrame(++coreSeq, x, y);
+  const guided = !!(ticks && ws.guide);
+  if (guided) ws.guide(frame, moveFrame(++coreSeq, 0, 0), ticks);
+  else ws.send(frame);
+  return {seq: coreSeq >>> 0, guided};
+}
 function use(aim) {
   if (!online || performance.now() < chipTime) return false;
   chipTime = performance.now() + 1050;
@@ -703,12 +694,7 @@ function processFrame(op, b) {
       u(0),
       b.getFloat32(8, true),
       b.getFloat32(12, true),
-      (x, y) =>
-        send(2, 12, (o, i) => {
-          o.setUint32(i, ++coreSeq, true);
-          o.setFloat32(i + 4, x, true);
-          o.setFloat32(i + 8, y, true);
-        }),
+      move,
       use,
       (layer) => send(4, 5, (o, i) => {
         o.setUint32(i, ++coreSeq, true);
@@ -850,7 +836,6 @@ function board() {
   if (ws && ws.readyState < WebSocket.CLOSING) return;
   const u = new URL("ws", location.href);
   u.protocol = location.protocol === "https:" ? "wss:" : "ws:";
-  pending = new Uint8Array();
   coreSeq = 0;
   seq = 0;
   chipTime = 0;
@@ -858,8 +843,7 @@ function board() {
   table = null;
   queued = false;
   finalist = false;
-  ws = new WebSocket(u);
-  ws.binaryType = "arraybuffer";
+  ws = openBridge(u, !separate);
   $("status").textContent = "Boarding";
   ws.onopen = () => {
     const requested = new URLSearchParams(location.search).get("name");
@@ -873,25 +857,8 @@ function board() {
       new Uint8Array(d.buffer, i + 1).set(n);
     });
   };
-  ws.onmessage = (e) => {
-    const chunk = new Uint8Array(e.data),
-      bytes = new Uint8Array(pending.length + chunk.length);
-    bytes.set(pending);
-    bytes.set(chunk, pending.length);
-    const d = new DataView(bytes.buffer);
-    let k = 0;
-    while (k + 3 <= bytes.length) {
-      const n = d.getUint16(k, true);
-      if (!n) {
-        ws.close();
-        return;
-      }
-      if (k + 2 + n > bytes.length) break;
-      processFrame(bytes[k + 2], new DataView(bytes.buffer, k + 3, n - 1));
-      k += n + 2;
-    }
-    pending = bytes.slice(k);
-  };
+  const receive = frameReader(processFrame);
+  ws.onmessage = e => { if (!receive(e.data)) ws.close(); };
   ws.onclose = () => {
     parlors.reset();
     collection.reset();
@@ -915,5 +882,3 @@ function board() {
     render();
   };
 }
-render();
-board();

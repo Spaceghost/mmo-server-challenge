@@ -152,7 +152,7 @@ def furnish_districts(p, iron, garden, cabin):
         )
     p.district_cells = p.grid.keys() - promenade_cells
     for tag, name, mode, site, x, y, parlor in [
-        (213, "Bonded Freight", "extraction", 2, -1760, 896, "Orpheum coliseum"),
+        (213, "Bonded Freight", "extraction", 2, -1760, 896, "The Orpheum"),
         (214, "Dead Letter Quay", "hunt", 3, 1664, -1024, "Silver Service"),
     ]:
         metal = iron.alter(step=0, height=192, walk=True, floor="HCIRON", light=200)

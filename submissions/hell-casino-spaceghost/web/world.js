@@ -1,12 +1,18 @@
 import { createDrill } from "./arena/solo.js";
-import { eyeHeight, ringMouth, throughDoor, doorOutline, paintDoor } from "./arena/portals.js";
+import { stairExit } from "./lantern/clip.js";
+import { quality, useGlass, takeDeck } from "./lantern/boarding.js";
+import { eyeHeight, ringMouth, throughDoor, doorOutline, paintDoor, portalLayers } from "./arena/portals.js";
 import { rings } from "./arena/game.js";
 import { wallDepth } from "./arena/district.js";
 import { clearLine } from "./arena/geometry.js";
-import { ringPainter, loadCast } from "./arena/paint.js";
-import createDoom from "./doom/engine.js";
-import { resources, coinSound } from "./doom/resources.js";
-import { deck, mapBytes } from "./map.js";
+import { ringPainter, loadCast, warmCast } from "./arena/paint.js";
+import { groundActors } from "./lantern/contact.js";
+import { loadWardrobe } from "./lantern/wardrobe.js";
+import { installDie, loadGratuity } from "./lantern/gratuity.js";
+import { loadLights, lightActors } from "./lantern/bounce.js";
+import { createCrowd } from "./doom/crowd.js";
+import { coinSound } from "./doom/resources.js";
+import { deck } from "./map.js";
 import { revueScenery } from "./revue-world.js";
 import { separate, tableRoom } from "./lobby.js";
 import { tableRooms, tableSouth, tableNorth, tableDepth, nearestTable, closestChair } from "./table-rooms.js";
@@ -29,8 +35,7 @@ function mapPosition(q) {
   return { x: Math.round(q.x * scale), y: Math.round(-q.z * scale) };
 }
 
-export async function createWorld(canvas, interact, revue, arena) {
-  const [doom, iwad] = await Promise.all([createDoom(), resources(mapBytes)]);
+export function createWorld(canvas, interact, revue, arena, [doom, iwad]) {
   const report = coinSound();
   doom.FS.writeFile("/doom2.wad", new Uint8Array(iwad));
   doom._casino_boot();
@@ -45,7 +50,8 @@ export async function createWorld(canvas, interact, revue, arena) {
   const voyageView = document.getElementById("voyage"),
     supperView = document.getElementById("widowTable");
   const traced = document.getElementById("traced");
-  let lantern = null, lanternBase, lanternSurface, foreground, foregroundPixels;
+  let lantern = null, lanternBase, lanternSurface, foreground, foregroundPixels, gratuity, wardrobe;
+  let deckGlass = null, deckRequested = false, deckOverlap = false;
   let openingLantern, glassKey, wantedGlass, onLanding = false, tableGlass = false;
   const failedGlass = new Set();
   let build, loadingBuild, aboardBuild = false, leftGallery = true, requestedBuild = false;
@@ -77,12 +83,11 @@ export async function createWorld(canvas, interact, revue, arena) {
   let frames = 0,
     localTips = 0,
     bursts = 0,
-    slotSerial = 0,
     pointer = null,
     dragged = false,
     pointerType = "";
-  const slots = new Map(),
-    free = [];
+  const crowd = createCrowd(doom, mapPosition);
+  const passengers = crowd.passengers;
   let duet = null;
   const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
   const doorPins = enginePortals.map((where) => ({
@@ -114,17 +119,25 @@ export async function createWorld(canvas, interact, revue, arena) {
     };
   }
   function rendererName() {
+    if (arena.active() || seated || inMap) gratuity?.hide();
+    if (arena.active() || inMap) wardrobe?.hide();
     if (arena.active()) {
       traced.hidden = true;
       if (lanternBase) lanternBase.hidden = true;
+      if (deckGlass) deckGlass.canvas.hidden = true;
+      delete canvas.dataset.deckSplats;
       if (lantern) lantern.canvas.hidden = glassKey !== canvas.dataset.ringKey;
       document.body.classList.remove("splat-table");
       return;
     }
     const glassView = !!lantern && !inMap && (onLanding || tableGlass);
     const tracedView = !!gpu && !aboardBuild && !inMap && !glassView;
+    const deckView = !!deckGlass && !inMap && !seated && (!glassView || deckOverlap);
     traced.hidden = !tracedView;
-    if (lanternBase) lanternBase.hidden = !glassView;
+    if (lanternBase) lanternBase.hidden = !glassView && !(deckView && !tracedView);
+    if (deckGlass) deckGlass.canvas.hidden = !deckView;
+    if (deckView) canvas.dataset.deckSplats = deckGlass.backend;
+    else delete canvas.dataset.deckSplats;
     if (lantern) lantern.canvas.hidden = !glassView;
     canvas.dataset.renderer = glassView
       ? "gaussian-splat-" + lantern.backend
@@ -135,11 +148,19 @@ export async function createWorld(canvas, interact, revue, arena) {
     canvas.dataset.level = aboardBuild && !inMap && !glassView ? "HELLBOAT.MAP" : "MAP01";
     document.body.classList.toggle("splat-table", tableGlass && !!tableRoom && glassView);
   }
+  let visibleRoom;
   function roomBounds() {
     if (tableRoom) {
       const { x, y, width } = tableRoom;
-      doom._casino_room_bounds(x-width, x+width, y+tableSouth, y+tableNorth);
-    } else doom._casino_room_bounds(0,0,0,0);
+      visibleRoom = [x-width, x+width, y+tableSouth, y+tableNorth];
+    } else if (onLanding) {
+      // The painted river replaces the view into the rest of MAP01.
+      // Keep the landing's occupants, including real guests and coins.
+      const north = position.y > 0;
+      visibleRoom = [-224, 224, north ? 3168 : -3744, north ? 3744 : -3168];
+    } else visibleRoom = null;
+    if (visibleRoom) doom._casino_room_bounds(...visibleRoom);
+    else doom._casino_room_bounds(0,0,0,0);
     rendererName();
   }
   document.addEventListener("tableworld", roomBounds);
@@ -151,8 +172,19 @@ export async function createWorld(canvas, interact, revue, arena) {
     old?.close();
   }
   // The CPU renderer is immediately playable while WebGPU compiles and submits a real first frame.
-  const quality = new URL(location.href).searchParams.get("renderer") || "auto";
-  const useGlass = quality === "auto" || quality === "splat" || quality === "build";
+  let lights;
+  if (useGlass && doom._casino_die) installDie(doom)
+    .catch(e => console.warn("Using the native tip", e.message));
+  if (useGlass && doom._casino_wardrobe) loadWardrobe().then(view => {
+    wardrobe = view;
+    canvas.before(view.canvas);
+  }).catch(e => console.warn("Using the native costumes", e.message));
+  if (useGlass && doom._casino_hand) loadGratuity().then(view => {
+    gratuity = view;
+    canvas.after(view.canvas);
+  }).catch(e => console.warn("Using the native glove", e.message));
+  if (useGlass) loadLights().then(field => { lights = field; })
+    .catch(e => console.warn("Keeping Doom's native sprite colours", e.message));
   function setBuild(active) {
     aboardBuild = active;
     requestedBuild = false;
@@ -172,9 +204,10 @@ export async function createWorld(canvas, interact, revue, arena) {
       .then(engine => (build = engine)).finally(() => { buildJob = null; });
     return buildJob;
   }
-  function prepareRing(ring, engine) {
+  function prepareRing(ring, engine, drill) {
     loadCast();
     warmLantern(ring.key);
+    if (useGlass && !failedGlass.has(ring.key)) warmCast(ring.wide || drill);
     if (engine === "build") loadBuild().catch(error => {
       document.getElementById("feedback").textContent = "JFBuild could not open. The Doom view is available.";
       console.warn("Ring renderer:", error.message);
@@ -217,9 +250,44 @@ export async function createWorld(canvas, interact, revue, arena) {
     lantern = null;
     onLanding = false;
     tableGlass = false;
+    deckOverlap = false;
+    glassKey = null;
     delete canvas.dataset.landing;
-    rendererName();
+    roomBounds();
     old?.dispose();
+  }
+  function prepareBase() {
+    if (lanternBase) return;
+    lanternBase = document.createElement("canvas");
+    lanternBase.width = 640;
+    lanternBase.height = 400;
+    lanternBase.setAttribute("aria-hidden", "true");
+    lanternBase.className = "lantern-base";
+    lanternSurface = lanternBase.getContext("2d", { alpha: false });
+    foreground = new ImageData(640, 400);
+    foregroundPixels = new Uint32Array(foreground.data.buffer);
+    canvas.before(lanternBase);
+  }
+  function loseDeck() {
+    deckGlass?.dispose();
+    deckGlass = null;
+    rendererName();
+  }
+  async function warmDeck() {
+    // Door previews can draw an arena while the player is still walking
+    // on the deck. Keep their cameras and render targets independent.
+    deckRequested = true;
+    try {
+      const view = await takeDeck(loseDeck);
+      if (!view) return;
+      deckGlass = view;
+      prepareBase();
+      lanternBase.after(view.canvas);
+      rendererName();
+    } catch (e) {
+      console.warn("Using the native deck", e.message);
+      loseDeck();
+    }
   }
   function warmLantern(key = "lantern") {
     if (!useGlass || failedGlass.has(key)) return;
@@ -230,8 +298,8 @@ export async function createWorld(canvas, interact, revue, arena) {
     const task = Promise.resolve(openingLantern).then(async () => {
       if (wantedGlass !== key || glassKey === key) return;
       glassKey = null;
-      onLanding = tableGlass = false;
-      rendererName();
+      onLanding = tableGlass = deckOverlap = false;
+      roomBounds();
       if (lantern) {
         await lantern.select(key);
       } else {
@@ -247,17 +315,8 @@ export async function createWorld(canvas, interact, revue, arena) {
         lantern = view;
       }
       glassKey = key;
-      if (!lanternBase) {
-        lanternBase = document.createElement("canvas");
-        lanternBase.width = 640;
-        lanternBase.height = 400;
-        lanternBase.setAttribute("aria-hidden", "true");
-        lanternBase.className = "lantern-base";
-        lanternSurface = lanternBase.getContext("2d", { alpha: false });
-        foreground = new ImageData(640, 400);
-        foregroundPixels = new Uint32Array(foreground.data.buffer);
-      }
-      if (!lantern.canvas.isConnected) canvas.before(lanternBase, lantern.canvas);
+      prepareBase();
+      if (!lantern.canvas.isConnected) canvas.before(lantern.canvas);
       rendererName();
     }).catch((e) => {
       failedGlass.add(key);
@@ -275,9 +334,9 @@ export async function createWorld(canvas, interact, revue, arena) {
           t.type === 59 ? sector.ceilingHeight - 115 : sector.floorHeight + 46;
         return { x: t.x / 64, y: height / 64, z: t.y / 64 };
       });
-    import("./doom/pathtracer.js")
+    import("./doom/trace.js")
       .then((m) =>
-        m.traceDeck(
+        m.openTrace(
           traced,
           iwad,
           camera(),
@@ -310,6 +369,7 @@ export async function createWorld(canvas, interact, revue, arena) {
   function sync(detail) {
     floor = detail;
     if (detail.self && !seated) {
+      if (useGlass && !deckRequested) warmDeck();
       const q = mapPosition(detail.project(detail.self, detail.self));
       const key =
         detail.room.key + "/" + detail.room.annex + "/" + detail.layer;
@@ -327,26 +387,8 @@ export async function createWorld(canvas, interact, revue, arena) {
       anchor = q;
       floorKey = key;
     }
-    for (const [id, slot] of slots) {
-      if (detail.self && detail.people.has(id) && id !== detail.own) continue;
-      doom._casino_peer(slot, 0, 0, 0, 0);
-      slots.delete(id);
-      free.push(slot);
-    }
-    if (detail.self)
-      for (const [id, q] of detail.people) {
-        if (id === detail.own || !Number.isFinite(q.x) || !Number.isFinite(q.y))
-          continue;
-        let slot = slots.get(id);
-        if (slot === undefined) {
-          if (!free.length && slotSerial >= 1024) continue;
-          slot = free.length ? free.pop() : slotSerial++;
-          slots.set(id, slot);
-        }
-        const loc = mapPosition(detail.project(q, detail.self));
-        doom._casino_peer(slot, loc.x, loc.y, 1, id);
-      }
-    canvas.dataset.passengers = String(slots.size);
+    crowd.sync(detail);
+    canvas.dataset.passengers = String(passengers.length);
   }
   function setTable(t, lane, preview = null) {
     const next = t?.kind ?? preview;
@@ -366,6 +408,7 @@ export async function createWorld(canvas, interact, revue, arena) {
     table = t;
     chair = preview;
     doom._casino_table(seated ? 1 : 0);
+    rendererName();
   }
   function toggleMap() {
     if (seated && !inMap) return;
@@ -388,6 +431,12 @@ export async function createWorld(canvas, interact, revue, arena) {
     function test(key, loc) {
       const distance = Math.hypot(loc.x - position.x, loc.y - position.y);
       if (distance > 315 || distance < 5) return;
+      // A guest on the far side of the painted river or a pavilion wall
+      // still exists on the network. Match the actor mask used to draw it.
+      if (visibleRoom && (onLanding || tableGlass)) {
+        const [west, east, south, north] = visibleRoom;
+        if (loc.x < west || loc.x > east || loc.y < south || loc.y > north) return;
+      }
       const screen = point(loc, 42);
       if (!screen || !deck.nav.visible(position, loc, false)) return;
       const miss = Math.abs(screen.x - fraction);
@@ -398,9 +447,7 @@ export async function createWorld(canvas, interact, revue, arena) {
         id = key;
       }
     }
-    for (const [key, q] of floor.people)
-      if (key !== floor.own && Number.isFinite(q.x))
-        test(key, mapPosition(floor.project(q, floor.self)));
+    for (const actor of passengers) test(actor.id, actor);
     deck.staff.forEach((npc, i) => test(0xffff0000 + i, npc));
     return id;
   }
@@ -537,6 +584,13 @@ export async function createWorld(canvas, interact, revue, arena) {
     if (anchor) anchorAt = performance.now();
   });
   const lenses = new Map();
+  const projection = portalLayers(rendererName);
+  let costumeExit = false;
+  function showCast(cast, clip = "") {
+    if (canvas.previousElementSibling !== cast.canvas) canvas.before(cast.canvas);
+    if (cast.canvas.style.clipPath !== clip) cast.canvas.style.clipPath = clip;
+    if (cast.canvas.hidden) cast.canvas.hidden = false;
+  }
   let previewRequested = false, handLayer, handPixels, handImage;
   function viewCanvas() {
     const c = document.createElement("canvas");
@@ -565,12 +619,19 @@ export async function createWorld(canvas, interact, revue, arena) {
     const x = Math.round(v.x + (returning ? 0 : ring.x)), y = Math.round(v.y + (returning ? 0 : ring.y));
     const moving = x !== lens.x || y !== lens.y || camera.yaw !== lens.yaw || camera.horizon !== lens.horizon;
     const interval = moving ? (outline.distance < 110 ? 0 : 65) : 110;
+    // Both cameras keep their own render target. Update the return view
+    // even while the tile beneath it is still arriving.
+    const glass = previewGlass && (returning ? deckGlass : lantern);
+    const destination = returning ? deckGlass : glass;
+    if (destination) destination.draw(v.x, v.y, v.h, camera.yaw, viewWidth, viewHeight,
+      devicePixelRatio || 1, camera.horizon, returning ? gate.y : ringMouth.y);
     if (now - lens.at >= interval || lens.gate !== gate || previewGlass !== lens.glass) {
       let frame;
+      const publicMode = glass ? 6 | (wardrobe?.mode ?? 0) : 2;
       if (native === doom) {
         doom._casino_ring(returning ? -1 : 1, camera.horizon);
         doom._casino_pose(x, y, 90 - camera.yaw / toRad);
-        const address = doom._casino_frame(0);
+        const address = doom._casino_frame(returning && glass ? publicMode : 0);
         frame = new Uint32Array(doom.HEAPU8.buffer, address, 640*400);
       } else {
         const height = deck.sectorAt(x / scale, -y / scale).floorHeight + v.h;
@@ -581,17 +642,30 @@ export async function createWorld(canvas, interact, revue, arena) {
           lens.image = new ImageData(new Uint8ClampedArray(frame.buffer, frame.byteOffset, frame.byteLength), 640, 400);
         lens.ctx.putImageData(lens.image, 0, 0);
       }
-      if (returning && native !== doom && frame) {
-        // The Build deck also carries Doom's wall-clipped public passengers and staff.
-        doom._casino_ring(-1, camera.horizon);
-        doom._casino_pose(x,y,90 - camera.yaw / toRad);
-        const off = doom._casino_frame(2), memory = doom.HEAPU8.buffer;
-        const mask = new Uint8Array(memory, doom._casino_sprite_mask(), 640*400);
-        const actors = new Uint32Array(memory,off,640*400);
+      if (returning && frame && (glass || native !== doom)) {
+        // Doom clips public passengers and staff against the walls, even
+        // when JFBuild draws the architecture behind the splats.
+        let actors = frame;
+        if (native !== doom) {
+          doom._casino_ring(-1, camera.horizon);
+          doom._casino_pose(x,y,90 - camera.yaw / toRad);
+          const off = doom._casino_frame(publicMode);
+          actors = new Uint32Array(doom.HEAPU8.buffer,off,640*400);
+        }
+        const mask = new Uint8Array(doom.HEAPU8.buffer, doom._casino_sprite_mask(), 640*400);
+        lens.publicView ||= viewCanvas().getContext("2d");
         lens.composite ||= new ImageData(640,400);
         const rgba = lens.words ||= new Uint32Array(lens.composite.data.buffer);
-        for (let i=0; i<rgba.length; i++) rgba[i] = mask[i] & 1 ? actors[i] : frame[i];
-        lens.ctx.putImageData(lens.composite,0,0);
+        const h = deck.sectorAt(x / scale, -y / scale).floorHeight + v.h;
+        const clothes = glass && wardrobe?.prepare(doom);
+        lightActors(rgba, actors, mask, 1, glass ? lights : null, "promenade", x, y, h, camera.yaw, clothes);
+        lens.cast = glass && wardrobe?.draw(clothes, lights, "promenade",
+          null, camera.yaw, viewWidth * (devicePixelRatio || 1));
+        lens.publicView.putImageData(lens.composite,0,0);
+        if (glass) {
+          groundActors(lens.cast || lens.publicView, mask, { ...camera, x, y, h }, 1, deck, passengers);
+        }
+        else lens.ctx.drawImage(lens.publicView.canvas,0,0);
       }
       if (native === doom || returning) {
         doom._casino_ring(returning ? 1 : 0, returning ? camera.horizon : 0);
@@ -600,32 +674,42 @@ export async function createWorld(canvas, interact, revue, arena) {
         lastRingPose.x = undefined;
       }
       if (!frame) return false;
-      if (previewGlass) {
-        lantern.draw(v.x, v.y, v.h, camera.yaw, 640, 400, 1, camera.horizon);
-        lens.ctx.drawImage(lantern.canvas, 0, 0, 640, 400);
-      }
       if (lens.actors) {
         lens.paint({...v, yaw: camera.yaw, horizon: camera.horizon, site: gate.ring,
-          layout: ring.wide ? deck.basin : null, flags: 0, mobs: lens.drill.mobs, projectiles: []}, now, previewGlass, reducedMotion.matches);
-        lens.ctx.drawImage(lens.actors, 0, 0);
+          layout: ring.wide ? deck.basin : null, flags: 0, mobs: lens.drill.mobs, projectiles: []}, now, previewGlass, reducedMotion.matches,
+          null, previewGlass && lights?.get(ring.key), viewWidth * (devicePixelRatio || 1));
+        if (!glass) lens.ctx.drawImage(lens.actors, 0, 0);
       }
       Object.assign(lens, {at: now, gate, x, y, yaw: camera.yaw, horizon: camera.horizon, glass: previewGlass});
     }
-    paintDoor(ctx, outline, lens.canvas, gate.engine === "build");
+    let foreground = lens.canvas;
+    if (glass) {
+      projection.project(lens.canvas, glass.canvas, outline.clip, lens.actors);
+      if (returning && lens.cast) {
+        costumeExit = true;
+        showCast(lens.cast, outline.clip);
+      }
+      foreground = returning ? lens.publicView.canvas : null;
+    }
+    paintDoor(ctx, outline, foreground, gate.engine === "build", !!glass);
     return true;
   }
   function paintExit(ctx, p, now) {
     const camera = { x: p.x, y: p.y, h: p.flags & 2 ? 20 : p.flags & 4 ? 49 : eyeHeight, yaw: p.yaw, horizon: p.horizon };
     const outline = doorOutline(camera, ringMouth);
     const clear = p.layout ? wallDepth(p.layout,p.x,p.y,ringMouth.x-p.x,ringMouth.y-p.y)>1 : clearLine(p.x,p.y,ringMouth.x,ringMouth.y);
-    if (outline && clear && paintWindow(ctx, p.portal, camera, outline, true, now, false)) {
+    const splats = deckGlass?.canvas.dataset.ready === "true";
+    if (outline && clear && paintWindow(ctx, p.portal, camera, outline, true, now, splats)) {
       canvas.dataset.portals = "promenade";
-      return ctx.isPointInPath(outline.path, 320, 200);
+      if (splats) canvas.dataset.portalSplats = deckGlass.backend;
+      else delete canvas.dataset.portalSplats;
+      return ctx.isPointInPath(outline.path, ctx.canvas.width / 2, ctx.canvas.height / 2);
     }
     delete canvas.dataset.portals;
+    delete canvas.dataset.portalSplats;
     return false;
   }
-  function captureHand() {
+  function captureHand(colors, lit) {
     // The native Doom hand occupies the lower right. Preserve its silhouette at the film.
     if (!handLayer) {
       handLayer = document.createElement("canvas");
@@ -636,7 +720,7 @@ export async function createWorld(canvas, interact, revue, arena) {
     for (let y = 0; y < 136; y++) {
       let i = (264 + y) * 640 + 438;
       for (let j = y * 202, end = j + 202; j < end; j++, i++)
-        handPixels[j] = spriteMask[i] & 4 ? pixels[i] : 0;
+        handPixels[j] = (lit ? spriteMask[i] >>> 3 === 31 : spriteMask[i] & 4) ? colors[i] : 0;
     }
     handLayer.getContext("2d").putImageData(handImage, 0, 0);
   }
@@ -688,7 +772,11 @@ export async function createWorld(canvas, interact, revue, arena) {
     }
     const backend = glass ? lantern.backend : "classic";
     if (canvas.dataset.ringSplats !== backend) canvas.dataset.ringSplats = backend;
-    drawRing(p,now,glass,reducedMotion.matches,p.portal && p.site!==2 ? paintExit : null);
+    costumeExit = false;
+    drawRing(p,now,glass,reducedMotion.matches,p.portal && p.site!==2 ? paintExit : null,
+      glass && lights?.get(p.ring.key), viewWidth * (devicePixelRatio || 1));
+    projection.finish();
+    if (!costumeExit) wardrobe?.hide();
     if (++frames % 5 === 0) {
       canvas.dataset.frames = String(frames);
       canvas.dataset.horizon = String(p.horizon);
@@ -757,23 +845,53 @@ export async function createWorld(canvas, interact, revue, arena) {
         loadBuild().catch(() => {}); // A crossing retries a failed preview load.
       }
     }
-    if (nearestWindow?.outline.distance < 145 && !arena.openingDoor())
-      warmLantern(rings[nearestWindow.gate.ring].key);
-    else if (floor?.self && !inMap && !arena.openingDoor() && tableDepth(nearby, position) > -72) warmLantern(nearby.key);
-    else if (passageOpen && !seated && !inMap && Math.abs(position.x) < 560 && along > 2850)
-      warmLantern();
+    if (floor?.self && !inMap && !arena.openingDoor()) {
+      const goal = floor.destination;
+      const table = goal && nearestTable(goal);
+      const gate = floor.guidedPortal && enginePortals.find(g => g.portal === floor.guidedPortal);
+      if (room) warmLantern(room.key);
+      else if (gate || nearestWindow) warmLantern(rings[(gate || nearestWindow.gate).ring].key);
+      else if (table && tableDepth(table, goal) > 0) warmLantern(table.key);
+      else if (goal && Math.abs(goal.x) < 224 && Math.abs(goal.y) > 3328) warmLantern();
+      else if (tableDepth(nearby, position) > -72) warmLantern(nearby.key);
+      else if (passageOpen && !seated && Math.abs(position.x) < 560 && along > 2850) warmLantern();
+    }
     const visibleLanding = !!(lantern && glassKey === "lantern" && passageOpen && !inMap && !seated &&
       along > 3328 && Math.abs(position.x) < 223);
     const insideGlass = !!(lantern && room && glassKey === room.key && !inMap);
-    if (onLanding !== visibleLanding || tableGlass !== insideGlass) {
+    const landingName = north ? "gilt-stair" : "moon-deck";
+    // The dedicated models fade in over the detailed deck. Keep its camera
+    // moving through the doorway, then suspend it once the new view is opaque.
+    const opacity = visibleLanding ? Math.min(1, (along - 3328) / 48, (223 - Math.abs(position.x)) / 12)
+      : insideGlass && !seated ? bound(tableDepth(room, position) / 42, 0, 1) : 1;
+    // The warm end of the stair is open to the wheelhouse. Its view
+    // continues on the same bearing from either side of the stair crest.
+    const exit = visibleLanding && opacity === 1 && deckGlass &&
+      stairExit(position.x, position.y, eye, yaw);
+    const overlap = opacity < 1 || !!exit;
+    if (onLanding !== visibleLanding || tableGlass !== insideGlass ||
+        deckOverlap !== overlap ||
+        (visibleLanding && canvas.dataset.landing !== landingName)) {
       onLanding = visibleLanding;
       tableGlass = insideGlass;
-      rendererName();
+      deckOverlap = overlap;
+      roomBounds();
+      if (onLanding) canvas.dataset.landing = landingName;
+      else delete canvas.dataset.landing;
     }
-    const glass = onLanding || tableGlass;
-    if (glass) {
-      const opacity = onLanding ? Math.min(1, (along - 3328) / 48, (223 - Math.abs(position.x)) / 12)
-        : seated ? 1 : bound(tableDepth(room, position) / 42, 0, 1);
+    if (deckGlass && !deckGlass.canvas.hidden) {
+      const strength = opacity < 1 ? String(1-opacity) : "1";
+      deckGlass.canvas.style.clipPath = exit?.clip || "";
+      if (deckGlass.canvas.style.opacity !== strength) deckGlass.canvas.style.opacity = strength;
+      try {
+        deckGlass.draw(position.x, exit?.y ?? position.y, exit?.eye ?? eye, yaw,
+          viewWidth, viewHeight, devicePixelRatio || 1, 0, exit?.doorY);
+      } catch (error) {
+        console.warn("Deck render failed", error.message);
+        loseDeck();
+      }
+    }
+    if (onLanding || tableGlass) {
       if (lantern.canvas.style.opacity !== String(opacity)) lantern.canvas.style.opacity = String(opacity);
       try {
         lantern.draw(position.x - (room?.x || 0), position.y - (room?.y || 0),
@@ -784,16 +902,23 @@ export async function createWorld(canvas, interact, revue, arena) {
         loseLantern();
       }
     }
-    if (onLanding) {
-      const name = north ? "gilt-stair" : "moon-deck";
-      if (canvas.dataset.landing !== name) canvas.dataset.landing = name;
-    }
-    else if (canvas.dataset.landing) delete canvas.dataset.landing;
+    if (!onLanding && canvas.dataset.landing) delete canvas.dataset.landing;
+    const glass = onLanding || tableGlass;
     const masked = !!gpu && !aboardBuild && !inMap && !glass;
     if (masked) gpu.draw(camera());
     if (!tableRoom && !seated && !inMap && now >= nextPins) scenery.refresh(position);
     const withProps = !tableRoom && !seated && !inMap && scenery.hasVisible();
-    const off = doom._casino_frame(masked ? 1 : windows.length || withProps || glass || (aboardBuild && !inMap) ? 2 : 0);
+    const litDeck = deckGlass && !deckGlass.canvas.hidden && deckGlass.canvas.dataset.ready === "true";
+    const splitDeck = litDeck && !masked;
+    const capture = windows.length || withProps || glass || splitDeck || (aboardBuild && !inMap);
+    const pose = (litDeck || glass) && gratuity ? doom._casino_hand() : 0;
+    const lightKey = glass ? glassKey : "promenade";
+    const east = position.x - (tableGlass ? room.x : 0);
+    const northing = position.y - (tableGlass ? room.y : 0);
+    gratuity?.draw(pose, lights, lightKey, east, northing, eye, yaw, reducedMotion.matches,
+      viewWidth * (devicePixelRatio || 1));
+    const off = doom._casino_frame((masked ? 1 : capture ? 2 : 0) |
+      (litDeck || glass ? 4 : 0) | (pose ? 8 : 0) | (wardrobe && (litDeck || glass) ? wardrobe.mode : 0));
     const memory = doom.HEAPU8.buffer;
     if (!image || image.data.buffer !== memory) {
       image = new ImageData(
@@ -817,33 +942,51 @@ export async function createWorld(canvas, interact, revue, arena) {
           if (!(spriteMask[i] & 1)) pixels[i] = background[i];
       }
     }
-    const packetVisible =
-      withProps &&
-      scenery.draw(pixels, spriteMask, now, !reducedMotion.matches);
-    if (glass && lantern) {
+    const split = splitDeck || (glass && lantern);
+    const clothes = (split || (masked && litDeck)) && wardrobe?.prepare(doom);
+    if (split) {
       lanternSurface.putImageData(image, 0, 0);
       // Keep wall-clipped passengers, coins and the player's hand above the splats.
-      const layer = tableRoom ? 4 : 1;
-      for (let i = 0; i < pixels.length; ++i)
-        foregroundPixels[i] = spriteMask[i] & layer ? pixels[i] : 0;
-      surface.putImageData(foreground, 0, 0);
-    } else {
-      surface.putImageData(image, 0, 0);
+      const layer = tableRoom || onLanding ? 4 : 1;
+      lightActors(foregroundPixels, pixels, spriteMask, layer, lights,
+        lightKey, east, northing, eye, yaw, clothes);
+    } else if (masked && litDeck) {
+      // Bit 2 preserves the native sky over the path tracer.
+      lightActors(pixels, pixels, spriteMask, 3, lights, "promenade",
+        position.x, position.y, eye, yaw, clothes);
     }
+    const cast = wardrobe?.draw(clothes, lights,
+      lightKey, tableGlass ? room : null, yaw, viewWidth * (devicePixelRatio || 1));
+    if (cast) showCast(cast);
+    const packetVisible =
+      withProps &&
+      scenery.draw(split ? foregroundPixels : pixels, spriteMask, now, !reducedMotion.matches);
+    surface.putImageData(split ? foreground : image, 0, 0);
+    if (split || (masked && litDeck))
+      groundActors(cast || surface, spriteMask, deckCamera, tableRoom || onLanding ? 4 : 1, deck, passengers);
     let previewBackend;
     if (windows.length) {
-      const handVisible = windows.some(({outline: o}) => o.x + o.width > 438 && o.y + o.height > 264);
-      if (handVisible) captureHand();
+      const handVisible = !pose && windows.some(({outline: o}) => o.x + o.width > 438 && o.y + o.height > 264);
+      if (handVisible) captureHand(split ? foregroundPixels : pixels, litDeck || glass);
       const live = [];
       for (const win of windows) {
-        const splats = win === nearestWindow && win.outline.distance < 145 && glassKey === rings[win.gate.ring].key && !!lantern;
-        if (splats) previewBackend = lantern.backend;
-        if (paintWindow(surface, win.gate, deckCamera, win.outline, false, now, splats)) live.push(win.gate.portal);
+        const splats = win === nearestWindow && glassKey === rings[win.gate.ring].key && !!lantern;
+        if (paintWindow(surface, win.gate, deckCamera, win.outline, false, now, splats)) {
+          if (cast && splats) {
+            cast.save();
+            cast.globalCompositeOperation = "destination-out";
+            cast.fill(win.outline.path);
+            cast.restore();
+          }
+          if (splats) previewBackend = lantern.backend;
+          live.push(win.gate.portal);
+        }
       }
       if (handVisible) surface.drawImage(handLayer, 438, 264);
       const names = live.join(" ");
       if (canvas.dataset.portals !== names) canvas.dataset.portals = names;
     } else if (canvas.dataset.portals) delete canvas.dataset.portals;
+    projection.finish();
     if (previewBackend !== canvas.dataset.portalSplats) {
       if (previewBackend) canvas.dataset.portalSplats = previewBackend;
       else delete canvas.dataset.portalSplats;

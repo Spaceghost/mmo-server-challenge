@@ -1,31 +1,39 @@
 // Exercise private single-player actors, both native views, conversations and a seated observer.
 import assert from "node:assert/strict";
+import { meet } from "./crew.mjs";
+import { boardPacket, graphicsArgs, watchCast, checkCast } from "./graphics.mjs";
 import { mkdir } from "node:fs/promises";
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || "playwright-core");
 const [base, photos] = process.argv.slice(2);
 if (!base) throw Error("Supply the game URL and an optional directory for screenshots.");
+const graphics = process.env.RING_GRAPHICS || "webgl2";
+assert(["classic", "webgl2", "webgpu"].includes(graphics));
+const nativeArt = graphics === "classic" || process.env.RING_NATIVE_ART === "1";
 const browser = await chromium.launch({
   executablePath: process.env.CHROME_BIN,
   args: [
-    "--no-proxy-server",
-    "--disable-webgpu",
-    "--enable-unsafe-swiftshader",
-    "--disable-gpu-watchdog",
+    ...graphicsArgs(graphics),
     "--disable-background-timer-throttling",
     "--disable-renderer-backgrounding",
   ],
 });
 const url = new URL(base);
 url.searchParams.set("room", "salon-" + (1000000 + Math.floor(Math.random() * 8000000)));
-if (process.env.RING_GRAPHICS === "classic") url.searchParams.set("renderer", "classic");
+url.searchParams.set("renderer", graphics === "classic" ? "classic" : "splat");
 const errors = [],
   packets = { sent: [], received: [] };
 async function passenger(name) {
   const ctx = await browser.newContext({
     viewport: { width: 880, height: 550 },
+    deviceScaleFactor: Number(process.env.RING_DPR || 1),
     hasTouch: !!process.env.RING_TOUCH,
   });
   const page = await ctx.newPage();
+  if (name === "Moss") {
+    await watchCast(page);
+    if (process.env.RING_NATIVE_ART === "1")
+      await page.route("**/lantern/mobs.webp", route => route.abort());
+  }
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("websocket", (ws) => {
     if (new URL(ws.url()).pathname !== "/ws") return;
@@ -47,8 +55,7 @@ async function passenger(name) {
   });
   const dest = new URL(url);
   dest.searchParams.set("alias", name);
-  await page.goto(dest.href);
-  await page.locator("#boardPacket").click();
+  await boardPacket(page, dest.href);
   await page.waitForFunction(
     () =>
       document.querySelector("#bank").textContent === "100" && !document.querySelector("#pop").disabled,
@@ -59,19 +66,11 @@ async function go(p, id) {
   await p.locator("#directory").click();
   await p.locator(id).click();
 }
-async function meet(p, area, name) {
-  await p.locator("#directory").click();
-  if (!(await p.locator("#crewDestination").isVisible()))
-    await p.locator("#crewDirectory summary").click();
-  const which = await p
-    .locator("#crewDestination option")
-    .evaluateAll((opts, area) => opts.find((o) => o.textContent.startsWith(area + " · "))?.value, area);
-  assert(which, area);
-  await p.locator("#crewDestination").selectOption(which);
-  await p.locator("#crewRoute").click();
-  await p
-    .getByRole("button", { name: "Talk to " + name + " · H", exact: true })
-    .waitFor({ timeout: 65000 });
+async function scenery(p, key) {
+  await p.locator(`#scene[data-ring-key="${key}"][data-ring-splats="${graphics}"]`)
+    .waitFor({ timeout: 45000 });
+  if (graphics !== "classic")
+    await p.locator('.lantern-glass[data-ready="true"][data-degree="4"]:visible').waitFor();
 }
 let seq = 0;
 async function record(p, n) {
@@ -98,7 +97,9 @@ try {
   await f.locator("#crewTalk[open]").waitFor();
   assert.match(await f.locator("#crewLine").textContent(), /deck plan/);
   await f.locator("#crewAsk").click();
-  assert.match(await f.locator("#crewLine").textContent(), /boarding drill/);
+  const directions = await f.locator("#crewLine").textContent();
+  assert.match(directions, /boarding drill.*Furnace Club/);
+  assert.match(directions, /Glasshouse.*Last Lantern.*Dead Letter Quay/);
   await f.locator("#crewBye").click();
   await meet(f, "Crown Keep", "Lucien");
   await f.locator("#crewSign").click();
@@ -117,8 +118,15 @@ try {
   await f.locator("#ringEvent").selectOption("boarding");
   assert(!(await f.locator("#ringBuyIn").isVisible()));
   await f.locator("#ringLoadout").selectOption("5");
+  if (!nativeArt) {
+    // The drill card starts loading its own sheet before entry.
+    await f.waitForFunction(() => performance.getEntriesByType("resource")
+      .some(r => r.name.endsWith("/lantern/mobs.webp")));
+  }
   await f.locator("#ringEnter").click();
   await f.locator('#scene[data-renderer="doom-software"][data-ring-key="boiler-ring"]').waitFor();
+  await scenery(f, "boiler-ring");
+  await checkCast(f, nativeArt, "mobs");
   await f.waitForFunction(() => document.querySelector("#theirHP").textContent === "2 aboard");
   assert(!(await f.locator("#crewSign").isVisible()));
   assert(!(await f.locator("#pop").isVisible()));
@@ -191,6 +199,7 @@ try {
   }
   await f.locator("#ringEnter").click();
   await f.locator('#scene[data-renderer="jfbuild-software"][data-ring-key="moonwake-ring"]').waitFor();
+  await scenery(f, "moonwake-ring");
   await f.waitForFunction(() => document.querySelector("#ringPot").textContent === "Last Lantern");
   // A player who stays on the centerline actually takes damage and loses the run.
   await f.waitForFunction(() => +document.querySelector("#yourHP").textContent < 100);
@@ -253,10 +262,20 @@ try {
   assert.equal(await table.locator("#bank").textContent(), "75");
   assert(await table.locator("#actions button").first().isVisible());
   assert(!(await table.locator("#ringSign").isVisible()));
+  await meet(f, "Glasshouse", "Pearl");
+  await f.locator("#crewSign").click();
+  await f.locator("#crewAsk").click();
+  assert.match(await f.locator("#crewLine").textContent(), /ferry watch/);
+  assert.equal(await f.locator("#crewCard").textContent(), "Walk to Last Lantern");
+  await f.locator("#crewCard").click();
+  await f.locator('#scene[data-ring-key="dead-letter-quay"]').waitFor({timeout: 55000});
+  await scenery(f, "dead-letter-quay");
+  assert.match(await f.locator("#ringPot").textContent(), /Last Lantern/);
+  assert(!(await f.locator("#ringBill").isVisible()));
   assert.deepEqual(packets, { sent: [], received: [] });
   assert.deepEqual(errors, []);
   console.log(
-    "Three crew conversations, both solo events and native renderers, a kill, pause, weapon change, withdrawal and defeat passed. Both wallets and the poker hand held. Zero arena frames sent or received.",
+    "Four crew conversations, the ferry watch doorway, both solo events and native renderers, a kill, pause, weapon change, withdrawal and defeat passed. Both wallets and the poker hand held. Zero arena frames sent or received.",
   );
 } catch (e) {
   if (fighter && photos) await fighter.screenshot({ path: photos + "/failure.png" }).catch(() => {});

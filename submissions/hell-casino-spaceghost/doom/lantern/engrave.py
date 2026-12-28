@@ -1,0 +1,212 @@
+"""The glove still belongs to Doom. Use its two poses and palette, then
+stamp the packet on the face of the coin, above the end of the thumb."""
+import gzip
+import math
+import random
+import struct
+import subprocess
+import tempfile
+from pathlib import Path
+
+from optics import BAKER, HERE, OUT
+
+PATCH, W, H = 160, 184, 136
+S = 8
+CLOTH = 4
+
+
+def palette():
+    wad = gzip.decompress((HERE.parents[1]/"web/doom/freedoom-base.gz").read_bytes())
+    count, directory = struct.unpack_from("<II", wad, 4)
+    palette = next(offset for offset, _, name in struct.iter_unpack("<II8s", wad[directory:directory+16*count])
+                   if name == b"PLAYPAL\0")
+    return [wad[palette+3*i:palette+3*i+3]+b"\xff" for i in range(255)]+[bytes(4)]
+
+
+def embroider(pixels, width, height, scale=CLOTH):
+    with tempfile.TemporaryDirectory() as work:
+        src, dst = Path(work)/"cloth", Path(work)/"pose"
+        src.write_bytes(struct.pack("<4sII", {4: b"HG4\2", 8: b"HG8\2"}[scale], width, height) + pixels)
+        subprocess.run([BAKER, src, dst], check=True)
+        image = bytearray(dst.read_bytes())
+        assert len(image) == scale*width*scale*height*4
+        return image
+
+
+def glove(rgba):
+    ink = (HERE.parent/"tipping-glove.idx").read_bytes()
+    assert len(ink) == 2*PATCH*H
+    for start in (0, PATCH*H):
+        # The original 160-wide Doom patch ends halfway down the sleeve.
+        # Carry the braid along the 45 degree seam until it exits the frame.
+        pose = bytearray([255])*(W*H)
+        for y in range(H):
+            pos = start + y*PATCH
+            pose[y*W:y*W+PATCH] = ink[pos:pos+PATCH]
+            for x in range(PATCH, W):
+                source_x = PATCH-1-(x-PATCH)%3
+                source_y = y-(x-source_x)
+                if source_y >= 0:
+                    pose[y*W+x] = ink[start+source_y*PATCH+source_x]
+        yield embroider(b"".join(rgba[i] for i in pose), W, H, S)
+
+
+def strike(image, rgba):
+    # A low relief die. A line is a chain of short, rounded raised strokes.
+    # Keep the height field in the unprojected plane of the medallion.
+    size = 40*S
+    relief = [0.0]*(size*size)
+
+    def stroke(points, radius=.23, height=1.0):
+        for (u,v),(x,y) in zip(points,points[1:]):
+            dx, dy = x-u, y-v
+            span = dx*dx+dy*dy or 1
+            for j in range(int((20+min(v,y)-3*radius)*S), math.ceil((20+max(v,y)+3*radius)*S)):
+                for i in range(int((20+min(u,x)-3*radius)*S), math.ceil((20+max(u,x)+3*radius)*S)):
+                    a, b = (i+.5)/S-20-u, (j+.5)/S-20-v
+                    t = min(1,max(0,(a*dx+b*dy)/span))
+                    d2 = (a-t*dx)**2 + (b-t*dy)**2
+                    p = j*size+i
+                    relief[p] = max(relief[p], height*math.exp(-.5*d2/(radius*radius)))
+
+    def rim(x,y,r,thickness):
+        stroke([(x+r*math.cos(i*math.tau/100),y+r*math.sin(i*math.tau/100)) for i in range(101)], thickness)
+
+    # Reeded edge, beaded inner rim and an arc of five stars.
+    rim(0,0,16.62,.32)
+    rim(0,0,14.83,.15)
+    for n in range(52):
+        a = math.tau*n/52
+        point = 15.67*math.cos(a), 15.67*math.sin(a)
+        stroke([point,point],.27)
+    for n in range(-2,3):
+        a = n*.39
+        stroke([(12.27*math.sin(a)+1.22*math.sin(i*.4*math.tau+a),
+                -12.27*math.cos(a)-1.22*math.cos(i*.4*math.tau+a)) for i in range(6)],.19)
+
+    # The wheel, the double gallery, pilot house, chimneys and wake.
+    stroke([(-11,3),(11,3),(9,5),(-9,5),(-11,3)],.34)
+    for y,r in ((0,10),(-3,8)):
+        stroke([(-r,y),(r,y)],.26)
+        for x in range(1-r,r,2):
+            if y or x < -7 or x > -1:
+                stroke([(x,y),(x,y+3)],.16)
+    stroke([(-2,-3),(-2,-5),(2,-5),(2,-3)],.36)
+    for x in (-5,5):
+        stroke([(x,-3),(x,-8)],.52)
+        stroke([(x-1,-8),(x+1,-8)],.27)
+    rim(-4,2.5,2.52,.26)
+    for i in range(5):
+        a = i*math.pi/5
+        dx, dy = 2.4*math.cos(a), 2.4*math.sin(a)
+        stroke([(-4-dx,2.5-dy),(-4+dx,2.5+dy)],.12,.76)
+    for y in (6.5,8):
+        r = 9 if y < 7 else 6
+        stroke([(i,y+.33*math.sin(i*1.28+y*2)) for i in range(-r,r+1)],.18)
+
+    def gold(u,v):
+        # Sample the projected relief between texel centres. A fixed
+        # quarter-unit step keeps the rim's contrast independent of scale.
+        x, y = (20+u)*S-.5, (20+v)*S-.5
+        a, b = x-int(x), y-int(y)
+        at = int(y)*size+int(x)
+        def field(k):
+            return ((1-a)*relief[k]+a*relief[k+1])*(1-b) + ((1-a)*relief[k+size]+a*relief[k+size+1])*b
+        step = S//4
+        h = field(at)
+        edge = .49*(field(at+step)-field(at-step))+.71*(field(at+size*step)-field(at-size*step))
+        sheen = math.exp(-((u+.46*v+8)/5)**2)
+        energy = .42+.17*h+.64*edge+.19*sheen-.005*(u+v)
+        return tuple(round(min(255,max(0,base+slope*energy)))
+                     for base,slope in ((35,241),(-3,198),(-46,144)))
+
+    # Flat die for the spinning tip, indexed in exactly Doom's palette.
+    lookup = {}
+    tip = bytearray()
+    for j in range(128):
+        for i in range(128):
+            u, v = (i-63.5)*17.4/64, (j-63.5)*17.4/64
+            if u*u+v*v >= 17.4**2:
+                tip.append(164)
+                continue
+            color = gold(u,v)
+            if color not in lookup:
+                lookup[color] = min(range(255), key=lambda n: sum((a-b)**2 for a,b in zip(color,rgba[n])))
+            tip.append(lookup[color])
+    (OUT/"tip.idx").write_bytes(tip)
+
+    # Oblique face, lit from the upper left. Preserve the original milled
+    # edge, the thumb and the artist's silhouette in both poses.
+    for j in range(42*S):
+        y = (j+.5)/S-20.6
+        for i in range(20*S,65*S):
+            x = (i+.5)/S-43-.13*y
+            u, v = x*1.053, y*.955
+            r = math.hypot(u,v)
+            if r > 17.7 or y > 11.1+.075*x*x:
+                continue
+            p = j*S*W*4+i*4
+            if image[p+3] == 0:
+                continue
+            amount = min(1,(17.7-r)*2, (11.1+.075*x*x-y)*2)
+            for k,c in enumerate(gold(u,v)):
+                image[p+k] = round(c*amount+image[p+k]*(1-amount))
+
+
+def tailor(image, tossed):
+    """A linen weave, chain stitches at the wrist and a fluted cufflink."""
+    thread = random.Random(1878)
+    src = image[:]
+    row = S*W*4
+    for j in range(S*H):
+        y = (j+.5)/S
+        for i in range(S*W):
+            p = j*row+4*i
+            if not src[p+3]:
+                continue
+            x = (i+.5)/S
+            if not tossed and y < min(40, 11.1+.075*(x-43)**2+20.6):
+                continue
+            # Lift the creases without outlining the silhouette.
+            along = x-y*.88
+            across = x*.79+y
+            warp = math.sin(4.31*along+.24*math.sin(.5*y))
+            weft = math.cos(5.03*across+.31*math.sin(.7*x))
+            gain = 1+.028*(warp+weft)+thread.uniform(-.034,.034)
+            taps = (p-4*S,p+4*S,p-row*S,p+row*S)
+            if S <= j < S*H-S and S <= i < S*W-S and all(src[q+3] > 240 for q in taps):
+                diff = src[p+1]-.25*sum(src[q+1] for q in taps)
+                gain *= 1+max(-.21,min(.21,diff*.0038))
+            # The shirt cuff and coat do not change between poses.
+            if y > 87:
+                u, v = x-84.4, y-124.2
+                a, b = (u*.92+v*.39)/5.28, (v*.92-u*.39)/7.66
+                r = math.hypot(a,b)
+                if r < 1.03:
+                    t = math.atan2(b,a)
+                    value = .56-.12*a-.23*b
+                    if r > .66:
+                        value += .22*math.cos(29*(r-.86))+.09*math.sin(t*22)
+                    else:
+                        value += .14*math.cos(21*r)+.20*math.cos(6*t)
+                    for k,(base,slope) in enumerate(((25,245),(0,202),(-31,140))):
+                        image[p+k] = max(0,min(255,round(base+slope*value)))
+                    continue
+                if 73 < x < 117:
+                    d = (y-91.9)-.021*(113-x)**2
+                    if abs(d) < .68:
+                        gain += .2*math.sin(d*5.)*(.56+.44*math.cos(.33*along*6))
+            for k in range(3):
+                image[p+k] = min(255,round(src[p+k]*gain))
+
+
+if __name__ == "__main__":
+    OUT.mkdir(exist_ok=True, parents=True)
+    rgba = palette()
+    held, tossed = glove(rgba)
+    strike(held, rgba)
+    tailor(held, False)
+    tailor(tossed, True)
+    subprocess.run(["magick", "-size", f"{S*W}x{2*S*H}", "-depth", "8", "rgba:-",
+                    "-define", "webp:lossless=true", "-strip", str(OUT/"gratuity.webp")],
+                   input=held+tossed, check=True)

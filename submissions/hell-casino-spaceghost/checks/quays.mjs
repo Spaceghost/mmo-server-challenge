@@ -1,16 +1,19 @@
 // Two distinct browser guests use the shipped controls and walk through the actual native portals.
 import assert from "node:assert/strict";
+import { meet } from "./crew.mjs";
+import { boardPacket, graphicsArgs } from "./graphics.mjs";
 import { mkdir } from "node:fs/promises";
 import { canStand, wallDepth } from "../web/arena/district.js";
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || "playwright-core");
 const [base, photos] = process.argv.slice(2);
 if (photos) await mkdir(photos, { recursive: true });
+const graphics = process.env.RING_GRAPHICS || "webgl2";
+assert(["webgl2", "webgpu"].includes(graphics));
 const browser = await chromium.launch({
   executablePath: process.env.CHROME_BIN,
+  headless: true,
   args: [
-    "--no-proxy-server",
-    "--disable-webgpu",
-    "--enable-unsafe-swiftshader",
+    ...graphicsArgs(graphics),
     "--disable-background-timer-throttling",
     "--disable-renderer-backgrounding",
   ],
@@ -54,6 +57,9 @@ async function guest(name) {
   const p = await browser.newPage({ viewport: { width: 960, height: 600 } }),
     guest = { p, states: 0 };
   p.setDefaultTimeout(35000);
+  await p.addInitScript(() => {
+    document.addEventListener("world:floor", ({detail}) => { window.walking = detail.guided; });
+  });
   p.on("pageerror", (e) => errors.push(e.message));
   p.on("websocket", (ws) => {
     if (new URL(ws.url()).pathname !== "/ws") return;
@@ -98,16 +104,25 @@ async function guest(name) {
   url.searchParams.set("name", name);
   url.searchParams.set("room", room);
   url.searchParams.set("renderer", process.env.QUAY_RENDERER || "classic");
-  await p.goto(url.href);
-  await p.locator("#boardPacket").click();
+  await boardPacket(p, url.href);
   await p.waitForFunction(
     () => document.querySelector("#bank").textContent === "100" && !document.querySelector("#pop").disabled,
   );
   return guest;
 }
-async function portal(g, key, site) {
-  await g.p.locator("#dukeShortcut").click();
-  await g.p.locator('#dukeRoutes button[data-duke="' + key + '"]').click();
+async function portal(g, key, site, host) {
+  if (host) {
+    await meet(g.p, ...host);
+    await g.p.locator("#crewSign").click();
+    assert.equal(await g.p.locator("#crewBerth").textContent(), host[0]);
+    await g.p.locator("#crewAsk").click();
+    assert.equal(await g.p.locator("#crewCard").textContent(),
+      "Walk to " + (key === "extraction" ? "Bonded Freight" : "Dead Letter Quay"));
+    await g.p.locator("#crewCard").click();
+  } else {
+    await g.p.locator("#dukeShortcut").click();
+    await g.p.locator('#dukeRoutes button[data-duke="' + key + '"]').click();
+  }
   await g.p
     .locator(
       "#scene[data-renderer='jfbuild-software'][data-ring-key='" +
@@ -228,7 +243,7 @@ async function sit(g, game, title) {
   await p.waitForFunction(
     (t) => {
       const s = document.querySelector("#parlorSign");
-      return !s.hidden && s.textContent.startsWith(t);
+      return !window.walking && !s.hidden && s.textContent.startsWith(t);
     },
     title,
     { timeout: 45000 },
@@ -247,7 +262,10 @@ try {
     const line = await a.p.locator("#parlorResult").textContent();
     const gross = Number(/(\d+) chips returned/.exec(line)?.[1] || 0);
     assert.equal(+(await a.p.locator("#bank").textContent()), before - 5 + gross);
-    if ((await a.p.locator("#parlorCapture").textContent()).startsWith("Captured")) break;
+    if (gross > 5) {
+      await a.p.locator("#parlorCapture").filter({hasText: /^Captured /}).waitFor();
+      break;
+    }
   }
   assert.match(await a.p.locator("#parlorCapture").textContent(), /Captured/);
   await photo(a.p, "high-card");
@@ -261,13 +279,13 @@ try {
   await a.p.locator("#register").evaluate((d) => d.close());
   console.log("A five-chip hand captured and equipped a server-dealt card.");
   const layout = await a.p.evaluate(async () => (await import("/layout.js")).deck.basin);
-  await Promise.all([portal(a, "extraction", 2), portal(b, "extraction", 2)]);
+  await Promise.all([portal(a, "extraction", 2), portal(b, "extraction", 2, ["The Orpheum", "Odette"])]);
   await until(() => a.state.rival && b.state.rival);
   assert.equal(a.state.token, b.state.token);
   assert(Math.hypot(a.state.x - b.state.x, a.state.y - b.state.y) > 500);
   const before = +(await a.p.locator("#bank").textContent());
+  if (process.env.QUAY_RENDERER === "splat") await a.p.locator(`#scene[data-ring-splats=${graphics}]`).waitFor();
   await photo(a.p, "freight-landing");
-  if (process.env.QUAY_RENDERER === "splat") await a.p.locator("#scene[data-ring-splats=webgl2]").waitFor();
   const target = layout.CACHE.reduce((u, v) =>
     Math.hypot(a.state.x - u[0], a.state.y - u[1]) < Math.hypot(a.state.x - v[0], a.state.y - v[1]) ? u : v,
   );
@@ -288,9 +306,9 @@ try {
   await photo(b.p, "roulette");
   console.log("Two players landed apart in one extraction instance and a load reached the lift.");
   const huntingRack = +(await a.p.locator("#bank").textContent());
-  await portal(a, "hunt", 3);
+  await portal(a, "hunt", 3, ["Silver Service", "Augustin"]);
   await until(() => a.state.mobs >= 1);
-  if (process.env.QUAY_RENDERER === "splat") await a.p.locator("#scene[data-ring-splats=webgl2]").waitFor();
+  if (process.env.QUAY_RENDERER === "splat") await a.p.locator(`#scene[data-ring-splats=${graphics}]`).waitFor();
   await motion(a.p, "approach", 8);
   await a.p.keyboard.down("f");
   await Promise.all([sleep(1600), motion(a.p, "hunt", 12)]);

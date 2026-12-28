@@ -197,7 +197,9 @@ def palace():
         992,
         opera.alter(step=72, walk=False, wall="PANEL5", floor="HCKEYS"),
     )
-    p.marker(301, "The Orpheum", -1824, 928, opera, 270)
+    # These three stops share space with the casino wings. Keep the
+    # approach clear of the gate piers and the back row of cabinets.
+    p.place(301, "The Orpheum", -1920, 928, 270)
     r(-2368, -1632, -992, -448, gallery)
     r(-2112, -512, -1856, -192, arcade)
     r(-1504, -1856, -1248, -1568, arcade)
@@ -220,7 +222,7 @@ def palace():
                 garden.alter(step=32, walk=False, floor="HCFELT", wall="WOOD10"),
             )
             p.thing(x, y, 30)
-    p.marker(303, "Heron Conservatory", 1632, 928, garden, 90)
+    p.place(303, "Heron Conservatory", 1728, 832, 90)
     # Aft dining room, long linen tables and the purser’s gilt strongroom.
     r(992, -1632, 2368, -448, cabin.alter(floor="HCDAMASK", wall="PANEL3"))
     r(1664, -512, 1952, -192, arcade)
@@ -236,7 +238,7 @@ def palace():
         )
         for y in (-1216, -864):
             p.thing(x + 96, y, 34)
-    p.marker(304, "Silver Service", 1696, -1056, cabin, 90)
+    p.place(304, "Silver Service", 1664, -1152, 90)
     # Boiler gallery, brass gauge boards and descending grates beneath the stern.
     r(-1216, -2752, 1216, -2080, engine)
     r(-704, -2112, -416, -1952, engine)
@@ -353,7 +355,7 @@ def palace():
     for x, y, kind, name, area, thanks, greeting, question, answer, portrait in crew:
         p.thing(x, y, kind, 270)
         p.staff.append(dict(x=x, y=y, name=name, area=area, thanks=thanks,
-                            greeting=greeting, question=question, answer=answer, portrait=portrait if portrait is not None else {35:8,31:9,32:10,33:11}[kind]))
+                            greeting=greeting, question=question, answer=answer, portrait=portrait if portrait is not None else {35:8,31:10,32:9,33:11}[kind]))
     return p
 
 

@@ -20,15 +20,12 @@
 .revue-pin.stamped span {
   color: #aae2b8;
 }
-#revuePlay,
 #revueToast,
 #revueStage {
   position: absolute;
   z-index: 5;
 }
 #revuePlay {
-  right: max(16px, 4vw);
-  bottom: max(110px, 21%);
   padding: 9px 14px;
   color: #fff2cd;
   background: #482530eb;
@@ -168,9 +165,7 @@
 }
 @media (max-width: 570px) {
   #revuePlay {
-    bottom: 27%;
     font-size: 12px;
-    right: 9px;
   }
   #revueCard {
     font-size: 11px;

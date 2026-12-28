@@ -1,5 +1,5 @@
 // The native staff roster supplies the same names, positions and conversations in either view.
-export function crewVisits({ deck, available, tableKind, walk, fightCard, pauseWalk }) {
+export function crewVisits({ deck, available, tableKind, walk, fightCard, approachDoor, pauseWalk }) {
   const $ = (id) => document.getElementById(id);
   const sign = $("crewSign"),
     dialog = $("crewTalk"),
@@ -11,8 +11,11 @@ export function crewVisits({ deck, available, tableKind, walk, fightCard, pauseW
     lastY,
     lastTable;
   const tables = [0, 1, 12];
-  const ringForHost = new Map([["Boiler Ring","Boiler Ring"], ["Moonwake Ring","Moonwake Ring"],
-    ...deck.places.filter(p => p.portal).map(p => [p.parlor, p.ring === 0 ? "Boiler Ring" : "Moonwake Ring"])]);
+  const hosts = new Map([
+    ["Boiler Ring", { ring: 0 }],
+    ["Moonwake Ring", { ring: 1 }],
+    ...deck.places.filter(p => p.portal).map(p => [p.parlor, p]),
+  ]);
   for (const [i, member] of deck.staff.entries()) {
     if (!member.greeting) continue;
     destination.add(new Option(member.area + " · " + member.name.split(",")[0], i));
@@ -25,8 +28,10 @@ export function crewVisits({ deck, available, tableKind, walk, fightCard, pauseW
     $("crewLine").textContent = speaking.greeting;
     $("crewAsk").textContent = speaking.question;
     $("crewAsk").hidden = false;
-    $("crewCard").hidden = !ringForHost.has(speaking.area);
-    $("crewCard").textContent = $("ringSign").hidden ? "Walk to the fight card" : "Open the fight card";
+    const host = hosts.get(speaking.area);
+    $("crewCard").hidden = !host;
+    $("crewCard").textContent = host?.ring >= 2 ? "Walk to " + host.name :
+      $("ringSign").hidden ? "Walk to the fight card" : "Open the fight card";
     const face = dialog.querySelector(".crew-face");
     face.style.backgroundPosition =
       ((speaking.portrait % 4) * 100) / 3 + "% " + Math.floor(speaking.portrait / 4) * 50 + "%";
@@ -38,7 +43,9 @@ export function crewVisits({ deck, available, tableKind, walk, fightCard, pauseW
   function scan(f) {
     const self = f?.self,
       room = tableKind();
-    if (!self || !available()) {
+    // A guided route may pass the same host several times while stopping.
+    // Opening the dialog cancels the route, even on a stale moving tick.
+    if (!self || f.guided || !available()) {
       nearby = null;
       lastX = undefined;
     } else if (self.x !== lastX || self.y !== lastY || room !== lastTable) {
@@ -77,10 +84,12 @@ export function crewVisits({ deck, available, tableKind, walk, fightCard, pauseW
     ($("crewCard").hidden ? $("crewBye") : $("crewCard")).focus();
   };
   $("crewCard").onclick = () => {
-    const area = speaking?.area;
+    const host = hosts.get(speaking?.area);
     dialog.close();
     pauseWalk();
-    fightCard(ringForHost.get(area));
+    if (!host) return;
+    if (host.ring >= 2) approachDoor(host.portal);
+    else fightCard(host.ring);
   };
   $("crewBye").onclick = () => dialog.close();
   dialog.addEventListener("close", () => {

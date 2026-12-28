@@ -21,12 +21,24 @@ function entries(buffer) {
   }
   return list;
 }
-export async function resources(map) {
+async function baseWad() {
   const r = await fetch(new URL("freedoom-base.gz", import.meta.url));
   if (!r.ok) throw Error("The Freedoom resources could not be loaded.");
-  const base = await new Response(
+  return new Response(
     r.body.pipeThrough(new DecompressionStream("gzip")),
   ).arrayBuffer();
+}
+
+// Start the base archive and WASM while the ship's WAD is still in flight.
+// The recording tools can also supply an already decoded overlay.
+export function loadDoom() {
+  const engine = import("./engine.js").then(({ default: createDoom }) => createDoom());
+  const overlay = import("../map.js").then(m => m.mapBytes);
+  return Promise.all([engine, resources(overlay)]);
+}
+
+export async function resources(overlay) {
+  const [base, map] = await Promise.all([baseWad(), overlay]);
   const pw = entries(map),
     replacements = new Map(pw.map((l) => [l.name, l]));
   const old = entries(base),

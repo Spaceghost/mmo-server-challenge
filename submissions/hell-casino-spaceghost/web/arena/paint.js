@@ -1,9 +1,12 @@
 // Only private round sprites are composited over the two native sector renderers.
-import { mobTile } from "./cast-art.js";
+import { mobTile, plate } from "./cast-art.js";
+import { drawTile, exposure } from "./relight.js";
 import { cast, mobHeight } from "./cast.js";
 import { wallDepth, cacheNames } from "./district.js";
 import { slabDistance } from "./geometry.js";
 import { guns } from "./roster.js";
+import { contact, footprint } from "../lantern/contact.js";
+import { bolt, glow, spark } from "./light.js";
 let sheets;
 export function loadCast() {
   if (!sheets)
@@ -13,27 +16,50 @@ export function loadCast() {
       return image;
     });
 }
-function tile(ctx, sheet, index, x, y, size, mirror = false) {
+// Start decoding while the card is open. Neither these requests nor the
+// background scene can gate a round. Both solo drills and the quays
+// draw the boarding crew, even inside a ring that also hosts duels.
+export function warmCast(withMobs) {
+  plate("packet");
+  plate("salvage");
+  if (withMobs) plate("mobs");
+  else {
+    plate("marshal");
+    plate("diver");
+  }
+}
+function tile(ctx, sheet, index, x, y, size, mirror, levels, detail) {
+  if (detail) {
+    stamp(ctx, detail, 512, sheet ? 4 : 6, index, x, y, size, mirror, levels, true);
+    return;
+  }
   const image = sheets[sheet];
   if (!image.complete || !image.naturalWidth) return;
-  const cell = sheet ? 256 : 128,
-    cols = sheet ? 4 : 8;
+  stamp(ctx, image, sheet ? 256 : 128, sheet ? 4 : 8, index, x, y, size, mirror, levels, !!sheet);
+}
+
+function stamp(ctx, image, cell, cols, index, x, y, size, mirror, levels, smooth) {
   ctx.save();
   ctx.translate(x, y);
   if (mirror) ctx.scale(-1, 1);
-  ctx.imageSmoothingEnabled = !!sheet;
-  ctx.drawImage(
-    image,
-    (index % cols) * cell,
-    Math.floor(index / cols) * cell,
-    cell,
-    cell,
-    -size / 2,
-    -size,
-    size,
-    size,
-  );
+  ctx.imageSmoothingEnabled = smooth;
+  drawTile(ctx, image, index % cols, Math.floor(index / cols), cell, -size/2, -size, size, levels);
   ctx.restore();
+}
+
+// Both turnarounds look right. Freedoom's PLAY2..4 face left and the
+// original sheet uses the first walking frame as its resting stance.
+export function rivalPose(p, now, quiet, nativeMarine = false) {
+  const angle = Math.atan2(p.x - p.ex, p.y - p.ey) - p.enemyYaw;
+  const rotation = ((Math.round(angle / (Math.PI / 4)) % 8) + 8) % 8;
+  const side = Math.min(rotation, 8 - rotation);
+  const firing = now - p.rivalFired < 150;
+  const walking = !quiet && p.moving;
+  const stride = walking ? Math.floor(now / 120) % 4 : 0;
+  const row = firing ? 5 : walking ? 1 + stride : 0;
+  const mirror = nativeMarine && side !== 0 && side !== 4 ? rotation < 5 : rotation >= 5;
+  const pose = nativeMarine ? Math.max(0, row - 1) : row;
+  return { side, firing, mirror, index: pose*5 + side };
 }
 const drownedNames = ["Bilge revenant","Drowned runner","Lantern wight","Quay watchman","Drowned marshal","Silt wraith"];
 const tones = {
@@ -45,24 +71,28 @@ const tones = {
   mine: "#ebb2ff",
   orb: "#98cfff",
 };
+// Height of the diver's sight above the bottom of each raised pose.
+const raised = [0, 0, .92, .77, .79, .74, .82, .79, .63];
 const tint = (gun) => tones[guns[gun][1]] || "#ffd693";
-function spark(c, x, y, r, color) {
-  if (r <= 0) return;
-  const glow = c.createRadialGradient(x, y, 0, x, y, r);
-  glow.addColorStop(0, "#fff6d5");
-  glow.addColorStop(0.17, color);
-  glow.addColorStop(0.43, color + "9c");
-  glow.addColorStop(1, color + "00");
-  c.fillStyle = glow;
-  c.fillRect(x - r, y - r, r * 2, r * 2);
-}
 export function ringPainter(canvas, preview = false) {
   const c = canvas.getContext("2d");
   const targetLabel = document.getElementById("ringTarget");
   let vignette;
-  const depths = new Float32Array(640);
-  function scene(p, now, glass, quiet, drawPortal) {
+  let depths = new Float32Array(640);
+  function scene(p, now, glass, quiet, drawPortal, light, pixels = 640) {
     loadCast();
+    // Keep the engine's coordinates for all poses and rays. On a glazed
+    // view the actor layer can resolve the full width of the display.
+    const width = glass ? Math.min(4096, Math.max(640, Math.ceil(pixels/16)*16)) : 640;
+    const scale = width/640;
+    if (canvas.width !== width) {
+      canvas.width = width;
+      canvas.height = width*5/8;
+      depths = new Float32Array(width);
+      vignette = null;
+    }
+    c.setTransform(scale, 0, 0, scale, 0, 0);
+    c.imageSmoothingQuality = glass ? "high" : "low";
     c.clearRect(0, 0, 640, 400);
     const aimingAtExit = drawPortal?.(c, p, now);
     const sn = Math.sin(p.yaw),
@@ -129,19 +159,19 @@ export function ringPainter(canvas, preview = false) {
       // Restrict billboards to unobstructed columns even when only one shoulder is visible.
       c.save();
       c.beginPath();
-      const lo = Math.max(0, Math.floor(pt.x - width / 2)),
-        hi = Math.min(640, Math.ceil(pt.x + width / 2));
+      const lo = Math.max(0, Math.floor((pt.x - width / 2)*scale)),
+        hi = Math.min(depths.length, Math.ceil((pt.x + width / 2)*scale));
       let start = lo;
       for (let u = lo; u <= hi; u++) {
         if (u < hi && depths[u] < 0) {
-          const slope = (u + 0.5 - 320) / 320,
+          const slope = (u + 0.5) / (320*scale) - 1,
             dx = sn + cs * slope,
             dy = cs - sn * slope;
           depths[u] = obstruction(dx,dy);
         }
         const blocked = u === hi || depths[u] < pt.depth;
         if (blocked) {
-          if (u > start) c.rect(start, 0, u - start, 400);
+          if (u > start) c.rect(start/scale, 0, (u-start)/scale, 400);
           start = u + 1;
         }
       }
@@ -171,35 +201,44 @@ export function ringPainter(canvas, preview = false) {
     if (rival && rival.x > -320 && rival.x < 960) {
       const short = !!(p.rivalFlags & 2),
         size = Math.min(850, ((short ? 25 : p.rivalFlags & 4 ? 67 : 54) * 320) / rival.depth);
-      const angle = Math.atan2(p.x - p.ex, p.y - p.ey) - p.enemyYaw;
-      const rotation = ((Math.round(angle / (Math.PI / 4)) % 8) + 8) % 8;
-      const firing = now - p.rivalFired < 150,
-        stride = !quiet && p.moving ? Math.floor(now / 120) % 4 : 0;
-      const lift = p.rivalSkin && !quiet && p.moving ? Math.sin(now / 78) * size * 0.02 : 0;
+      const actor = glass && plate(p.rivalSkin ? "marshal" : "diver");
+      const { side, firing, mirror, index } = rivalPose(p, now, quiet, !actor && !p.rivalSkin);
       behindCover(rival, size, () => {
-        c.fillStyle = "#15211b83";
-        c.beginPath();
-        c.ellipse(rival.x, rival.y, size * 0.29, Math.max(1, size * 0.065), 0, 0, 2 * Math.PI);
-        c.fill();
+        contact(c, rival.x, rival.y, rival.depth, horizon, short ? 6 : 8.5);
         if (p.rivalFlags & 1) spark(c, rival.x, rival.y - size * 0.48, size * 0.62, "#84dcff");
-        if (p.rivalSkin) tile(c, 1, 11, rival.x, rival.y + lift, size, rotation >= 5);
-        else
-          tile(
-            c,
-            0,
-            18 + (firing ? 4 : stride) * 5 + Math.min(rotation, 8 - rotation),
-            rival.x,
-            rival.y,
-            size,
-            rotation >= 5,
-          );
-        if (firing)
-          spark(c, rival.x + size * 0.09, rival.y - size * 0.54, size * 0.17, tint(p.rivalGun));
+        const levels = exposure(light, p.ex, p.ey, short ? 13 : 27, p.yaw, firing && !quiet ? .32 : 0);
+        if (actor) {
+          stamp(c, actor, 512, 5, index, rival.x, rival.y, size, mirror, levels, true);
+        } else {
+          const portrait = glass && p.rivalSkin && plate("packet");
+          tile(c, p.rivalSkin ? 1 : 0, p.rivalSkin ? 11 : 18+index, rival.x, rival.y, size, mirror, levels, portrait);
+        }
+        if (firing && (!actor || side < (p.rivalSkin ? 3 : 4))) {
+          // Muzzles in the final row, relative to the torso in each view.
+          const offset = !actor ? .09 : p.rivalSkin ? [0, .17, .29][side] : [0, .25, .34, .31][side];
+          spark(c, rival.x + size * (mirror ? -offset : offset),
+            rival.y - size * (actor ? .78 : .54), size * .17, tint(p.rivalGun));
+        }
       });
     }
     function drawShot(shot, pt) {
-      const radius = Math.max(4, Math.min(65, (shot.owner ? 1850 : 2300) / pt.depth));
-      behindCover(pt, radius * 2, () => spark(c, pt.x, pt.y, radius, shot.color || tint(shot.gun)));
+      const axes = bolt(pt, shot, horizon, sn, cs, quiet);
+      const color = shot.color || tint(shot.gun);
+      // Apply the pool of light behind sprites, inside the same visible
+      // columns as the projectile. The floor has its own foreshortening.
+      const foot = horizon + 320 * eye / pt.depth;
+      const pool = !quiet && foot < 464 && footprint(pt.x, foot, pt.depth,
+        horizon, 5 + Math.abs(shot.z) * .36);
+      const width = 6 * Math.max(axes.a, pool?.a || 0);
+      if (pt.x + width/2 < 0 || pt.x - width/2 > 640) return;
+      behindCover(pt, width, () => {
+        if (pool) {
+          c.globalCompositeOperation = "destination-over";
+          glow(c, pt.x, foot, pool, color, .35 / (1 + (shot.z/34)**2));
+          c.globalCompositeOperation = "source-over";
+        }
+        glow(c, pt.x, pt.y, axes, color);
+      });
     }
     let targetName = aimingAtExit ? "Promenade" : "";
     if (p.mobs) {
@@ -234,13 +273,13 @@ export function ringPainter(canvas, preview = false) {
           targetName = p.site===3 ? drownedNames[m.kind] : actor.name;
         const frame = m.hurt ? 3 : m.tell ? 2 : !quiet && Math.floor(m.stride / 10) % 2 ? 1 : 0;
         behindCover(pt, size, () => {
-          c.fillStyle = "#0b121999";
-          c.beginPath();
-          c.ellipse(pt.x, pt.y, size * 0.28, Math.max(1, size * 0.05), 0, 0, Math.PI * 2);
-          c.fill();
+          const shade = m.hp ? 1 : Math.min(1, m.hurt / 5);
+          contact(c, pt.x, pt.y, pt.depth, horizon, mobHeight(m) * 0.15,
+            shade * (actor.float ? 0.55 : 1));
           if (m.chilled) spark(c, pt.x, foot - size * 0.45, size * 0.47, "#9bdfff");
-          if (!m.hp) c.globalAlpha = Math.min(1, m.hurt / 5);
-          mobTile(c, m.kind, frame, pt.x, foot, size, p.site===3);
+          if (!m.hp) c.globalAlpha = shade;
+          const mid = (actor.float || 0) + mobHeight(m) / 2;
+          mobTile(c, m.kind, frame, pt.x, foot, size, p.site===3, exposure(light, m.x, m.y, mid, p.yaw), glass);
           if (m.tell)
             spark(
               c,
@@ -274,16 +313,27 @@ export function ringPainter(canvas, preview = false) {
       walking = !quiet && p.walking;
     const x = 320 + (walking ? Math.sin(now / 102) * 3 : 0),
       y = 402 + (quiet ? 0 : recoil * 11) + (walking ? Math.sin(now / 52) * 1.8 : 0);
-    const size = p.gun < 9 ? 157 : 161;
+    const diver = p.gun < 9;
+    const size = diver ? 157 : 161;
+    const detail = glass && plate(diver ? "salvage" : "packet");
+    const action = recoil > .52;
     const melee = ["contact", "mine", "orb"].includes(guns[p.gun][1]);
-    if (recoil > 0.38 && !melee) spark(c, x, y - size * 0.82, quiet ? 10 : 45 * recoil, tint(p.gun));
-    if (p.gun < 9) tile(c, 0, 2 * p.gun + (recoil > 0.52 ? 1 : 0), x, y, size);
-    else tile(c, 1, p.gun - 9, x, y, size);
+    if (recoil > .38 && !melee) {
+      let sight = .82;
+      if (diver && detail) {
+        sight = action ? raised[p.gun] : .92;
+        if (!action && p.gun === 8) sight = .74;
+      }
+      spark(c, x, y - size * sight, quiet ? 10 : 45 * recoil, tint(p.gun));
+    }
+    const weapon = exposure(light, p.x, p.y, eye - 10, p.yaw, quiet || melee ? 0 : .6 * recoil**2);
+    const index = diver ? 2 * p.gun + Number(action) : p.gun - 9;
+    tile(c, diver ? 0 : 1, index, x, y, size, false, weapon, detail);
     const spread = quiet ? 4 : 4 + 6 * recoil;
     c.lineWidth = 1.5;
     c.strokeStyle = "#171d20";
     c.shadowColor = "#07111a";
-    c.shadowBlur = 2;
+    c.shadowBlur = 2*scale;
     c.beginPath();
     for (const [dx, dy] of [
       [-1, 0],

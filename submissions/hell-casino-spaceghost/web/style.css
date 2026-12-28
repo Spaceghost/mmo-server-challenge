@@ -664,12 +664,27 @@ body.at-table .lanes button {
 #traced {
   image-rendering: pixelated;
 }
+.deck-glass,
 .lantern-glass,
+.wardrobe,
+.portal-actors,
+.portal-base,
 .lantern-base {
   pointer-events: none;
 }
+.portal-base,
 .lantern-base {
   image-rendering: pixelated;
+}
+/* HCHAND starts at (438,264). Its extended cuff occupies 184 by 136. */
+canvas.gratuity {
+  inset: 66% auto auto 68.4375%;
+  width: 28.75%;
+  height: 34%;
+  pointer-events: none;
+}
+.deck-glass[data-ready="false"] {
+  visibility: hidden;
 }
 #traced {
   height: 100%;
@@ -685,11 +700,27 @@ body.at-table .lanes button {
 .hud {
   pointer-events: none;
 }
-#inspect {
+/* A host can stand beside a game or a quest stop. Keep both actions reachable. */
+.nearby-actions {
   position: absolute;
-  left: 50%;
-  bottom: 25%;
-  transform: translateX(-50%);
+  z-index: 5;
+  inset-inline: max(9px, 3vw);
+  bottom: clamp(86px, 21%, 180px);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  pointer-events: none;
+}
+.nearby-actions button {
+  pointer-events: auto;
+  min-height: 40px;
+}
+#revueStage:not([hidden]) ~ .nearby-actions {
+  display: none;
+}
+#inspect {
   border: 1px solid #d8b578;
   color: #fff0cc;
   background: #261915eb;
@@ -746,7 +777,6 @@ body.at-table .lanes button {
   z-index: -3;
   object-fit: cover;
   object-position: 50% 48%;
-  image-rendering: pixelated;
 }
 #titleScreen::before {
   content: "";

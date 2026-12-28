@@ -8,7 +8,10 @@ try {
   const page = await browser.newPage({viewport:{width:960,height:600}});
   const errors = [];
   page.on("pageerror",e=>errors.push(e.message));
-  await page.addInitScript(() => Object.defineProperty(navigator, "share", {value: async invite => { window.capturedInvite = invite.url; }}));
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "share", {value: async invite => { window.capturedInvite = invite.url; }});
+    document.addEventListener("world:floor", ({detail}) => window.walking = detail.guided);
+  });
   await page.goto(new URL("?renderer=classic&name=Dealer",base).href);
   await page.locator("#boardPacket").click();
   await page.waitForFunction(()=>document.querySelector("#bank").textContent==="100");
@@ -16,10 +19,9 @@ try {
     await page.locator("#directory").click();
     if (!await page.locator("#parlorRoutes").evaluate(el=>el.open)) await page.locator("#parlorRoutes summary").click();
     await page.locator("#parlorRoutes section").nth(parlor).getByRole("button",{name:title,exact:true}).click();
-    const seat = page.locator("#parlorSign");
     await page.waitForFunction(title => {
       const sign=document.querySelector("#parlorSign");
-      return !sign.hidden && sign.textContent.startsWith(title);
+      return !window.walking && !sign.hidden && sign.textContent.startsWith(title);
     },title,{timeout:45000});
     await page.keyboard.press("e");
     await page.locator("#parlorSeat[open]").waitFor();

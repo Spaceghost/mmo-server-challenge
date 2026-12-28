@@ -494,6 +494,7 @@ export function midnightRevue(openRegister) {
     }
   });
   function onFloor(d) {
+    const guidanceChanged = d.guided !== floor?.guided;
     const k =
       d.active && d.self
         ? d.room.key + "/" + d.room.annex + "/" + d.layer + "/" + d.own
@@ -511,13 +512,15 @@ export function midnightRevue(openRegister) {
       !d.self ||
       !d.active ||
       seated ||
-      (d.self.x === lastX && d.self.y === lastY)
+      (!guidanceChanged && d.self.x === lastX && d.self.y === lastY)
     )
       return;
     lastX = d.self.x;
     lastY = d.self.y;
+    // A guided route can brush the act, pass behind a pier and approach
+    // again. Offer play when the walk ends, even on a stationary snapshot.
     const p = d.project(d.self, d.self),
-      next = atStop(p.x * deck.units, -p.z * deck.units);
+      next = d.guided ? null : atStop(p.x * deck.units, -p.z * deck.units);
     if (here !== next) {
       here = next;
       exchange = null;

@@ -1,0 +1,286 @@
+// Exercise the actual browser slot map and Doom's clipped sprite pass.
+// The synthetic positions keep this independent of server admission timing.
+import assert from "node:assert/strict";
+import { graphicsArgs } from "./graphics.mjs";
+const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || "playwright-core");
+const [base] = process.argv.slice(2);
+if (!base) throw Error("Supply the game URL");
+const browser = await chromium.launch({
+  executablePath: process.env.CHROME_BIN,
+  args: graphicsArgs("classic"),
+});
+try {
+  const page = await browser.newPage();
+  const url = new URL("crowd-check", base).href;
+  await page.route(url, (r) => r.fulfill({ contentType: "text/html", body: "<!doctype html>" }));
+  const requested = [];
+  await page.route("**/lantern/livery-*.webp", route => {
+    const color = Number(route.request().url().match(/livery-(\d+)/)[1]);
+    requested.push(color);
+    return color === 2 ? route.abort() : route.continue();
+  });
+  await page.goto(url);
+  const stats = await page.evaluate(async () => {
+    const [{ default: createDoom }, { resources }, { mapBytes }, { createCrowd }] =
+      await Promise.all(["doom/engine", "doom/resources", "map", "doom/crowd"]
+        .map((file) => import("/" + file + ".js")));
+    const [doom, iwad] = await Promise.all([createDoom(), resources(mapBytes)]);
+    doom.FS.writeFile("/doom2.wad", new Uint8Array(iwad));
+    doom._casino_boot();
+    if (!doom._casino_tick()) throw Error("No MAP01");
+    // MAP01's north exit switch is a masked wall. Seen from the gangway
+    // it projects right behind the purser's hand in the first shot.
+    doom._casino_pose(-22, -229, 81.9);
+    const backstage = mode => {
+      const addr = doom._casino_frame(mode), mem = doom.HEAPU8.buffer;
+      return {
+        pixels: new Uint32Array(mem, addr, 640*400).slice(),
+        mask: new Uint8Array(mem, doom._casino_sprite_mask(), 640*400).slice(),
+      };
+    };
+    // D_Display updates the palette on first entry.
+    doom._casino_frame(10);
+    const native = backstage(10), glass = backstage(14);
+    if (glass.mask.includes(1)) throw Error("Masked wall in the lit actor pass");
+    // The chandelier and sconces intentionally change between modes. Check
+    // the switch under the outstretched hand on its own.
+    let wall = 0;
+    for (let y = 192; y <= 200; ++y) for (let x = 271; x <= 282; ++x) {
+      const i = y*640+x;
+      if (native.mask[i] !== 1 || glass.mask[i] >>> 3) continue;
+      if (native.pixels[i] !== glass.pixels[i] || glass.mask[i])
+        throw Error("Masked switch must stay in the backdrop");
+      ++wall;
+    }
+    if (!wall) throw Error("North exit switch missing from native shot");
+    doom._casino_pose(0, -165, 90);
+    const crowd = createCrowd(doom, (p) => p), people = new Map();
+    let projects = 0;
+    const origin = { x: 0, y: 0 };
+    const floor = {
+      people, own: 0, self: { x: 0, y: -165 }, origin,
+      project(q) { ++projects; return { x: q.x, y: q.y - origin.y }; },
+    };
+    function frame() {
+      const off = doom._casino_frame(6);
+      const pixels = new Uint32Array(doom.HEAPU8.buffer, off, 640 * 400);
+      let hash = 0;
+      for (const p of pixels) hash = Math.imul(hash ^ p, 16777619);
+      return { hash, pixels: doom._casino_peer_pixels() };
+    }
+
+    const empty = frame();
+    const mark = { x: 0, y: 120 };
+    people.set(1, mark);
+    crowd.sync(floor);
+    const single = frame();
+    const { lightActors, loadLights } = await import("/lantern/bounce.js");
+    const field = await loadLights();
+    const off = doom._casino_frame(6);
+    const painted = new Uint32Array(doom.HEAPU8.buffer, off, 640 * 400);
+    const mask = new Uint8Array(doom.HEAPU8.buffer, doom._casino_sprite_mask(), painted.length);
+    const lit = new Uint32Array(painted.length);
+    lightActors(lit, painted, mask, 1, field, "promenade", 0, -165, 41, 0);
+    const depth = Math.round(31 * 285 / (285 + 256));
+    let glove = 0, bodies = 0;
+    for (let i = 0; i < lit.length; i++) {
+      if (!!lit[i] !== !!(mask[i] & 1)) throw Error("Light crossed the native mask");
+      if (lit[i] === painted[i]) continue;
+      if (mask[i] >>> 3 === 31) glove++;
+      if (mask[i] >>> 3 === depth) bodies++;
+    }
+    const { loadWardrobe } = await import("/lantern/wardrobe.js");
+    const wardrobe = await loadWardrobe();
+    function costumes() {
+      const address = doom._casino_frame(14 | wardrobe.mode);
+      const n = doom._casino_costumes();
+      if (n < 1 || n > 64) throw Error("Unbounded cast " + n);
+      const mem = doom.HEAPU8.buffer;
+      const pixels = new Uint32Array(mem, address, lit.length);
+      const tags = new Uint8Array(mem, doom._casino_sprite_mask(), lit.length);
+      const owners = new Uint8Array(mem, doom._casino_cloth(), lit.length);
+      const slots = new Int32Array(mem, doom._casino_wardrobe(), n*650);
+      lightActors(lit, pixels, tags, 1, field, "promenade", 0, -165, 41, 0);
+      const before = lit.slice();
+      const clothes = wardrobe.prepare(doom);
+      lightActors(lit, pixels, tags, 1, field, "promenade", 0, -165, 41, 0, clothes);
+      const canvas = wardrobe.draw(clothes, field, "promenade", null, 0, 1280);
+      if (!canvas || canvas.canvas.hidden || canvas.canvas.width !== 1280)
+        throw Error("Missing display-resolution actors");
+      for (let i = 0; i < lit.length; i++) {
+        if (owners[i] > n || (owners[i] && !(tags[i] & 1)) ||
+            lit[i] !== (owners[i] ? 0 : before[i])) throw Error("Costume crossed Doom's mask");
+      }
+      const rgba = canvas.getImageData(0,0,1280,800).data;
+      const seen = new Set();
+      let coverage = 0, onCloth = 0, native = 0;
+      for (let i = 0; i < owners.length; ++i) {
+        if (!owners[i]) {
+          if (lit[i] && tags[i] >>> 3 === depth) ++native;
+          continue;
+        }
+        const slot = slots[(owners[i]-1)*650];
+        if (slot < 0 || slot >= 112) throw Error("Missing pose " + slot);
+        const at = 4*(2*(i%640)+2560*Math.floor(i/640));
+        if (rgba[at+3]) ++onCloth;
+        seen.add(slot);
+        ++coverage;
+      }
+      if (coverage < 250 || onCloth < .55*coverage)
+        throw Error("Misaligned silhouettes " + onCloth + "/" + coverage);
+      return { n, seen: [...seen], coverage, onCloth, native };
+    }
+    async function ready(colors) {
+      for (let i = 0; wardrobe.mode >>> 5 !== colors; i++) {
+        if (i === 400) throw Error("Missing costume colours " + wardrobe.mode);
+        await new Promise(done => setTimeout(done, 50));
+      }
+    }
+    const cold = costumes();
+    await ready(2);
+    const clothes = costumes();
+    if (cold.native <= clothes.native || cold.seen.some(id => id >= 12))
+      throw Error("A guest lost the native pose while the sheet was loading");
+    people.set(2, { x: 76, y: 120 });
+    crowd.sync(floor);
+    const partial = costumes();
+    if (partial.native <= clothes.native) throw Error("Blocked sheet hid a guest");
+    people.delete(2);
+    crowd.sync(floor);
+    // At identical scale and position the first linked passenger is drawn
+    // last, as in Doom's original stable sort. Use all four translations.
+    const stack = doom._casino_capacity();
+    for (let i = 2; i <= stack; ++i) people.set(i, { ...mark });
+    crowd.sync(floor);
+    const together = frame();
+    const front = crowd.passengers.length;
+    const packed = costumes();
+    // The missing brown coat stays in Doom while the other three load.
+    await ready(11);
+    projects = 0;
+    crowd.sync(floor);
+    const cached = projects;
+    floor.origin.y = 500;
+    crowd.sync(floor);
+    const rebased = frame();
+    floor.origin.y = 0;
+    people.clear();
+    crowd.sync(floor);
+    const leave = frame();
+
+    // Fill the server's entire slot space. A late join in the last slot
+    // must remain visible even when the first arrivals stand behind us.
+    const capacity = doom._casino_capacity();
+    for (let i = 1; i < capacity; ++i) people.set(i, { x: i % 80, y: -300 });
+    people.set(capacity, mark);
+    crowd.sync(floor);
+    const slots = new Set(crowd.passengers.map((p) => p.slot)).size;
+    const late = frame();
+    people.delete(capacity);
+    // INFO can precede a usable STATE by one or more ticks.
+    people.set(capacity + 1, { name: "arrival" });
+    crowd.sync(floor);
+    const gone = frame();
+    people.set(capacity + 1, mark);
+    crowd.sync(floor);
+    const reused = frame();
+    mark.x = 24;
+    crowd.sync(floor);
+    const walkCycle = [];
+    for (let step = 0; step < 4; ++step) {
+      if (step) for (let tick = 0; tick < 4; ++tick) doom._casino_tick();
+      walkCycle.push(costumes().seen.find(id => id >= 12));
+    }
+    const walking = frame();
+    crowd.sync(floor);
+    const stopped = frame();
+    const standingCoat = costumes();
+    crowd.sync({ ...floor, self: null });
+    const reset = frame();
+    // Do not draw the low-resolution patch underneath the large pose.
+    doom._casino_frame(14);
+    const separate = new Uint8Array(doom.HEAPU8.buffer, doom._casino_sprite_mask(), 640*400);
+    if (separate.some(v => v >>> 3 === 31)) throw Error("Two hands in the same frame");
+    const { installDie, loadGratuity } = await import("/lantern/gratuity.js");
+    const hand = await loadGratuity();
+    const poses = [];
+    function pose() {
+      const state = doom._casino_hand();
+      hand.draw(state, field, "promenade", 0, -165, 41, 0, false);
+      if (hand.canvas.hidden !== !state) throw Error("Hand layer visibility");
+      const c = hand.canvas.getContext("2d");
+      if (c.getImageData(0,0,1,1).data[3]) throw Error("Opaque glove background");
+      if (state === 1 && !c.getImageData(172,82,1,1).data[3]) throw Error("Missing coin");
+      if (state === 2 && !c.getImageData(272,85,1,1).data[3]) throw Error("Missing thumb");
+      if (state) {
+        for (const scale of [4,8,6,4]) {
+          hand.draw(state, field, "promenade", 0, -165, 41, 0, false, scale*640);
+          if (hand.canvas.width !== 184*scale || hand.canvas.height !== 136*scale)
+            throw Error("Hand raster size");
+          const coverage = (x,y) => c.getImageData(x*scale, y*scale, 1,1).data[3];
+          if (coverage(165,131) < 240 || coverage(181,131) || coverage(165,112))
+            throw Error("Clipped cuff or stray thread");
+          if (!coverage(state === 1 ? 43 : 68, 21)) throw Error("Glove moved on resize");
+        }
+      }
+      poses.push(state);
+    }
+    pose();
+    doom._casino_toss(0, -165, 0, 100, 1, 0);
+    pose();
+    const originalTip = frame();
+    await installDie(doom);
+    const mintedTip = frame();
+    if (mintedTip.hash === originalTip.hash) throw Error("Die did not change the projected tip");
+    if (frame().hash !== mintedTip.hash) throw Error("Drawing advanced the coin clock");
+    for (let i = 0; i < 8; ++i) doom._casino_tick();
+    pose();
+    doom._casino_tick();
+    pose();
+    doom._casino_table(1);
+    pose();
+    doom._casino_table(0);
+    doom._casino_map(1);
+    pose();
+    doom._casino_map(0);
+    doom._casino_ring(1, 0);
+    pose();
+    doom._casino_ring(0, 0);
+    pose();
+    return { clothes, packed, walkCycle, standingCoat, empty, single, glove, bodies, poses, front, stack, together, cached, rebased, leave, slots,
+      capacity, late, gone, reused, walking, stopped, reset, remaining: crowd.passengers.length };
+  });
+  assert.deepEqual(requested.sort(), [0,1,2,3], "Each translation should be requested once");
+  const { empty, single, together, stack, capacity, walking, stopped } = stats;
+  const guest = id => id >= 12;
+  const pose = id => Math.floor((id-12)%25/5);
+  assert(stats.clothes.seen.some(id => guest(id) && pose(id) === 0));
+  assert(stats.clothes.seen.some(id => !guest(id)));
+  assert.equal(stats.packed.n, 64);
+  assert(stats.packed.seen.some(guest));
+  assert.deepEqual(stats.walkCycle.map(pose), [1,2,3,4]);
+  assert(stats.standingCoat.seen.some(id => guest(id) && pose(id) === 0));
+  assert.deepEqual(stats.poses, [1,2,2,1,0,0,0,1]);
+  assert.equal(empty.pixels, 0);
+  assert.ok(single.pixels > 0);
+  assert.ok(stats.glove > 0 && stats.bodies > 0, "Both sprite depths receive the room light");
+  assert.notEqual(single.hash, empty.hash);
+  assert.equal(stats.front, stack);
+  assert.equal(together.pixels, stack * single.pixels);
+  assert.equal(together.hash, single.hash);
+  assert.equal(stats.cached, 0);
+  assert.deepEqual(stats.rebased, empty);
+  assert.deepEqual(stats.leave, empty);
+  assert.equal(capacity, 65536);
+  assert.equal(stats.slots, capacity);
+  assert.equal(stats.late.pixels, single.pixels);
+  assert.deepEqual(stats.gone, empty);
+  assert.deepEqual(stats.reused, single);
+  assert.ok(walking.pixels && stopped.pixels);
+  assert.notEqual(walking.hash, stopped.hash);
+  assert.equal(stats.reset.pixels, 0);
+  assert.equal(stats.remaining, 0);
+  console.log(JSON.stringify(stats));
+} finally {
+  await browser.close();
+}

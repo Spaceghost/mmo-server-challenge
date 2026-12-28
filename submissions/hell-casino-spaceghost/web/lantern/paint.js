@@ -8,6 +8,7 @@ import {
   WebGLRenderer,
   WebGPURenderer,
 } from "./renderer.js";
+import { clipDoor } from "./clip.js";
 
 async function openBackend(canvas, gpu, lost) {
   const options = { canvas, alpha: true, antialias: false };
@@ -29,7 +30,7 @@ async function openBackend(canvas, gpu, lost) {
   }
 }
 
-export async function landing(canvas, gpu, lost) {
+export async function landing(canvas, gpu, lost, { capture = false } = {}) {
   let software = false;
   if (gpu) {
     const adapter = await navigator.gpu?.requestAdapter();
@@ -51,12 +52,13 @@ export async function landing(canvas, gpu, lost) {
     (2 * Math.atan(400 / 640) * 180) / Math.PI,
     1.6,
     0.03,
-    60,
+    144, // Include the full length of the promenade in either direction.
   );
   const sets = new Map();
-  let active, stairs;
+  let active, stairs, deck;
   let painter;
   function dispose() {
+    deck?.dispose();
     for (const clouds of sets.values()) for (const cloud of clouds) cloud.dispose();
     sets.clear();
     painter?.dispose();
@@ -66,7 +68,11 @@ export async function landing(canvas, gpu, lost) {
     let dirty = true;
     painter = new GaussianSplatRenderer({
       renderer,
-      minPixelRadius: 0.45,
+      minPixelRadius: 0.1,
+      fastSort: false,
+      maxStdDev: 3,
+      preBlurAmount: 0,
+      blurAmount: 0.3,
       onDirty: () => {
         dirty = true;
       },
@@ -74,10 +80,23 @@ export async function landing(canvas, gpu, lost) {
     scene.add(painter);
     let priorWidth = 0,
       priorHeight = 0;
-    let oldX, oldY, oldEye, oldYaw, oldHorizon;
-    function draw(x, y, eye, yaw, width, height, pixelRatio, horizon = 0) {
-      const limit = software ? 640 : 1152;
-      const ratio = Math.min(pixelRatio, limit / width, limit / 1.6 / height);
+    let oldX, oldY, oldEye, oldYaw, oldHorizon, oldDoor, refineAfter = 0;
+    function draw(x, y, eye, yaw, width, height, pixelRatio, horizon = 0, doorY) {
+      deck?.update(x, y, yaw);
+      if (deck && !deck.ready()) return;
+      const still = Math.abs(x - oldX) < 0.1 && Math.abs(y - oldY) < 0.1 &&
+        eye === oldEye && yaw === oldYaw && horizon === oldHorizon && doorY === oldDoor;
+      // Give hairlines and distant metalwork a denser grid when the
+      // camera rests. One refinement per stance. Software adapters keep
+      // their budget and high-DPI screens retain their native resolution
+      // up to the backing-store limit.
+      const now = performance.now();
+      if (!still) refineAfter = now + 350;
+      const extent = Math.max(width, 1.6 * height);
+      const target = !capture && !software && now >= refineAfter
+        ? Math.max(pixelRatio, Math.min(2, 3072 / extent))
+        : pixelRatio;
+      const ratio = Math.min(target, (software ? 960 : 4096) / extent);
       const w = Math.max(1, Math.round(width * ratio)),
         h = Math.max(1, Math.round(height * ratio));
       if (w !== priorWidth || h !== priorHeight) {
@@ -86,21 +105,23 @@ export async function landing(canvas, gpu, lost) {
         priorHeight = h;
         dirty = true;
       }
-      if (
-        !dirty &&
-        Math.abs(x - oldX) < 0.1 &&
-        Math.abs(y - oldY) < 0.1 &&
-        eye === oldEye &&
-        yaw === oldYaw && horizon === oldHorizon
-      )
-        return;
+      // A recording reads back each pose immediately. Once the browser
+      // presents the previous frame, that swap texture can be empty.
+      if (!capture && still && !dirty) return;
       oldX = x;
       oldY = y;
       oldEye = eye;
       oldYaw = yaw;
-      if (horizon !== oldHorizon) {
+      if (horizon !== oldHorizon || doorY !== oldDoor || doorY !== undefined) {
+        camera.coordinateSystem = renderer.coordinateSystem;
         camera.setViewOffset(640, 400, 0, -horizon, 640, 400);
+        if (doorY !== undefined && Math.abs(doorY - y) > camera.near * 64) {
+          clipDoor(camera.projectionMatrix.elements, (doorY - y) / 64, yaw, camera.far,
+            renderer.backend?.isWebGPUBackend);
+          camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
+        }
         oldHorizon = horizon;
+        oldDoor = doorY;
       }
       dirty = false;
       const north = y > 0;
@@ -111,6 +132,23 @@ export async function landing(canvas, gpu, lost) {
       );
       camera.rotation.set(0, -yaw, 0);
       renderer.render(scene, camera);
+      return true;
+    }
+    // OffscreenCanvas can accept many camera changes before the GPU
+    // finishes one. Keep at most two scene draws in flight. Every live
+    // frame supplies the newest pose, so an omitted turn needs no retry.
+    // Selection probes and the frame-by-frame recorder must never skip.
+    const queue = !capture && renderer.backend?.isWebGPUBackend
+      ? renderer.backend.device.queue : null;
+    let pending = 0;
+    function settled() { --pending; }
+    function present(...pose) {
+      if (pending >= 2 || !draw(...pose)) return false;
+      if (queue) {
+        ++pending;
+        queue.onSubmittedWorkDone().then(settled, settled);
+      }
+      return true;
     }
     async function prime(pose) {
       // Read back one small, known view before covering the Doom frame. An adapter
@@ -142,17 +180,40 @@ export async function landing(canvas, gpu, lost) {
       }
       throw Error("The landing renderer produced an empty frame");
     }
+    function makeMesh(name) {
+      return new SplatMesh({
+        url: new URL(name + ".spz", import.meta.url).href,
+        editable: false, raycastable: false, maxSh: 4,
+      });
+    }
     async function select(place, pose) {
       if (place === active) return;
+      if (deck) {
+        deck.dispose();
+        deck = null;
+        active = null;
+      }
+      if (place === "promenade") {
+        const { promenade } = await import("./stream.js");
+        if (active) scene.remove(...sets.get(active));
+        painter.clearSplats();
+        stairs = false;
+        active = place;
+        deck = promenade(scene, makeMesh, () => { dirty = true; }, software);
+        await deck.prime(pose[0], pose[1]);
+        // Missing scenery affects just this tile. The next occupied tile
+        // can initialize on the same device without a page reload.
+        if (deck.ready()) await prime(pose);
+        return;
+      }
       let clouds = sets.get(place);
       if (!clouds) {
         const files = place === "lantern" ? ["gilt-stair", "moon-deck"] : [place];
-        clouds = files.map((name) => new SplatMesh({
-          url: new URL(name + ".spz", import.meta.url).href,
-          editable: false, raycastable: false, maxSh: 0,
-        }));
+        clouds = files.map(makeMesh);
         try {
           await Promise.all(clouds.map((mesh) => mesh.initialized));
+          if (clouds.some(mesh => !mesh.numSplats || mesh.splats.getNumSh() !== 4))
+            throw Error("Incomplete lighting for " + place);
         } catch (error) {
           for (const mesh of clouds) mesh.dispose();
           throw error;
@@ -183,8 +244,17 @@ export async function landing(canvas, gpu, lost) {
       }
     }
     return {
-      draw,
+      draw: present,
       select,
+      stats() {
+        const clouds = deck ? deck.meshes() : sets.get(active);
+        return {
+          ready: deck ? deck.ready() : true,
+          complete: deck ? deck.complete() : true,
+          splats: clouds.reduce((n, m) => n + m.numSplats, 0),
+          degree: clouds.length ? Math.min(...clouds.map(m => m.splats.getNumSh())) : 0,
+        };
+      },
       dispose,
       backend: renderer.backend?.isWebGPUBackend ? "webgpu" : "webgl2",
     };

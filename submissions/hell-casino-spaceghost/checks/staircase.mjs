@@ -33,6 +33,7 @@ async function board() {
         x: a.x * 50,
         y: -a.z * 50,
         layer: d.layer,
+        guided: d.guided,
         peers: d.people.size - 1,
       };
     });
@@ -53,6 +54,7 @@ async function board() {
   return p;
 }
 async function walk(p, label) {
+  await p.bringToFront();
   await p.locator("#directory").click();
   await p
     .locator("#deckRoutes button")
@@ -76,7 +78,7 @@ try {
   if (gateway) await reached(a, 0, 1);
   await walk(a, "Purser’s bell");
   await a.waitForFunction(
-    () => Math.hypot(window.pose.x, window.pose.y - 480) < 55,
+    () => !window.pose.guided && Math.hypot(window.pose.x, window.pose.y - 480) < 55,
     null,
     { timeout: 25000 },
   );
@@ -86,12 +88,11 @@ try {
     yaw: window.yaw,
   }));
   const delta = Math.atan2(Math.sin(angle - yaw), Math.cos(angle - yaw));
-  const box = await a.locator("#scene").boundingBox();
-  await a.mouse.move(box.width / 2, box.height / 2);
-  await a.mouse.down();
-  await a.mouse.move(box.width / 2 + delta / 0.008, box.height / 2);
-  await a.mouse.up();
-  await a.mouse.click(box.x + box.width / 2, box.y + box.height * 0.57);
+  // The first mouse click now captures the pointer. Use the keyboard
+  // turns and the aimed tip button so this works across two browser tabs.
+  for (let i = 0; i < Math.round(Math.abs(delta) / .24); ++i)
+    await a.keyboard.press(delta < 0 ? "q" : "x");
+  await a.locator("#pop").click();
   await a
     .getByText("Baptiste accepts your tip. “Your key, sugar. Still warm.”", {
       exact: true,
