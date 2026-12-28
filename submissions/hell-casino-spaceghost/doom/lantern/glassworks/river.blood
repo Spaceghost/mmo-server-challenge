@@ -32,12 +32,7 @@ priv fn river_splats(data: [u8], half: u64, height: u64, overlap: u64) -> Vec<u8
             let j = 4*(y*stride+i+2)
             let e = tensor(bank, i+2, y, stride, height)
             for c in 0..3 { out.push(bank[j+c]) }
-            // Coherence times (cos 2θ, sin 2θ) gives two signed nibbles.
-            // 0x77 means circular. The vector is inside the unit disc,
-            // so the packed byte is never zero, even on the strongest edge.
-            let x = byte(7.0+7.0*e.d/e.trace)
-            let z = byte(7.0+14.0*e.xy/e.trace)
-            out.push(x*16+z)
+            out.push(packed_axis(e))
         }
     }
     out

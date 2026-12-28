@@ -1,3 +1,6 @@
+import { weight } from "./ellipse.js";
+import { floorGlass } from "./marquetry.js";
+
 // The distant shore has no measurable parallax. Its Gaussians live on
 // a cylinder centred on the viewer. Analytically invert the projection
 // at each ray, so even the last splat across the seam has neighbours.
@@ -17,6 +20,7 @@ uniform sampler2D openings;
 uniform float heading;
 in vec2 uv;
 out vec4 color;
+${weight}
 
 void main() {
   const float radius = 4096. / 6.28318530718;
@@ -28,7 +32,7 @@ void main() {
   vec2 dx = dFdx(p), dy = dFdy(p);
   // Doom emits one column at a time, top to bottom. The nearest mask
   // sample is authoritative even on a one-pixel gap between posts.
-  if (texture(openings, vec2(1.-uv.y, uv.x)).r < .5) discard;
+  if (texture(openings, vec2(1.-uv.y, uv.x)).r < .999) discard;
   vec2 pitch = 1. / vec2(4096.,724.);
   float footprint = max(length(dx), length(dy));
   vec3 coarse = textureGrad(shore, p*pitch, dx*pitch, dy*pitch).rgb;
@@ -45,13 +49,7 @@ void main() {
     ivec2 at = base + ivec2(i,j);
     vec2 d = p - vec2(at);
     vec4 texel = texelFetch(shore, ivec2(at.x & 4095,clamp(at.y,0,723)),0);
-    int axis = int(texel.a*255.+.5);
-    vec2 q = (vec2(axis >> 4, axis & 15) - 7.)*(.139 / 7.);
-    vec2 diag = spread + vec2(-q.x,q.x);
-    float xy = shear - q.y;
-    float inv = 1. / (diag.x*diag.y - xy*xy);
-    float r2 = (dot(d*d, diag.yx) - 2.*xy*d.x*d.y)*inv;
-    sum += vec4(texel.rgb,1.) * (sqrt(inv)*exp(-.5*r2));
+    sum += weighted(texel, d, spread, shear);
   }
   color = vec4(mix(sum.rgb/sum.a, coarse, smoothstep(.85,1.5,footprint)), 1.);
 }`;
@@ -65,112 +63,152 @@ function compile(gl, type, source) {
   return shader;
 }
 
-async function openShore() {
-  const response = await fetch(new URL("./waterline.webp", import.meta.url));
-  if (!response.ok) throw Error("Missing Mississippi panorama");
-  // The fourth channel stores two orientation coefficients. Never let
-  // the image decoder use it to premultiply the three colour channels.
-  const bank = await createImageBitmap(await response.blob(),
+function link(gl, source) {
+  const program = gl.createProgram();
+  for (const [type, src] of [[gl.VERTEX_SHADER,vertex], [gl.FRAGMENT_SHADER,source]]) {
+    const shader = compile(gl,type,src);
+    gl.attachShader(program, shader);
+    gl.deleteShader(shader);
+  }
+  gl.linkProgram(program);
+  if (!gl.getProgramParameter(program,gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(program));
+  gl.useProgram(program);
+  return program;
+}
+
+async function bitmap(name) {
+  const response = await fetch(new URL("./"+name+".webp", import.meta.url));
+  if (!response.ok) throw Error("No "+name+" splats");
+  // The fourth channel stores ellipse axes or a height, never opacity.
+  return createImageBitmap(await response.blob(),
     { premultiplyAlpha: "none", colorSpaceConversion: "none" });
+}
+
+async function openShore(gl) {
+  const bank = await bitmap("waterline");
   try {
     if (bank.width !== 4096 || bank.height !== 724) throw Error("Invalid shore dimensions");
-    const canvas = document.createElement("canvas");
-    canvas.className = "waterline";
-    canvas.setAttribute("aria-hidden","true");
-    canvas.hidden = true;
-    const gl = canvas.getContext("webgl2", { alpha: true, depth: false, antialias: false });
-    if (!gl) throw Error("WebGL2 unavailable");
-    const program = gl.createProgram();
-    for (const [type, src] of [[gl.VERTEX_SHADER, vertex], [gl.FRAGMENT_SHADER, fragment]]) {
-      const shader = compile(gl, type, src);
-      gl.attachShader(program, shader);
-      gl.deleteShader(shader);
-    }
-    gl.linkProgram(program);
-    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(program));
-    gl.useProgram(program);
-    const heading = gl.getUniformLocation(program, "heading");
+    const program = link(gl, fragment);
+    const heading = gl.getUniformLocation(program,"heading");
     const t = gl.TEXTURE_2D;
+    gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(t, gl.createTexture());
     gl.texParameteri(t, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     gl.texParameteri(t, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
     gl.texImage2D(t, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, bank);
     gl.generateMipmap(t);
-    gl.activeTexture(gl.TEXTURE1);
-    gl.uniform1i(gl.getUniformLocation(program, "openings"), 1);
-    gl.bindTexture(t, gl.createTexture());
-    gl.texStorage2D(t, 1, gl.R8, 400, 640);
-    gl.texParameteri(t, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-    gl.texParameteri(t, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.uniform1i(gl.getUniformLocation(program,"openings"),1);
     if (gl.getError() !== gl.NO_ERROR) throw Error("Could not upload the river");
-    const info = gl.getExtension("WEBGL_debug_renderer_info");
-    const software = info && /swiftshader|llvmpipe|software/i.test(gl.getParameter(info.UNMASKED_RENDERER_WEBGL));
-    const last = new Uint32Array(400*640/4);
-    let yaw, refineAfter;
-    function draw(sky, angle, pixels) {
-      const words = new Uint32Array(sky.buffer, sky.byteOffset, last.length);
-      let i = 0;
-      while (i < last.length && words[i] === last[i]) ++i;
-      // Match the deck's two samples per axis once the view settles.
-      // Straight travel can change the rail mask without changing yaw.
-      const moved = yaw !== angle || i < last.length;
-      const now = performance.now();
-      if (moved) refineAfter = now + 350;
-      const target = !software && now >= refineAfter ? 2 * pixels : pixels;
-      const width = Math.min(software ? 960 : 4096, Math.max(640, Math.ceil(target/16)*16));
-      if (!moved && canvas.width === width) return;
-      if (i < last.length) {
-        last.set(words);
-        gl.texSubImage2D(t, 0, 0, 0, 400, 640, gl.RED, gl.UNSIGNED_BYTE, sky);
-      }
-      if (canvas.width !== width) {
-        canvas.width = width;
-        canvas.height = width*5/8;
-        gl.viewport(0, 0, width, canvas.height);
-      }
-      yaw = angle;
+    return angle => {
+      gl.useProgram(program);
       gl.uniform1f(heading, angle);
-      gl.clear(gl.COLOR_BUFFER_BIT);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
-    }
-    return { canvas, gl, draw };
+    };
   } finally {
     bank.close();
   }
 }
 
-// Keep Doom's own sky until the river is ready. No transfer on the menu
-// or in an interior with only distant pinholes above the rail.
+function view() {
+  const canvas = document.createElement("canvas");
+  canvas.className = "waterline";
+  canvas.setAttribute("aria-hidden","true");
+  canvas.hidden = true;
+  const gl = canvas.getContext("webgl2", { alpha: true, depth: false, antialias: false });
+  if (!gl) throw Error("WebGL2 unavailable");
+  const t = gl.TEXTURE_2D;
+  gl.activeTexture(gl.TEXTURE1);
+  gl.bindTexture(t, gl.createTexture());
+  gl.texStorage2D(t, 1, gl.R8, 400, 640);
+  gl.texParameteri(t, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+  gl.texParameteri(t, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  const info = gl.getExtension("WEBGL_debug_renderer_info");
+  const software = info && /swiftshader|llvmpipe|software/i.test(gl.getParameter(info.UNMASKED_RENDERER_WEBGL));
+  const last = new Uint32Array(400*640/4);
+  let yaw, x, y, h, painted, refineAfter;
+  function draw(mask, angle, pixels, shore, floor, camera, visible) {
+    const words = new Uint32Array(mask.buffer, mask.byteOffset, last.length);
+    let i = 0;
+    while (i < last.length && words[i] === last[i]) ++i;
+    const layers = (shore ? 1 : 0) | (visible << 1);
+    // Straight travel may change the floor even when the same material
+    // covers the whole view. Orientation alone suffices for the distant bank.
+    const moved = yaw !== angle || i < last.length || painted !== layers ||
+      (floor && (Math.abs(camera.x-x) > .001 || Math.abs(camera.y-y) > .001 || camera.h !== h));
+    const now = performance.now();
+    if (moved) refineAfter = now + 350;
+    const target = !software && now >= refineAfter ? 2*pixels : pixels;
+    const width = Math.min(software ? 960 : 4096, Math.max(640,Math.ceil(target/16)*16));
+    if (!moved && canvas.width === width) return;
+    if (i < last.length) {
+      last.set(words);
+      gl.activeTexture(gl.TEXTURE1);
+      gl.texSubImage2D(t, 0, 0, 0, 400, 640, gl.RED, gl.UNSIGNED_BYTE, mask);
+    }
+    if (canvas.width !== width) {
+      canvas.width = width;
+      canvas.height = width*5/8;
+    }
+    yaw = angle;
+    painted = layers;
+    gl.viewport(0,0,canvas.width,canvas.height);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    if (shore) shore(angle);
+    if (floor) {
+      ({x,y,h} = camera);
+      floor.draw(camera,angle,visible);
+    }
+  }
+  return {canvas,gl,draw};
+}
+
+// Both materials share one column-major mask. Keep the native paint for
+// either layer until its own data is ready. No transfer on the menu.
 export function waterline() {
-  let shore, requested = false;
+  let surface, shore, floor, failed = false;
+  let requested = false, fitting = false;
   function hide() {
-    if (shore) shore.canvas.hidden = true;
+    if (surface) surface.canvas.hidden = true;
   }
   function fallback(e) {
     hide();
-    shore?.canvas.remove();
-    shore = null;
-    console.warn("Keeping the painted sky", e.message || e.type);
+    surface?.canvas.remove();
+    failed = true;
+    console.warn("Keeping the painted deck", e.message || e.type);
   }
-  function draw(anchor, sky, yaw, pixels) {
-    if (!sky) { hide(); return false; }
-    if (!requested) {
-      let count = 0;
-      for (let i=0; i<sky.length; i+=32) if (sky[i] && ++count >= 80) break;
-      if (count < 80) return false;
-      requested = true;
-      openShore().then(view => {
-        shore = view;
-        shore.canvas.addEventListener("webglcontextlost", fallback, { once: true });
-      }).catch(fallback);
-    }
-    if (!shore) return false;
+  function draw(anchor, mask, yaw, pixels, { camera, sky = true, finishes = 0 } = {}) {
+    if (!mask || failed) { hide(); return false; }
     try {
-      if (shore.gl.isContextLost()) throw Error("River context lost");
-      if (shore.canvas.nextElementSibling !== anchor) anchor.before(shore.canvas);
-      shore.draw(sky, yaw, pixels);
-      shore.canvas.hidden = false;
-      return true;
+      if (sky && !requested) {
+        // Avoid loading a panorama for a few distant pinholes.
+        let count = 0;
+        for (let i=0; i<mask.length; i+=32) if (mask[i] === 255 && ++count >= 80) break;
+        if (count >= 80) requested = true;
+      }
+      if (!surface) {
+        if (!requested && !camera) return false;
+        surface = view();
+        surface.canvas.addEventListener("webglcontextlost",fallback,{once:true});
+      }
+      const {canvas,gl} = surface;
+      if (gl.isContextLost()) throw Error("Deck surface context lost");
+      if (requested && shore === undefined) {
+        shore = null;
+        openShore(gl).then(pass => { shore=pass; })
+          .catch(e => console.warn("Keeping the painted sky",e.message));
+      }
+      if (camera && !fitting) {
+        fitting = true;
+        floorGlass(gl,link,bitmap).then(pass => { floor=pass; })
+          .catch(e => console.warn("Keeping the painted floor",e.message));
+      }
+      const visible = camera && floor ? floor.prepare(finishes) : 0;
+      const river = sky && shore, boards = visible && floor;
+      if (!river && !boards) { hide(); return false; }
+      if (canvas.nextElementSibling !== anchor) anchor.before(canvas);
+      surface.draw(mask,yaw,pixels,river,boards,camera,visible);
+      canvas.hidden = false;
+      return !!river;
     } catch (e) {
       fallback(e);
       return false;

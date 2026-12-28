@@ -28,6 +28,8 @@ for (const [name, w, h] of [
 // Lossless WebP stores dimensions and the alpha flag in the VP8L header.
 for (const [name, w, h] of [
   ["gratuity", 1472, 2176], ["mint", 2560, 1280], ["second-line", 512, 256], ["waterline", 4096, 724],
+  ["footlights", (eastEdge-westEdge)*2, aisles.length*2*25],
+  ...["HCPLANK","HCPARQ","HCTILE","HCRUNNER","HCDAMASK","HCIRON"].map(name => [name,1024,1024]),
 ]) {
   const atlas = readFileSync(new URL("../web/lantern/" + name + ".webp", import.meta.url));
   assert.equal(atlas.toString("ascii", 8, 16), "WEBPVP8L", name);

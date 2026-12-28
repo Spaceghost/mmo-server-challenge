@@ -23,10 +23,11 @@
 #define API EMSCRIPTEN_KEEPALIVE
 
 static uint8_t before_sprites[WIDTH * HEIGHT], sprite_mask[WIDTH * HEIGHT];
-// The distant river goes behind the Gaussian deck and its cast. Preserve
-// Doom's sky columns even where an actor later covers the native pixels.
-_Alignas(4) static uint8_t sky[WIDTH][HEIGHT];
-static int capture_sky, has_sky;
+// Column-major ownership for the river and the walkable floor. Zero is
+// native paint and 255 is the sky. Never end a plane at an actor's feet.
+_Alignas(4) static uint8_t surfaces[WIDTH][HEIGHT];
+static int capture_sky, has_sky, capture_floor, finishes;
+static uint8_t finish;
 static uint32_t frame[WIDTH * HEIGHT], palette[256];
 static int masked_view, capture_sprites, in_ring, horizon_shift;
 static int glass_lights, separate_hand;
@@ -96,7 +97,9 @@ static void row(int first, int count, int y) {
 }
 API int casino_peer_pixels(void) { return peer_pixels; }
 API const uint8_t *casino_sprite_mask(void) { return sprite_mask; }
-API const uint8_t *casino_sky(void) { return capture_sky && has_sky ? &sky[0][0] : NULL; }
+API const uint8_t *casino_sky(void) { return capture_sky && has_sky ? &surfaces[0][0] : NULL; }
+API const uint8_t *casino_floor(void) { return capture_floor && finishes ? &surfaces[0][0] : NULL; }
+API int casino_finishes(void) { return capture_floor ? finishes : 0; }
 API void casino_room_bounds(int left, int right, int south, int north) {
     room_left=left; room_right=right; room_south=south; room_north=north;
 }
@@ -112,13 +115,31 @@ void casino_count_pixels(int length) {
     peer_pixels = peer_pixels > INT_MAX-length ? INT_MAX : peer_pixels+length;
 }
 
+// During R_DrawPlanes, identify each flat once, before its horizontal spans.
+// The low three bits select the material. MAP01's walkable stairs rise in
+// multiples of four. The high five bits carry the absolute tread height.
+void casino_finish(int lump, int height, int eye) {
+    static const char names[][8] = {
+        "HCPLANK", "HCPARQ", "HCTILE", "HCRUNNER", "HCDAMASK", "HCIRON"
+    };
+    finish = 0;
+    if (!capture_floor || height >= eye || height < -48*FRACUNIT || height > 72*FRACUNIT
+        || height % (4*FRACUNIT)) return;
+    for (unsigned i=0; i<sizeof(names)/sizeof(*names); ++i) {
+        if (memcmp(lumpinfo[lump].name, names[i], 8)) continue;
+        finish = (((height/FRACUNIT+48)/4)<<3) | (i+1);
+        return;
+    }
+}
+
 // The sky sector sinks below the promenade. A later visplane can paint
 // the top of a brass rail over it, including at the very last column.
 void casino_plane(int y, int left, int right) {
-    if (!has_sky || (unsigned)y >= HEIGHT) return;
+    if ((!finish && !has_sky && !finishes) || (unsigned)y >= HEIGHT) return;
     if (left < 0) left = 0;
     if (right >= WIDTH) right = WIDTH-1;
-    for (int x=left; x<=right; ++x) sky[x][y] = 0;
+    for (int x=left; x<=right; ++x) surfaces[x][y] = finish;
+    if (finish) finishes |= 1 << ((finish & 7)-1);
 }
 
 void casino_column(int x, int lo, int hi, int peer) {
@@ -126,11 +147,11 @@ void casino_column(int x, int lo, int hi, int peer) {
     if (lo < 0) lo = 0;
     if (hi >= HEIGHT) hi = HEIGHT-1;
     if (capture_sky && peer < 0 && hi >= lo) {
-        memset(&sky[x][lo], 255, hi-lo+1);
+        memset(&surfaces[x][lo], 255, hi-lo+1);
         has_sky = 1;
-    } else if (has_sky && peer == 0 && hi >= lo) {
+    } else if ((has_sky || finishes) && peer == 0 && hi >= lo) {
         // Masked walls belong to the deck. Moving actors have their own layer.
-        memset(&sky[x][lo], 0, hi-lo+1);
+        memset(&surfaces[x][lo], 0, hi-lo+1);
     }
     if (peer >= 0 && (peer & 2) && hi >= lo) {
         casino_count_pixels(hi-lo+1);
@@ -157,8 +178,8 @@ void casino_column(int x, int lo, int hi, int peer) {
 }
 void casino_begin_view(void) {
     peer_pixels = costumes = 0;
-    if (has_sky) memset(sky, 0, sizeof(sky));
-    has_sky = 0;
+    if (has_sky || finishes) memset(surfaces, 0, sizeof(surfaces));
+    finish = has_sky = finishes = 0;
     if (stitching) memset(cloth,0,sizeof(cloth));
     if (capture_sprites) memset(sprite_mask,0,sizeof(sprite_mask));
 }
@@ -239,8 +260,9 @@ API uint32_t *casino_frame(int mode) {
     costumes = 0;
     masked_view = (mode & 3) == 1;
     capture_sprites = (mode & 3) != 0;
-    // Flag 2048 requests the exterior mask. The automap may skip R_ClearPlanes.
+    // The automap can skip R_ClearPlanes. Neither view mask applies there.
     capture_sky = (mode & 2048) && !in_map && !in_ring && !seat;
+    capture_floor = (mode & 4096) && !in_map && !in_ring && !seat;
     // The compositor can request wider coverage without receiving more poses.
     costume_limit = capture_sprites && (mode & 1024) ? CANDIDATE_ACTORS : CLOSE_ACTORS;
     D_Display();

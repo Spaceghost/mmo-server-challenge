@@ -214,6 +214,7 @@ node checks/lantern.mjs http://127.0.0.1:8090/ classic
 node checks/lighting.mjs http://127.0.0.1:8090/ webgl2
 node checks/lighting.mjs http://127.0.0.1:8090/ webgpu
 node checks/waterline.mjs http://127.0.0.1:8090/
+node checks/marquetry.mjs http://127.0.0.1:8090/
 node checks/table-worlds.mjs http://127.0.0.1:8090/ webgl2
 node checks/table-worlds.mjs http://127.0.0.1:8090/ webgpu
 node checks/build-deck.mjs http://127.0.0.1:8090/

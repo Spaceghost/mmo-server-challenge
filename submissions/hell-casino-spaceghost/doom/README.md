@@ -80,6 +80,14 @@ From the moonlight promenade, face east for the moonlit bayou and west for the l
 
 Doom supplies a separate 640 × 400 mask of sky columns. Later floors, rail tops and masked walls cut into that mask. People, tips and the glove remain in front. The game keeps the native backdrop in classic mode, while loading and if the download or WebGL context fails. [The browser check](../checks/waterline.mjs) compares every alpha sample with the mask, checks a full turn and exercises both failure paths.
 
+### Marquetry and brocade
+
+Walk from the open planks through the parquet to the tiled vestibule. The oak grain turns with each block, the nails move with the boards and the marble veins run under the enamel inlay. Glassworks [draws six repeating finishes](lantern/glassworks/marquetry.blood) using Blood’s periodic noise, including Gabor noise for the wood fibres and brushed metal. It fits an ellipse to each colour sample, using neighbours across both seams. The six lossless sheets hold **6,291,456 Gaussian samples**. A sheet downloads only when the game sees its material. Together the six files take 6,245,176 bytes.
+
+Doom’s horizontal spans supply the material and floor height on **28,721 of the 28,785 walkable bays** of the public deck. The other 64 keep their sculpted station seals. [The surface pass](../web/lantern/marquetry.js) intersects camera rays with the corresponding plane and projects the pixel footprint there. A sample on a stair tread never borrows the slope of a neighbouring step. The renderer shares a WebGL2 context and clipping mask with the river. Either engine can keep a missing finish in native paint.
+
+The [light field](lantern/footlights.py) evaluates the Blood materials, lamps, occlusion and Retina bounce at 16-unit intervals. Its 344 × 484 samples store RGB through degree four of the spherical harmonics. A GPU pass evaluates all 25 terms at the current eye position. A turn in place can reuse that result. [The browser check](../checks/marquetry.mjs) verifies the material boundaries, camera motion and fallback when one sheet fails.
+
 ### Rebuilding the light and models
 
 The static bridge serves the checked-in models. The server needs no graphics tools. Run the following from the submission directory with Blood 0.0.24, Python 3, ImageMagick 7 and Node.js. The bake reads the committed [irradiance samples](lantern/irradiance.json). Use `doom/lantern/build.sh` to also rebuild the bundled renderer with npm.
