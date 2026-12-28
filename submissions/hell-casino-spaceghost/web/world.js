@@ -922,7 +922,8 @@ export function createWorld(canvas, interact, revue, arena, [doom, iwad]) {
     const mask = sky || flats;
     const shore = river?.draw(deckGlass?.canvas, mask && new Uint8Array(memory, mask, 640*400),
       yaw, viewWidth * pixelRatio, {
-        sky: !!sky, camera: flats && deckCamera, finishes: flats && doom._casino_finishes(),
+        sky: !!sky, camera: deckCamera, seconds: reducedMotion.matches ? null : now/1000,
+        finishes: flats && doom._casino_finishes(),
         facets: flats && new Uint8Array(memory, doom._casino_facets(), 1024),
       });
     if (!image || image.data.buffer !== memory) {

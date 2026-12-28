@@ -80,7 +80,9 @@ From the moonlight promenade, face east for the moonlit bayou and west for the l
 
 [The WebGL2 shader](../web/lantern/waterline.js) projects each ray onto the cylinder behind either deck renderer. It combines the pixel footprint with each splat’s elliptical covariance, filters a 4 × 4 neighbourhood and blends into a prefiltered image as details become smaller than a pixel. The [lossless texture](../web/lantern/waterline.webp) packs colour into RGB and the ellipse orientation and strength into the fourth byte. It costs 3.98 MB on the first open view of the river.
 
-Doom supplies a separate 640 × 400 mask of sky columns. Later floors, rail tops and masked walls cut into that mask. People, tips and the glove remain in front. The game keeps the native backdrop in classic mode, while loading and if the download or WebGL context fails. [The browser check](../checks/waterline.mjs) compares every alpha sample with the mask, checks a full turn and exercises both failure paths.
+Moonlight moves on the water in both engines. The shader intersects the eye ray with the river 96 units below the main deck. Four travelling waves tilt the surface normal under the disc at 63.4° east of north. The wave filter integrates over each projected pixel to avoid shimmer in the distance. The town, clouds, sky and posts stay still. The river repaints at up to 30 Hz while standing still and stops on software graphics, when the moon is behind you or when reduced motion is enabled.
+
+Doom supplies a separate 640 × 400 mask of sky columns. Later floors, rail tops and masked walls cut into that mask. People, tips and the glove remain in front. The game keeps the native backdrop in classic mode, while loading and if the download or WebGL context fails. [The browser check](../checks/waterline.mjs) compares every alpha sample with the mask, checks a full turn and exercises both failure paths. It also compares a fixed exposure across two camera positions and times, then restores the still image and checks every byte.
 
 ### Marquetry, carved panels and stained glass
 

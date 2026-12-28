@@ -27,6 +27,10 @@ const shots = [
   ["moonwake-ring", 2.4, [0, -82, 0], null, "build"],
   ["lantern", 3.7, [14, 3446, -0.05], [-3, 3870, 0.15]],
   ["lantern", 2.8, [0, -3530, 0.58], [20, -3380, -0.18]],
+  ["promenade", 2.5, [2112, 1314, -1.24], [2008, 1303, -1.58], "build"],
+  ["promenade", 2.5, [-39, 1504, -.12], [23, 1664, .09]],
+  ["promenade", 3.0, [1680, 3028, -1.01], [1592, 3180, -1.39], "build"],
+  ["promenade", 3.2, [1740, 3130, 1.1], [1864, 3088, 1.55]],
 ];
 const driver = fileURLToPath(new URL("../../build/duel", import.meta.url));
 const duels = [0, 1].map(site => [...execFileSync(driver, [String(site)])]);
@@ -58,6 +62,7 @@ try {
           { resources },
           { deck, mapBytes },
           { landing },
+          { waterline },
           { groundActors },
           { lightActors, loadLights },
           { installDie, loadGratuity },
@@ -74,6 +79,7 @@ try {
             "doom/resources",
             "map",
             "lantern/paint",
+            "lantern/waterline",
             "lantern/contact",
             "lantern/bounce",
             "lantern/gratuity",
@@ -99,6 +105,7 @@ try {
           throw Error("lost WebGPU context");
         }, { capture: true });
         if (view.backend !== "webgpu") throw Error("The recorder requires synchronous WebGPU sorting");
+        const surfaces = waterline({ capture: true });
         const video = new OffscreenCanvas(width, height).getContext("2d");
         const meter = new OffscreenCanvas(32, 20).getContext("2d", { willReadFrequently: true });
         function glassDrawn() {
@@ -215,18 +222,31 @@ try {
             clock++;
           }
           const { pose, eye, yaw } = camera(location);
-          view.draw(...pose);
-          // A moving camera can bring another tile into view mid-shot.
-          // Wait off the simulation clock for every visible tile.
-          for (let i = 0; !view.stats().complete || !glassDrawn(); ++i) {
-            if (i >= 240) throw Error("Missing scenery in " + key);
-            await new Promise((done) => setTimeout(done, 65));
-            view.draw(...pose);
-          }
           const hand = doom._casino_hand();
-          const off = doom._casino_frame(6 | (hand ? 8 : 0) | (arena ? 0 : wardrobe.mode));
+          const outside = key === "promenade";
+          const off = doom._casino_frame(6 | (hand ? 8 : 0) | (arena ? 0 : wardrobe.mode) |
+            (outside ? 2048 | 4096 : 0));
           const heap = doom.HEAPU8.buffer;
+          const sky = outside && doom._casino_sky();
+          const planes = outside && doom._casino_floor();
+          const maskPtr = sky || planes;
           const pixels = new Uint32Array(heap, off, bg.length);
+          const spans = maskPtr && new Uint8Array(heap, maskPtr, bg.length);
+          const surfaceView = {
+            sky: !!sky,
+            camera: {x:pose[0], y:pose[1], h:eye}, seconds: now/1000,
+            facets: planes && new Uint8Array(heap, doom._casino_facets(), 1024),
+            finishes: planes ? doom._casino_finishes() : 0,
+          };
+          // A move can expose a new material or a new tile. Hold the
+          // simulation still and draw both layers in the same event turn.
+          for (let i=0; ; ++i) {
+            view.draw(...pose);
+            if (spans) surfaces.draw(canvas,spans,yaw,width,surfaceView);
+            if (view.stats().complete && (!spans || surfaces.ready()) && glassDrawn()) break;
+            if (i >= 240) throw Error("Missing scenery in " + key);
+            await new Promise(done => setTimeout(done,65));
+          }
           const mask = new Uint8Array(heap, doom._casino_sprite_mask(), bg.length);
           const layer = room?.width || key === "lantern" ? 4 : 1;
           bg.set(mode === "build" ? build.draw(xx, yy, eye, yaw) : pixels);
@@ -236,6 +256,7 @@ try {
           plate.putImageData(base, 0, 0);
           video.imageSmoothingEnabled = false;
           video.drawImage(plate.canvas, 0, 0, width, height);
+          if (spans) video.drawImage(canvas.previousElementSibling,0,0,width,height);
           video.drawImage(canvas, 0, 0, width, height);
           if (duel) {
             paint(duel, now, true, false, null, lights.get(key), width);

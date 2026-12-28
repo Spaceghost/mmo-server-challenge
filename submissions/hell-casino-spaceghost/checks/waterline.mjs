@@ -28,7 +28,7 @@ try {
     if (!d._casino_tick()) throw Error("No MAP01");
     const anchor = document.createElement("canvas");
     document.body.append(anchor);
-    const river = waterline();
+    const river = waterline({ capture: true });
     const frame = (mode = 14) => {
       d._casino_frame(mode | 2048);
       const ptr = d._casino_sky();
@@ -68,7 +68,7 @@ try {
     const canvas = anchor.previousElementSibling, gl = canvas.getContext("webgl2");
     if (!canvas.classList.contains("waterline") || canvas.width !== 640 || canvas.height !== 400)
       throw Error("Expected a 1:1 mask");
-    function read(mask) {
+    function read(mask, record=true) {
       const out = new Uint8Array(640*400*4);
       gl.readPixels(0,0,640,400,gl.RGBA,gl.UNSIGNED_BYTE,out);
       if (gl.getError() !== gl.NO_ERROR) throw Error("Could not read the sky");
@@ -78,7 +78,7 @@ try {
         if (out[i*4+3] !== mask[x*400+y]) throw Error("Mask mismatch at "+x+","+y);
         if (out[i*4+3]) count++;
       }
-      counts.push(count);
+      if (record) counts.push(count);
       return out;
     }
     const moon = read(east);
@@ -91,6 +91,27 @@ try {
     for (let i=0; i<moon.length; i++) {
       if (Math.abs(moon[i] - town[i]) > 20) changed++;
       worst = Math.max(worst, Math.abs(moon[i] - again[i]));
+    }
+    // One frame of the recorder, with the mask from the live engine.
+    // Only the water below the horizon may change over time. Disable
+    // motion again and verify the original image byte for byte.
+    function exposed(seconds, x=1820) {
+      const camera = { x, y:3104, h:41 };
+      if (!river.draw(anchor, east, turn, 640, {camera,seconds}) || !river.ready())
+        throw Error("Missing reflection");
+      return read(east, false);
+    }
+    const crest = exposed(.25), trough = exposed(.66);
+    const moved = exposed(.25,1828);
+    const repeated = exposed(.25), still = exposed(null);
+    let ripples = 0, parallax = 0;
+    for (let i=0; i<moon.length; i++) {
+      const above = i >= 200*640*4;
+      if (still[i] !== moon[i] || repeated[i] !== crest[i]) throw Error("Non-repeatable exposure");
+      if (above && (crest[i] !== moon[i] || trough[i] !== moon[i] || moved[i] !== moon[i]))
+        throw Error("Waves above the horizon");
+      if (Math.abs(crest[i]-trough[i]) > 3) ++ripples;
+      if (Math.abs(crest[i]-moved[i]) > 3) ++parallax;
     }
     pose(1880,3104,0);
     const rail = frame(13);
@@ -112,7 +133,7 @@ try {
       if (blocked.draw(anchor, rail, turn, 640)) throw Error("Accepted missing art");
       await pause();
     }
-    return { counts, changed, worst, lost: !!loss };
+    return { counts, changed, worst, ripples, parallax, lost: !!loss };
   });
   assert.equal(images, 2);
   assert.deepEqual(errors, []);
@@ -120,6 +141,7 @@ try {
   assert(result.changed > 100000, "Banks should differ");
   assert(result.worst <= 1, "Full turn should agree to one byte");
   console.log(result);
+  assert(result.ripples > 1000 && result.parallax > 500, "Expected ripples with time and camera motion");
 } finally {
   await browser.close();
 }
