@@ -2,13 +2,16 @@
 #define HELLCASINO_AOI_H
 #include <stdint.h>
 
-/* Resolve once for the whole port job so its inlined visibility and packing
- * loops can use the host's vector and bit-count instructions together. */
+/* Resolve the port loop and both radius scans for the host once. Keep
+ * the scans separate so flattening won't duplicate their inner loops,
+ * reliable queues and growth paths throughout the same large function. */
 #if defined(__x86_64__) && defined(__ELF__) && defined(__GLIBC__) && \
     defined(__GNUC__) && !defined(__clang__) && __GNUC__ >= 11
 #define HELL_FANOUT_ATTRIBUTES flatten, target_clones("arch=x86-64-v3", "default")
+#define HELL_SCAN_ATTRIBUTES noinline, HELL_FANOUT_ATTRIBUTES
 #else
 #define HELL_FANOUT_ATTRIBUTES
+#define HELL_SCAN_ATTRIBUTES noinline
 #endif
 
 #ifdef __SSE2__
@@ -16,8 +19,8 @@
 #endif
 
 /* Bit i selects wire row i. The fallback reads only the supplied rows. */
-static inline uint32_t circle_mask_base(const float *xs, const float *ys, int count,
-                                   float x, float y, float radius) {
+static __attribute__((noinline)) uint32_t circle_mask_base(
+    const float *xs, const float *ys, int count, float x, float y, float radius) {
     uint32_t mask = 0;
     int i = 0;
     const float squared = radius * radius;
@@ -38,27 +41,35 @@ static inline uint32_t circle_mask_base(const float *xs, const float *ys, int co
 }
 
 #if defined(__SSE2__) && (defined(__GNUC__) || defined(__clang__))
-/* Coordinates has seven extra floats after the last legal index. Read
- * the final vector unconditionally, then discard lanes outside the span. */
+/* Load one vector for short edges, or all four without a branch per
+ * vector for wider edges. Both coordinate arrays have 31 spare floats
+ * and the result is clipped to exactly the requested number of bits. */
+__attribute__((target("avx2")))
+static inline uint32_t eight_hits(const float *xs, const float *ys,
+                                  __m256 cx, __m256 cy, __m256 limit) {
+    __m256 dx = _mm256_sub_ps(_mm256_loadu_ps(xs), cx);
+    __m256 dy = _mm256_sub_ps(_mm256_loadu_ps(ys), cy);
+    __m256 d2 = _mm256_add_ps(_mm256_mul_ps(dx, dx), _mm256_mul_ps(dy, dy));
+    return (uint32_t)_mm256_movemask_ps(_mm256_cmp_ps(d2, limit, _CMP_LE_OQ));
+}
+
 __attribute__((target("avx2")))
 static inline uint32_t strip_mask_avx2(const float *xs, const float *ys, int count,
-                                 float x, float y, float radius) {
+                                       float x, float y, float radius) {
     const __m256 cx = _mm256_set1_ps(x), cy = _mm256_set1_ps(y);
     const __m256 limit = _mm256_set1_ps(radius * radius);
-    uint32_t mask = 0;
-    int i = 0;
-    for (; i < count; i += 8) {
-        __m256 dx = _mm256_sub_ps(_mm256_loadu_ps(xs + i), cx);
-        __m256 dy = _mm256_sub_ps(_mm256_loadu_ps(ys + i), cy);
-        __m256 d2 = _mm256_add_ps(_mm256_mul_ps(dx, dx), _mm256_mul_ps(dy, dy));
-        mask |= (uint32_t)_mm256_movemask_ps(_mm256_cmp_ps(d2, limit, _CMP_LE_OQ)) << i;
+    uint32_t mask = eight_hits(xs, ys, cx, cy, limit);
+    if (count > 8) {
+        mask |= eight_hits(xs + 8, ys + 8, cx, cy, limit) << 8;
+        mask |= eight_hits(xs + 16, ys + 16, cx, cy, limit) << 16;
+        mask |= eight_hits(xs + 24, ys + 24, cx, cy, limit) << 24;
     }
     return mask & (UINT32_MAX >> (32-count));
 }
 #endif
 
 static inline uint32_t strip_mask(const float *xs, const float *ys, int count,
-                                   float x, float y, float radius) {
+                                  float x, float y, float radius) {
     if (count <= 0) return 0;
 #if defined(__SSE2__) && (defined(__GNUC__) || defined(__clang__))
 # if !defined(__AVX2__)

@@ -433,6 +433,14 @@ A viewer’s temporary list holds long runs and a separate vector of 16-bit row 
 
 The [row tests](../../checks/row-spans.c) exercise byte masks, packet boundaries, the last legal row, and exact distance tests on both sides of the circle. The new worker buffers reduced the uninitialized data segment by 4,609,376 bytes relative to the intermediate implementation with a separate span for each sparse mask. The incoming queues reserve their worst case in virtual memory and touch only the bytes that arrive.
 
+#### Keeping both radius scans small
+
+The near and far scans now compile as separate functions. On x86-64 with glibc and GCC 11 or later, each has a baseline and an x86-64-v3 version. The CPU selects a version when the program loads. The compiler can inline the circle math in each scan without pulling in copies of the allocation, reliable queue and tip code. During input the server prefetches the session six packets ahead, after checking the datagram length and type. The ordinary dispatch still checks the ID, port and peer. During movement it looks sixteen active slots ahead.
+
+On AVX2 the [circle test](../../aoi.h) checks eight coordinates for a short edge or 32 for a wider one. Each coordinate array has 31 spare entries. The mask drops every extra bit before any ID lookup. [The boundary test](../../checks/row-spans.c) puts the last real point at the end of the array and places padding inside the circle to catch a leaked bit.
+
+With 4,096 guests and every 23rd guest reconnecting, the previous and new builds matched on position, reliable and tip digests, payload bytes and datagram counts. The independent audit checked 111,487,651 pairs. The smaller [visibility test](../../checks/visibility.c) checked 136,964,520 pairs with both GCC and Clang, including a Clang run under AddressSanitizer and UndefinedBehaviorSanitizer.
+
 #### Packing along the crowd
 
 The chasers often approach a cashier in a long column. Cutting across that column breaks the same circle into many short runs. Every tick the server samples every fourth entry in the active list and compares the sum of squared occupancies of the 32-unit rows and columns. Each sum counts pairs sharing a strip. The larger sum chooses the direction for the entire tick. Ties use rows. Positions come from the previous tick and unoccupied slots are ignored.
@@ -530,11 +538,11 @@ env PORT=28332 BIND_ADDRESS=127.0.0.1 HOTSPOT_SEED=718494030 REPLAY_CLOCK=1 \
   "${SERVER:-./build/hellcasino}" >"build/$tag.json"
 ```
 
-#### Packing along the crowd
+#### CPU cost on the busiest second at 28,000
 
-After a jump, the procession to a cashier often runs mostly along one axis. A horizontal line fits into a few long row copies. A vertical line can require many small ones. [b51ada9](https://github.com/Spaceghost/mmo-server-challenge/commit/b51ada9182a3fafaa641b18c4894bee9f8d6d6f5) samples one in four slots in the previous frame and counts pairs sharing each row and each column. It picks the denser axis for this tick. The axis changes the copy order. Both orientations use the original two coordinates for exact distance tests and for the wire.
+I compared [the adaptive strip direction](#packing-along-the-crowd) in [b51ada9](https://github.com/Spaceghost/mmo-server-challenge/commit/b51ada9182a3fafaa641b18c4894bee9f8d6d6f5) with the fixed direction in `3771c8e`. The cost of choosing an axis is paid on every tick, while most of the savings come from copying long columns of riders on the way to a cashier.
 
-I used the fixed-load command above on four seeds, once per build in each order, for sixteen five-minute runs. Each pair below compares the previous server at `3771c8e` to `b51ada9`. CPU excludes the input and decode callbacks. Each number averages two runs. Busy is the mean CPU time in the 20 consecutive ticks with the most IPv4 bytes in that run.
+I used the fixed-load command above on four seeds, once per build in each order, for sixteen five-minute runs. CPU excludes the input and decode callbacks. Each number averages two runs. Busy is the mean CPU time in the 20 consecutive ticks with the most IPv4 bytes in that run.
 
 | Seed | CPU ms/tick | CPU p99 ms | Busy ms/tick | Peak IPv4 Gbit/s |
 | --- | ---: | ---: | ---: | ---: |

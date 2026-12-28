@@ -127,9 +127,9 @@ local retired_count: [5]cint
 local retired_next: [5][CAPACITY]cint
 local retired_head: [5][40*40]cint
 local ordered_ids: [CAPACITY]uint32
--- The last SIMD load of a strip can cross its end by up to seven elements.
--- The mask drops those lanes. Keep padding on both arrays even when full.
-local Coordinates = @record{x: [CAPACITY+7]float32, y: [CAPACITY+7]float32}
+-- A partial SIMD batch can read beyond the last valid row. Pad each
+-- array separately and mask off every lane outside the requested range.
+local Coordinates = @record{x: [CAPACITY+31]float32, y: [CAPACITY+31]float32}
 local ordered_now: Coordinates
 local ordered_previous: Coordinates
 local Strip = @record{base: cint, shift: cint}
@@ -276,7 +276,9 @@ end
 
 -- Most sessions need only the inline window. Preserve sequence numbers
 -- and retries when the number of outstanding chunks grows beyond it.
-local function grow_outgoing(p: *Player): boolean
+-- Keep allocation and reliability code out of the inner visibility loops.
+-- The two radius scans each get a compact, separately dispatched body.
+local function grow_outgoing(p: *Player): boolean <cattribute 'cold,noinline'>
   local old_mask = p.storage.out_mask
   local capacity = 2*(old_mask+1)
   local slots = (@*[0]SentChunk)(calloc(csize(capacity), #SentChunk))
@@ -291,7 +293,7 @@ local function grow_outgoing(p: *Player): boolean
   return true
 end
 
-local function commit_reliable(p: *Player)
+local function commit_reliable(p: *Player) <cattribute 'noinline'>
   if p.staged_size == 0 or p.closing then return end
   if p.next_out - p.acked == REL_QUEUE then
     p.closing = true
@@ -315,7 +317,7 @@ end
 -- head..tail are committed chunks and tail begins the open frame. Compact
 -- only when the next write would run past the end. Offsets are implicit
 -- in the lengths, so moving the bytes never invalidates a sequence.
-local function grow_frames(p: *Player, needed: cint): boolean
+local function grow_frames(p: *Player, needed: cint): boolean <cattribute 'cold,noinline'>
   local store = p.storage
   local live = store.tail - store.head
   if store.head > 0 then
@@ -1265,6 +1267,9 @@ local function move_and_index()
   end
   local i: cint = 0
   while i < active_count do
+    -- Request upcoming sessions early. After disconnects, the active
+    -- slots need not be contiguous.
+    if i+16 < active_count then warm_session(&players[active[i+16]]) end
     local slot = active[i]
     local p = &players[slot]
     if p.closing or tick - p.heard >= 100 or (not p.joined and tick >= p.hello_due) then
@@ -1439,7 +1444,7 @@ local function leave(p: *Player, ids: *[0]uint32, n: cint)
   for i: cint = 0, n - 1 do write_le(Bytes(&b[6 + 4*i]), ids[i], 4) end
 end
 
-local function reserve_visible(p: *Player, n: cint): boolean
+local function reserve_visible(p: *Player, n: cint): boolean <cattribute 'noinline'>
   if n <= p.visible_capacity then return true end
   local size = p.visible_capacity * 2
   if size < 16 then size = 16 end
@@ -1594,7 +1599,7 @@ local function history_edge(w: *Fanout, p: *Player, center: *Point, first: cint,
   end
 end
 
-local function previous_members(w: *Fanout, p: *Player, previous: *[CAPACITY]Point, center: *Point, age: cint)
+local function previous_members(w: *Fanout, p: *Player, previous: *[CAPACITY]Point, center: *Point, age: cint) <cattribute 'noinline'>
   -- A viewer remembers freshly announced spawns. All other
   -- previous memberships follow from the shared exact position history.
   w.departure_count = 0
@@ -1649,7 +1654,7 @@ local function fine(x: float32): cint
   return cint(clamp(x) * (float32(1 << FINE_BITS)/CELL_SIZE))
 end
 
-local function survey(w: *Fanout, p: *Player)
+local function survey(w: *Fanout, p: *Player) <cattribute 'HELL_SCAN_ATTRIBUTES'>
   local own_slot = cint(p.id % CAPACITY)
   local age: cint = 0
   if p.born ~= tick then age = cint(tick-p.survey_tick) end
@@ -1753,7 +1758,7 @@ local function near_edge(w: *Fanout, p: *Player, first: cint, stop: cint, own: c
   end
 end
 
-local function nearby(w: *Fanout, p: *Player)
+local function nearby(w: *Fanout, p: *Player) <cattribute 'HELL_SCAN_ATTRIBUTES'>
   -- A returning guest within 50 was within 81 at this viewer's last survey:
   -- both can move at most five units per tick. Only new spawns need fresh INFO.
   for i: cint = 0, p.visible_size-1 do
@@ -1894,7 +1899,7 @@ end
 -- row, 104..111 patch the viewer ID with XOR 1..8, 112..126 address staff,
 -- and 127 reads the preceding ID patch. The bridge can release a partial tick,
 -- so every referenced frame must share the final datagram with TICK_END.
-local function emit_tip(w: *Fanout, s: *Segment, tail: Bytes, p: *Player): (*Segment, uint8)
+local function emit_tip(w: *Fanout, s: *Segment, tail: Bytes, p: *Player): (*Segment, uint8) <cattribute 'noinline'>
   local actor, hit = p.pop_from, p.pop_to
   p.pop_from = 0
   if hit == 0 then return s, 0 end -- already in the reliable stream
@@ -2047,7 +2052,18 @@ while true do
   net_collect(active_count)
   for port: cint = 0, 15 do
     local packets = net_input(port)
-    for i: cint = 0, net_received(port) - 1 do
+    local n = net_received(port)
+    for i: cint = 0, n - 1 do
+      -- A future datagram only supplies a prefetch hint. on_packet validates
+      -- the complete ID, peer and port before using any session data.
+      if i+6 < n then
+        local ahead = &packets[i+6]
+        if ahead.size >= 21 and ahead.bytes[0] == 5 then
+          local slot = uint32(read_le(Bytes(&ahead.bytes[1]), 4)) % CAPACITY
+          warm_session(&players[slot])
+          warm_session(&session_storage[slot])
+        end
+      end
       local msg = &packets[i]
       on_packet(port, msg.peer, msg.bytes, msg.size, epoch)
     end

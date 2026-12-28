@@ -84,7 +84,7 @@ int main(void) {
         assert(parts[k].count == (n == 3 ? 4 : 109));
     }
     /* Test exact circle boundaries, including padding inside the radius. */
-    float xs[32+7] = {0}, ys[32+7] = {0};
+    float xs[32+31] = {0}, ys[32+31] = {0};
     for (int n = 0; n <= 32; ++n) {
         float *x = xs + 32-n, *y = ys + 32-n;
         for (int i = 0; i < n; ++i) {
