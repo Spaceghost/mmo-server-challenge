@@ -158,5 +158,5 @@ export function createCrowd(doom, mapPosition) {
     }
     pending.length = 0;
   }
-  return { sync, passengers };
+  return { sync, passengers, passenger: id => active.get(id) };
 }

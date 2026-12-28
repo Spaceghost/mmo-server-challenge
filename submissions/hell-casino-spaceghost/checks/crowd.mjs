@@ -104,6 +104,7 @@ try {
     }
     const { loadWardrobe } = await import("/lantern/wardrobe.js");
     const wardrobe = await loadWardrobe();
+    if (wardrobe.notes) throw Error("Duet loaded before the first guest");
     function costumes(mode = wardrobe.mode) {
       const address = doom._casino_frame(14 | mode);
       const n = doom._casino_costumes();
@@ -155,13 +156,37 @@ try {
       return { n, seen: [...seen], coverage, onCloth, native, coin, gilded };
     }
     async function ready(colors) {
-      for (let i = 0; (wardrobe.mode >>> 5 & 15) !== colors; i++) {
+      for (let i = 0; (wardrobe.mode >>> 5 & 15) !== colors || !wardrobe.notes; i++) {
         if (i === 400) throw Error("Missing costume colours " + wardrobe.mode);
         await new Promise(done => setTimeout(done, 50));
       }
     }
     const cold = costumes();
     await ready(2);
+    {
+      const { drawSecondLine } = await import("/lantern/gratuity.js");
+      const panel = new OffscreenCanvas(400, 192).getContext("2d");
+      panel.scale(4, 4);
+      function duet(t, quiet, sheet = wardrobe.notes) {
+        panel.clearRect(0, 0, 100, 48);
+        drawSecondLine(panel, sheet, { x: 50/640, y: 28/400, depth: 100 }, t, quiet);
+        if (panel.getTransform().a !== 4 || panel.globalAlpha !== 1)
+          throw Error("Duet changed the costume canvas");
+        return panel.getImageData(0, 0, 400, 192).data;
+      }
+      const still = duet(0, true);
+      let gold = 0, jade = 0;
+      for (let i = 0; i < still.length; i += 4) {
+        if (still[i+3] > 192 && still[i] > still[i+2]+60) gold++;
+        if (still[i+3] > 192 && still[i+1] > still[i]+60) jade++;
+      }
+      if (!gold || !jade)
+        throw Error("Missing gold or jade duet");
+      const same = pixels => still.every((v,i) => v === pixels[i]);
+      if (!same(duet(1.7, true)) || same(duet(1.7, false)) ||
+          !duet(0, false, null).some(Boolean) || duet(2.4, false).some(Boolean))
+        throw Error("Duet motion, fade or fallback");
+    }
     const clothes = costumes();
     if (cold.native <= clothes.native || cold.seen.some(id => id >= 12))
       throw Error("A guest lost the native pose while the sheet was loading");
@@ -209,11 +234,15 @@ try {
     people.set(capacity + 1, { name: "arrival" });
     deliver();
     const gone = frame();
+    if (crowd.passenger(capacity) || crowd.passenger(capacity + 1))
+      throw Error("Duet followed a departed or unplaced guest");
     wire.state(capacity + 1, mark.x, mark.y);
     deliver();
     const reused = frame();
     wire.state(capacity + 1, 24, mark.y);
     deliver();
+    if (crowd.passenger(capacity + 1)?.x !== 24)
+      throw Error("Duet did not follow a moving guest");
     const walkCycle = [];
     for (let step = 0; step < 4; ++step) {
       if (step) for (let tick = 0; tick < 4; ++tick) doom._casino_tick();

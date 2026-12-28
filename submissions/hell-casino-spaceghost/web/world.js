@@ -8,7 +8,7 @@ import { clearLine } from "./arena/geometry.js";
 import { ringPainter, loadCast, warmCast } from "./arena/paint.js";
 import { groundActors } from "./lantern/contact.js";
 import { loadWardrobe } from "./lantern/wardrobe.js";
-import { installDie, loadGratuity } from "./lantern/gratuity.js";
+import { installDie, loadGratuity, drawSecondLine } from "./lantern/gratuity.js";
 import { loadLights, lightActors } from "./lantern/bounce.js";
 import { createCrowd } from "./doom/crowd.js";
 import { coinSound } from "./doom/resources.js";
@@ -548,36 +548,27 @@ export function createWorld(canvas, interact, revue, arena, [doom, iwad]) {
     report(local ? 0.075 : 0.035);
   }
   function secondLine(e) {
+    const view = canvas.getBoundingClientRect();
+    const bottom = document.querySelector(".top-tools").getBoundingClientRect().bottom;
     duet = {
       at: performance.now(),
-      dancers: [mapPosition(e.from), mapPosition(e.to)],
+      peer: e.actor === floor.own ? e.hit : e.actor,
+      clearance: 400*(bottom-view.top)/Math.max(1, view.height),
     };
   }
-  function drawDuet(now) {
+  function drawDuet(now, cast) {
     const t = (now - duet.at) / 1000;
-    if (!floor?.self || seated || t >= 2.4) {
+    const dancer = crowd.passenger(duet.peer);
+    if (!floor?.self || !dancer || seated || t >= 2.4) {
       duet = null;
       return;
     }
-    if (inMap) return;
-    for (const dancer of duet.dancers) {
-      if (!deck.nav.visible(position, dancer, false)) continue;
-      const p = point(dancer, 59);
-      if (!p || p.x < 0 || p.x > 1) continue;
-      const ax = p.x * 640,
-        ay = p.y * 400;
-      for (let i = 0; i < 5; i++) {
-        const phase = i * 1.26 + (reducedMotion.matches ? 0 : t * 1.9);
-        const x = Math.round(ax + Math.cos(phase) * (15 + i * 3));
-        const y = Math.round(
-          ay + Math.sin(phase) * 7 - (reducedMotion.matches ? 9 : t * 13),
-        );
-        surface.fillStyle = i % 2 ? "#a8dbc1" : "#ffe59e";
-        surface.fillRect(x - 2, y, 4, 2);
-        surface.fillRect(x + 1, y - 6, 1, 7);
-        surface.fillRect(x + 2, y - 6, 3, 2);
-      }
-    }
+    if (inMap || !deck.nav.visible(position, dancer, false)) return;
+    const feet = deck.sectorAt(dancer.x / scale, -dancer.y / scale).floorHeight;
+    const p = point(dancer, feet + 77);
+    if (!p || p.x < 0 || p.x > 1 || p.y < -.25) return;
+    drawSecondLine(cast || surface, wardrobe?.notes, p, t, reducedMotion.matches, duet.clearance);
+    return point(dancer, feet + 48);
   }
   document.addEventListener("world:stride", ({ detail }) => {
     vx = detail.x;
@@ -996,7 +987,7 @@ export function createWorld(canvas, interact, revue, arena, [doom, iwad]) {
     }
     if ((canvas.dataset.ghostPacket === "visible") !== packetVisible)
       canvas.dataset.ghostPacket = packetVisible ? "visible" : "hidden";
-    if (duet) drawDuet(now);
+    const partner = duet && drawDuet(now, cast);
     revue.paint(now);
     frames++;
     if (frames === 1 || frames % 5 === 0) {
@@ -1021,7 +1012,9 @@ export function createWorld(canvas, interact, revue, arena, [doom, iwad]) {
       pin.style.left = spot.x * 100 + "%";
       pin.style.top = spot.y * 100 + "%";
     }
-    const occupied = [];
+    // Give the returning chip and the guest's face priority over a label
+    // behind them for the duration of the duet.
+    const occupied = partner ? [partner] : [];
     for (const pin of pins) {
       const p = point(pin.where, pin.h);
       const isDoor = !!pin.where.portal;

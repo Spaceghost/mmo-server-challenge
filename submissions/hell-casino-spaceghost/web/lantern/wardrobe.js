@@ -27,11 +27,15 @@ export async function loadWardrobe() {
   // A solo visitor needs none of the four large translation sheets. Keep
   // the native actor until a whole five-view walk cycle is available.
   const guests = new Array(4);
-  let requested = 0, loaded = 0;
+  let requested = 0, loaded = 0, notes;
   function request(pose) {
     if (pose < 12 || pose >= 112) return;
     const color = Math.floor((pose - 12)/25), bit = 1 << color;
     if (requested & bit) return;
+    // Only a second passenger can answer a tip. Solo players never need it.
+    if (!requested) atlas("second-line", 512, 256, "low").then(sheet => {
+      notes = sheet;
+    }).catch(e => console.warn("Using the native duet", e.message));
     requested |= bit;
     atlas("livery-" + color, 1920, 3200).then(sheet => {
       guests[color] = sheet;
@@ -143,5 +147,9 @@ export async function loadWardrobe() {
     return ctx;
   }
   // Ask Doom to choose the cast after wall and crowd occlusion.
-  return { canvas, prepare, draw, hide, get mode() { return 1024 | 16 | (loaded << 5) | (coins ? 512 : 0); } };
+  return {
+    canvas, prepare, draw, hide,
+    get notes() { return notes; },
+    get mode() { return 1024 | 16 | (loaded << 5) | (coins ? 512 : 0); },
+  };
 }

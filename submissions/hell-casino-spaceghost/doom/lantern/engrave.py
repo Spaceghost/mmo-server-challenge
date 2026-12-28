@@ -94,6 +94,52 @@ def mint(gold):
                    input=sheet, check=True)
 
 
+def second_line():
+    """Gold and jade quavers for the duet. Fit the same elliptical splats as
+    the chip around the rim, the curved flag and a tilted enamel setting."""
+    size = 64
+    side = size*CLOTH
+    sheet = bytearray(2*side*side*4)
+    for jade in (0, 1):
+        patch = bytearray(size*size*4)
+        for j in range(size):
+            for i in range(size):
+                x, y = i+.5, j+.5
+                u, v = x-22, y-47
+                a, b = (.91*u-.41*v)/12, (.41*u+.91*v)/8
+                r = math.hypot(a, b)
+                # Positive distance into each stroke, in source texels.
+                stem = 2.65-math.hypot(x-30, y-min(44, max(9, y)))
+                t = max(0, min(1, (y-9)/25))
+                curve = 30+17*math.sin(t*2.14)
+                flag = 2.7+2.1*math.sin(t*5.25)-abs(x-curve)
+                depth = max(stem, (1-r)*8, flag if 9 <= y < 34 else -8)
+                if depth < -1:
+                    continue
+                gleam = math.exp(-((y-.39*x-5)/3.5)**2)
+                energy = .63+.22*math.cos(1.1*x)+.5*gleam
+                if depth < .5:
+                    rgb = (69, 33, 13)
+                elif r < .74:
+                    glint = math.exp(-((a+.24)**2+(b+.29)**2)/.038)
+                    glow = .73-.56*b+.16*a-.31*r
+                    ink = (43, 244, 191) if jade else (255, 179, 47)
+                    rgb = tuple(18+k*glow+glint*240 for k in ink)
+                else:
+                    if r <= 1.0:
+                        energy = .72-.43*b-.23*a+.45*math.sin(24*r)
+                    rgb = (142+144*energy, 69+153*energy, 19+110*energy)
+                at = (j*size+i)*4
+                patch[at:at+4] = bytes([*(max(0, min(255, round(c))) for c in rgb), 255])
+        pose = embroider(patch, size, size)
+        for y in range(side):
+            at = (y*2+jade)*side*4
+            sheet[at:at+side*4] = pose[y*side*4:(y+1)*side*4]
+    subprocess.run(["magick", "-size", f"{2*side}x{side}", "-depth", "8", "rgba:-",
+                    "-define", "webp:lossless=true", "-strip", str(OUT/"second-line.webp")],
+                   input=sheet, check=True)
+
+
 def strike(image, rgba):
     # A low relief die. A line is a chain of short, rounded raised strokes.
     # Keep the height field in the unprojected plane of the medallion.
@@ -253,6 +299,7 @@ def tailor(image, tossed):
 if __name__ == "__main__":
     OUT.mkdir(exist_ok=True, parents=True)
     rgba = palette()
+    second_line()
     held, tossed = glove(rgba)
     strike(held, rgba)
     tailor(held, False)
