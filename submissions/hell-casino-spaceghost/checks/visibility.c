@@ -134,6 +134,7 @@ static void compare(void) {
 static void exercise(unsigned run, int offset, int transpose) {
     memset(listed, 0, sizeof listed);
     population = 0;
+    int directions = 0;
     for (int t=0; t<48; ++t, ++server_tick) {
         /* Add one passenger to each of three lines of 191. Each strip
          * becomes dense at 192. Then contract along one axis and expand
@@ -167,8 +168,10 @@ static void exercise(unsigned run, int offset, int transpose) {
             CHECK(p->dx*p->dx+p->dy*p->dy <= 1);
         }
         server_move_and_index();
+        if (t >= 9) directions |= server_vertical_strips ? 2 : 1;
         for (viewer=0; viewer<population; ++viewer) compare();
     }
+    CHECK(directions == 3);
     for (int i=0; i<population; ++i) {
         server_Player *p = &server_players.v[i];
         free(p->visible);

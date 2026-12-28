@@ -56,7 +56,7 @@ local chat = require 'chat'
 local CAPACITY <comptime> = 65536
 local CELL_SIZE <comptime> = 32
 -- A sparse strip has one bucket per game cell. Crowded strips get
--- eight narrow x buckets per cell so more of a circle copies as a run.
+-- eight narrow buckets per cell so more of a circle copies as a run.
 local FINE_BITS <comptime> = 3
 local DENSE_ROW <comptime> = 192
 local GRID <comptime> = 10000 // CELL_SIZE + 1
@@ -134,6 +134,7 @@ local ordered_now: Coordinates
 local ordered_previous: Coordinates
 local Strip = @record{base: cint, shift: cint}
 local strips: [GRID]Strip
+local vertical_strips: boolean
 local strip_count: [GRID]cint
 local cell_start: [(GRID * GRID << FINE_BITS) + 1]cint
 local bucket: [CAPACITY]cint
@@ -844,8 +845,38 @@ local function cell(x: float32): cint
   return cint(x * (1.0_f32 / CELL_SIZE))
 end
 
+-- Sample the last positions before rebuilding the index. A tight column
+-- of players fits in fewer, longer runs if we pack by column. The sum of
+-- squares counts ordered pairs sharing a strip, including the same number
+-- of self pairs for either axis. At most CAPACITY/4 samples fit in cint.
+local function prefer_vertical(): boolean
+  local columns: [GRID]cint
+  local rows: [GRID]cint
+  for i: cint = 0, active_count-1, 4 do
+    local q = &points[active[i]]
+    if q.id ~= 0 then
+      local x, y = cell(q.x), cell(q.y)
+      columns[x] = columns[x] + 1
+      rows[y] = rows[y] + 1
+    end
+  end
+  local score: cint = 0
+  for i: cint = 0, GRID-1 do
+    score = score + columns[i]*columns[i] - rows[i]*rows[i]
+  end
+  return score > 0
+end
+
+-- Only the bucket lookup changes axes. History, exact distance tests and
+-- wire rows stay in world coordinates, including across a change of axis.
+local function strip_axes(x: float32, y: float32): (float32, float32)
+  if vertical_strips then return y, x end
+  return x, y
+end
+
 -- One prefix lookup translates a strip of cells to consecutive wire rows.
 local function game_cell_range(x: cint, y: cint): (cint, cint)
+  if vertical_strips then x, y = y, x end
   local strip = &strips[y]
   local bin = strip.base + (x << strip.shift)
   return cell_start[bin], cell_start[bin+(1 << strip.shift)]
@@ -1226,6 +1257,7 @@ local function move_and_index()
     for port: cint = 0, 16 do port_start[port] = 0 end
     return
   end
+  vertical_strips = prefer_vertical()
   local cursor: [16 * SEND_GROUPS]cint
   local previous = &history[(history_index+1)%5] -- four ticks behind this sample
   for y: cint = 0, GRID-1 do
@@ -1249,7 +1281,7 @@ local function move_and_index()
         elseif p.dy ~= 0 and casino_layer_allowed(p.x, ty, p.layer) ~= 0 then
           p.y = ty
         end
-        local y = cell(p.y)
+        local y = cell(vertical_strips and p.x or p.y)
         points[slot] = (@Point){id=p.id, x=p.x, y=p.y}
         history[history_index][slot] = points[slot]
         local group = send_group[slot]
@@ -1277,8 +1309,9 @@ local function move_and_index()
     local slot = active[j]
     local q = &points[slot]
     if q.id ~= 0 then
-      local strip = &strips[cell(q.y)]
-      local bin = strip.base + (cint(q.x) >> (5-strip.shift))
+      local x, y = strip_axes(q.x, q.y)
+      local strip = &strips[cell(y)]
+      local bin = strip.base + (cint(x) >> (5-strip.shift))
       bucket[slot] = bin
       cell_start[bin] = cell_start[bin]+1
     end
@@ -1598,7 +1631,7 @@ local function previous_members(w: *Fanout, p: *Player, previous: *[CAPACITY]Poi
   end
 end
 
--- For a horizontal strip, return the largest possible and smallest
+-- For one strip, return the largest possible and smallest
 -- guaranteed half-widths of the circle. Round outwards for f32 boundaries.
 local function chord(cy: float32, y: cint, radius: float32, travel: float32): (float32, float32)
   local dy = cy - float32(y*CELL_SIZE + CELL_SIZE//2)
@@ -1623,14 +1656,16 @@ local function survey(w: *Fanout, p: *Player)
   local previous = &history[(history_index+5-age)%5]
   local center = &previous[own_slot]
   previous_members(w, p, previous, center, age)
+  local px, py = strip_axes(p.x, p.y)
+  local oldx, oldy = strip_axes(center.x, center.y)
   local own = order_index[own_slot]
 
   if age < 4 then
     -- A new passenger can have one short survey before joining the
     -- four-tick rotation. Only that survey needs arbitrary history.
     local reach: float32 = 151+10*age
-    local x0, x1 = cell(clamp(p.x-reach)), cell(clamp(p.x+reach))+1
-    for y: cint = cell(clamp(p.y-reach)), cell(clamp(p.y+reach)) do
+    local x0, x1 = cell(clamp(px-reach)), cell(clamp(px+reach))+1
+    for y: cint = cell(clamp(py-reach)), cell(clamp(py+reach)) do
       local strip = &strips[y]
       local first = cell_start[strip.base + (x0 << strip.shift)]
       local stop = cell_start[strip.base + (x1 << strip.shift)]
@@ -1654,8 +1689,8 @@ local function survey(w: *Fanout, p: *Player)
   else
     -- Each passenger can move at most 20 units in four ticks. The
     -- 171-unit box about the old center covers both views with slack.
-    local x0, x1 = cell(clamp(center.x-171)), cell(clamp(center.x+171))+1
-    for y: cint = cell(clamp(center.y-171)), cell(clamp(center.y+171)) do
+    local x0, x1 = cell(clamp(oldx-171)), cell(clamp(oldx+171))+1
+    for y: cint = cell(clamp(oldy-171)), cell(clamp(oldy+171)) do
       local strip = &strips[y]
       local row = strip.base
       if strip.shift == 0 then
@@ -1663,27 +1698,27 @@ local function survey(w: *Fanout, p: *Player)
         if lo ~= hi then crossing(w, p, center, lo, hi, own) end
         continue
       end
-      local past, safe = chord(center.y,y,150,20)
-      local first = cell_start[row+fine(center.x-past)]
-      local stop = cell_start[row+fine(center.x+past)+1]
+      local past, safe = chord(oldy,y,150,20)
+      local first = cell_start[row+fine(oldx-past)]
+      local stop = cell_start[row+fine(oldx+past)+1]
       if first == stop then continue end
-      local outer, inner = chord(p.y,y,150,0)
+      local outer, inner = chord(py,y,150,0)
       if outer == 0 then
         history_edge(w, p, center, first, stop, false)
         continue
       end
-      local low = cell_start[row+fine(p.x-outer)]
-      local high = cell_start[row+fine(p.x+outer)+1]
+      local low = cell_start[row+fine(px-outer)]
+      local high = cell_start[row+fine(px+outer)+1]
       history_edge(w, p, center, first, low, false)
       history_edge(w, p, center, high, stop, false)
-      local a, b = cell_start[row+fine(p.x-inner)+1], cell_start[row+fine(p.x+inner)]
+      local a, b = cell_start[row+fine(px-inner)+1], cell_start[row+fine(px+inner)]
       if a >= b then
         crossing(w, p, center, low, high, own)
       else
         crossing(w, p, center, low, a, own)
         append_except_self(w, a, b, own)
-        local l = cell_start[row+fine(center.x-safe)+1]
-        local r = cell_start[row+fine(center.x+safe)]
+        local l = cell_start[row+fine(oldx-safe)+1]
+        local r = cell_start[row+fine(oldx+safe)]
         if l < a then l = a end
         if r > b then r = b end
         if l >= r then
@@ -1726,12 +1761,13 @@ local function nearby(w: *Fanout, p: *Player)
     local slot = cint(id % CAPACITY)
     if points[slot].id == id then mark_announced(w, slot) end
   end
+  local px, py = strip_axes(p.x, p.y)
   local own = order_index[p.id % CAPACITY]
   -- An f32 subtraction can round a point just outside the search box
   -- back onto the 50-unit circle. Only the exact mask decides inclusion.
   local reach = 50.02_f32
-  local x0, x1 = cell(clamp(p.x-reach)), cell(clamp(p.x+reach))+1
-  for y: cint = cell(clamp(p.y-reach)), cell(clamp(p.y+reach)) do
+  local x0, x1 = cell(clamp(px-reach)), cell(clamp(px+reach))+1
+  for y: cint = cell(clamp(py-reach)), cell(clamp(py+reach)) do
     local strip = &strips[y]
     local row = strip.base
     if strip.shift == 0 then
@@ -1739,12 +1775,12 @@ local function nearby(w: *Fanout, p: *Player)
       if first == stop then continue end
       near_edge(w, p, first, stop, own)
     else
-      local outer, inner = chord(p.y,y,50,0)
-      local first = cell_start[row+fine(p.x-outer)]
-      local stop = cell_start[row+fine(p.x+outer)+1]
+      local outer, inner = chord(py,y,50,0)
+      local first = cell_start[row+fine(px-outer)]
+      local stop = cell_start[row+fine(px+outer)+1]
       if first == stop then continue end
-      local a = cell_start[row+fine(p.x-inner)+1]
-      local b = cell_start[row+fine(p.x+inner)]
+      local a = cell_start[row+fine(px-inner)+1]
+      local b = cell_start[row+fine(px+inner)]
       if a >= b then
         near_edge(w, p, first, stop, own)
       else
