@@ -120,6 +120,8 @@ TIDE_SERVER=127.0.0.1:7100 ./target/release/tide-bridge \
 
 Open `http://127.0.0.1:8090` to play. The title and film load before the table, revue and arena styles. Choosing **New Game** opens the packet with the official bridge.
 
+For the most detail on a fast GPU, set **Options → Gaussian splats → 4K**. This keeps the high resolution as you move, including through doorways between Doom and JFBuild. **Auto** restores display resolution in motion and sharpens the view when you stop. You can switch during a visit.
+
 Open [the comparison](web/compare.html) directly from disk or visit `http://127.0.0.1:8090/compare.html` on the running bridge. Drag the divider across matched views of the old and new ship. Press **Z** to zoom, **F** to fill the window and **↑** or **↓** to change rooms. The game never downloads the comparison frames.
 
 The chip cart visits sixteen 100 × 100-unit cashier exchanges on one continuous 10,000-unit map. Boarding parties of up to twelve meet at reception desks 1,500 to 4,800 units from the current cart. Each desk receives one party before the next round begins. Open the **Passage register** and choose **Walk to the chip cart** to follow its live HOTSPOT. At any exchange you can step onto its cashier platform and back down. The entire floor is walkable. Nearby guests see one another across platforms, salons and UDP ports. All humans and bots use the same build, rules, extensions and UDP transport. [Frozen challenge rules](https://github.com/arjaythedev/mmo-server-challenge/blob/6df619e9f5155a57cbf3c3f9f25cf39c335bbe8f/docs/CORE.md)

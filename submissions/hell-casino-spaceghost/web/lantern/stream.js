@@ -16,6 +16,9 @@ export function neighborhood(x, y, reach, distant) {
   return result.sort((a, b) => a.distance - b.distance);
 }
 
+const turn = .035;
+const diagonal = Math.SQRT2 * Math.sin(turn);
+
 // Horizontal FOV is 90° in both engines. Test the two side planes against
 // the whole tile, with room for the outer 3σ of lights and a small turn
 // before the next update. Yaw zero looks north in MAP01.
@@ -23,7 +26,14 @@ export function inView(tile, x, y, yaw) {
   const s = Math.sin(yaw), c = Math.cos(yaw);
   const dx = tile.x - x, dy = tile.y - y;
   const forward = dx * s + dy * c, right = dx * c - dy * s;
-  const margin = (size / 2 + 128) * (Math.abs(c + s) + Math.abs(c - s));
+  const extent = size / 2 + 128;
+  // A tile behind the eye can straddle both side planes without
+  // touching the view. All rays of a 90° field travel in the same
+  // direction on its dominant map axis. Near a diagonal the next
+  // small turn can change that axis, so keep both possibilities.
+  if (Math.abs(c) - Math.abs(s) > diagonal && Math.sign(c) * dy < -extent) return false;
+  if (Math.abs(s) - Math.abs(c) > diagonal && Math.sign(s) * dx < -extent) return false;
+  const margin = extent * (Math.abs(c + s) + Math.abs(c - s));
   return forward + margin >= Math.abs(right);
 }
 
@@ -81,7 +91,7 @@ export function promenade(scene, makeMesh, invalidate, software) {
     update(x, y, yaw = 0) {
       if (disposed) return;
       if (Math.abs(lastX - x) < 18 && Math.abs(lastY - y) < 18 &&
-          Math.abs(lastYaw - yaw) < .035 &&
+          Math.abs(lastYaw - yaw) < turn &&
           Math.round(lastX / size) === Math.round(x / size) &&
           Math.round(lastY / size) === Math.round(y / size)) return;
       const jumped = Math.abs(lastX - x) > size / 2 || Math.abs(lastY - y) > size / 2;

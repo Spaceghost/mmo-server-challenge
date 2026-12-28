@@ -94,7 +94,18 @@ try {
   assert(await p.locator("video").evaluate((v) => v.paused));
   await p.keyboard.press("ArrowRight");
   await moving(p);
+  const splats = p.getByRole("checkbox", { name: "4K Gaussian splats" });
+  assert(!(await splats.isChecked()));
+  await motion.focus();
+  await p.keyboard.press("ArrowDown");
+  assert.equal(await focus(p), "splatSetting");
+  await p.keyboard.press("Enter");
+  assert(await splats.isChecked());
+  assert.equal(await p.evaluate(() => localStorage.getItem("hellcasino-splats")), "4k");
   await photo(p, "options");
+  await p.keyboard.press("ArrowLeft");
+  assert(!(await splats.isChecked()));
+  assert.equal(await p.evaluate(() => localStorage.getItem("hellcasino-splats")), "auto");
   await p.keyboard.press("Escape");
   assert.equal(await focus(p), "menuOptions");
   await p.keyboard.press("ArrowDown");
@@ -198,6 +209,14 @@ try {
   await m.locator("#boardPacket").waitFor();
   await photo(m, "boarding-mobile");
   assert(await m.locator("video").evaluate((v) => v.paused));
+  await m.locator("#menuOptions").tap();
+  const quality = m.getByRole("checkbox", { name: "4K Gaussian splats" });
+  await quality.tap();
+  assert(await quality.isChecked());
+  await m.reload();
+  await m.locator("#menuOptions").tap();
+  assert(await quality.isChecked(), "4K selection should survive a reload");
+  await m.locator("#optionsMenu .menuBack").tap();
   assert.equal(media.length, 0);
   const bounds = await m.locator("#mainList button").evaluateAll((bs) =>
     bs.map((b) => {

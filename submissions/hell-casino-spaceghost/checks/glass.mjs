@@ -358,6 +358,17 @@ assert.equal(lookingAcross[forwardStair], 0);
 assert(!sight(0, 10000, 0).some(Boolean));
 assert(!inView({x:0, y:-1800}, 0, 0, 0));
 assert(inView({x:0, y:-1800}, 0, 0, Math.PI));
+// Opposite corners of the rear tile can pass different side planes.
+// No point on that tile can lie in the 90° view, even after a small turn.
+for (const [x,y] of [[0,1], [1,0], [0,-1], [-1,0]]) {
+  const rear = {x: -size*x, y: -size*y};
+  for (const turn of [-.45, 0, .45]) {
+    const yaw = Math.atan2(x,y) + turn;
+    assert(!inView(rear, -165*x, -165*y, yaw));
+    assert(inView(rear, -165*x, -165*y, yaw+Math.PI));
+    assert(inView(rear, -450*x, -450*y, yaw), "Keep the padded edge of a tile");
+  }
+}
 // If a corner of the tile is inside the frustum, it must survive culling.
 for (let i = 0; i < 120; ++i) {
   const a = i * Math.PI / 60;

@@ -6,7 +6,9 @@ const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || "playwright-c
 const [base, photos] = process.argv.slice(2);
 if (!base) throw Error("Supply the private game URL and an optional capture directory.");
 const graphics = process.env.RING_GRAPHICS || "webgl2";
+const maximum = process.env.SPLAT_4K === "1";
 assert(["classic", "webgl2", "webgpu"].includes(graphics));
+if (maximum) assert.notEqual(graphics, "classic");
 const browser = await chromium.launch({
   executablePath: process.env.CHROME_BIN,
   headless: true,
@@ -30,6 +32,7 @@ async function guest(name) {
   });
   const page = await ctx.newPage(),
     events = [];
+  if (maximum) await page.addInitScript(() => localStorage.setItem("hellcasino-splats", "4k"));
   if (process.env.RING_NATIVE_ART === "1")
     await page.route(/\/lantern\/(salvage|packet|marshal|diver)\.webp$/, route => route.abort());
   await watchCast(page);
@@ -151,12 +154,17 @@ try {
           '"]',
       )
       .waitFor({ timeout: 30000 });
-    await p.waitForFunction(mode => {
+    await p.waitForFunction(([mode, maximum]) => {
       const ink = document.querySelector("#ringInk");
+      if (maximum) {
+        const ring = document.querySelector(".lantern-glass:not([hidden])");
+        return ring?.width === 4096 && ring.height === 2560 &&
+          ink.width === 4096 && ink.height === 2560;
+      }
       const pixels = document.querySelector("#scene").clientWidth * devicePixelRatio;
       const width = mode === "classic" ? 640 : Math.min(4096, Math.max(640, Math.ceil(pixels / 16)*16));
       return ink.width === width && ink.height * 8 === width * 5;
-    }, graphics);
+    }, [graphics, maximum]);
     assert(await p.locator("#ringHud").isVisible());
     assert(!(await p.locator("#pop").isVisible()));
   }

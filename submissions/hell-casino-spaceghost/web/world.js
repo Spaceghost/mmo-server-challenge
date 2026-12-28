@@ -1,6 +1,6 @@
 import { createDrill } from "./arena/solo.js";
 import { stairExit } from "./lantern/clip.js";
-import { quality, useGlass, takeDeck } from "./lantern/boarding.js";
+import { quality, useGlass, takeDeck, splatRatio } from "./lantern/boarding.js";
 import { eyeHeight, ringMouth, throughDoor, doorOutline, paintDoor, portalLayers } from "./arena/portals.js";
 import { rings } from "./arena/game.js";
 import { wallDepth } from "./arena/district.js";
@@ -73,7 +73,8 @@ export function createWorld(canvas, interact, revue, arena, [doom, iwad]) {
     vx = 0,
     vy = 0,
     nextPins = 0;
-  let viewWidth = innerWidth,
+  let pixelRatio = 1,
+    viewWidth = innerWidth,
     viewHeight = innerHeight;
   new ResizeObserver(([entry]) => {
     viewWidth = entry.contentRect.width;
@@ -624,7 +625,7 @@ export function createWorld(canvas, interact, revue, arena, [doom, iwad]) {
     const glass = previewGlass && (returning ? deckGlass : lantern);
     const destination = returning ? deckGlass : glass;
     if (destination) destination.draw(v.x, v.y, v.h, camera.yaw, viewWidth, viewHeight,
-      devicePixelRatio || 1, camera.horizon, returning ? gate.y : ringMouth.y);
+      pixelRatio, camera.horizon, returning ? gate.y : ringMouth.y);
     if (now - lens.at >= interval || lens.gate !== gate || previewGlass !== lens.glass) {
       let frame;
       const publicMode = glass ? 6 | (wardrobe?.mode ?? 0) : 2;
@@ -660,7 +661,7 @@ export function createWorld(canvas, interact, revue, arena, [doom, iwad]) {
         const clothes = glass && wardrobe?.prepare(doom);
         lightActors(rgba, actors, mask, 1, glass ? lights : null, "promenade", x, y, h, camera.yaw, clothes);
         lens.cast = glass && wardrobe?.draw(clothes, lights, "promenade",
-          null, camera.yaw, viewWidth * (devicePixelRatio || 1));
+          null, camera.yaw, viewWidth * pixelRatio);
         lens.publicView.putImageData(lens.composite,0,0);
         if (glass) {
           groundActors(lens.cast || lens.publicView, mask, { ...camera, x, y, h, clothes, lights, key: "promenade" }, 1, deck, passengers);
@@ -677,7 +678,7 @@ export function createWorld(canvas, interact, revue, arena, [doom, iwad]) {
       if (lens.actors) {
         lens.paint({...v, yaw: camera.yaw, horizon: camera.horizon, site: gate.ring,
           layout: ring.wide ? deck.basin : null, flags: 0, mobs: lens.drill.mobs, projectiles: []}, now, previewGlass, reducedMotion.matches,
-          null, previewGlass && lights?.get(ring.key), viewWidth * (devicePixelRatio || 1));
+          null, previewGlass && lights?.get(ring.key), viewWidth * pixelRatio);
         if (!glass) lens.ctx.drawImage(lens.actors, 0, 0);
       }
       Object.assign(lens, {at: now, gate, x, y, yaw: camera.yaw, horizon: camera.horizon, glass: previewGlass});
@@ -768,13 +769,13 @@ export function createWorld(canvas, interact, revue, arena, [doom, iwad]) {
     if (glass) {
       lantern.canvas.hidden = false;
       lantern.canvas.style.opacity = "1";
-      lantern.draw(p.x,p.y,eyeHeight,p.yaw,viewWidth,viewHeight,devicePixelRatio || 1,p.horizon);
+      lantern.draw(p.x,p.y,eyeHeight,p.yaw,viewWidth,viewHeight,pixelRatio,p.horizon);
     }
     const backend = glass ? lantern.backend : "classic";
     if (canvas.dataset.ringSplats !== backend) canvas.dataset.ringSplats = backend;
     costumeExit = false;
     drawRing(p,now,glass,reducedMotion.matches,p.portal && p.site!==2 ? paintExit : null,
-      glass && lights?.get(p.ring.key), viewWidth * (devicePixelRatio || 1));
+      glass && lights?.get(p.ring.key), viewWidth * pixelRatio);
     projection.finish();
     if (!costumeExit) wardrobe?.hide();
     if (++frames % 5 === 0) {
@@ -788,6 +789,7 @@ export function createWorld(canvas, interact, revue, arena, [doom, iwad]) {
       last = 0;
       return;
     }
+    pixelRatio = splatRatio(viewWidth, viewHeight);
     const elapsed = last ? Math.min(100, now - last) : 17;
     tickTime += elapsed;
     last = now;
@@ -885,7 +887,7 @@ export function createWorld(canvas, interact, revue, arena, [doom, iwad]) {
       if (deckGlass.canvas.style.opacity !== strength) deckGlass.canvas.style.opacity = strength;
       try {
         deckGlass.draw(position.x, exit?.y ?? position.y, exit?.eye ?? eye, yaw,
-          viewWidth, viewHeight, devicePixelRatio || 1, 0, exit?.doorY);
+          viewWidth, viewHeight, pixelRatio, 0, exit?.doorY);
       } catch (error) {
         console.warn("Deck render failed", error.message);
         loseDeck();
@@ -895,7 +897,7 @@ export function createWorld(canvas, interact, revue, arena, [doom, iwad]) {
       if (lantern.canvas.style.opacity !== String(opacity)) lantern.canvas.style.opacity = String(opacity);
       try {
         lantern.draw(position.x - (room?.x || 0), position.y - (room?.y || 0),
-          tableGlass && seated ? 34 : eye, yaw, viewWidth, viewHeight, devicePixelRatio || 1);
+          tableGlass && seated ? 34 : eye, yaw, viewWidth, viewHeight, pixelRatio);
       } catch (error) {
         console.warn("Lantern Glass render:", error.message);
         failedGlass.add(glassKey);
@@ -916,7 +918,7 @@ export function createWorld(canvas, interact, revue, arena, [doom, iwad]) {
     const east = position.x - (tableGlass ? room.x : 0);
     const northing = position.y - (tableGlass ? room.y : 0);
     gratuity?.draw(pose, lights, lightKey, east, northing, eye, yaw, reducedMotion.matches,
-      viewWidth * (devicePixelRatio || 1));
+      viewWidth * pixelRatio);
     const off = doom._casino_frame((masked ? 1 : capture ? 2 : 0) |
       (litDeck || glass ? 4 : 0) | (pose ? 8 : 0) | (wardrobe && (litDeck || glass) ? wardrobe.mode : 0));
     const memory = doom.HEAPU8.buffer;
@@ -956,7 +958,7 @@ export function createWorld(canvas, interact, revue, arena, [doom, iwad]) {
         position.x, position.y, eye, yaw, clothes);
     }
     const cast = wardrobe?.draw(clothes, lights,
-      lightKey, tableGlass ? room : null, yaw, viewWidth * (devicePixelRatio || 1));
+      lightKey, tableGlass ? room : null, yaw, viewWidth * pixelRatio);
     if (cast) showCast(cast);
     const packetVisible =
       withProps &&

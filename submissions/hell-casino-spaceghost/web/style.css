@@ -1009,6 +1009,17 @@ canvas.gratuity {
   content: "On";
   color: #ffca78;
 }
+#splatSetting ~ .switchValue::after {
+  content: "Auto";
+}
+#splatSetting:checked ~ .switchValue::after {
+  content: "4K";
+}
+#splatNote {
+  margin: 8px 0;
+  color: #ecce99;
+  font-size: clamp(12px, 1.85vmin, 15px);
+}
 #titleScreen .menuBack {
   align-self: start;
   margin-top: 9px;
@@ -1078,6 +1089,16 @@ canvas.gratuity {
     padding-bottom: 8px;
     gap: 5px;
   }
+  #titleScreen[data-page="options"] #packetTitle img {
+    max-width: min(80vw, 88dvh);
+  }
+  #splatNote {
+    margin: 5px 0 0;
+    line-height: 1.3;
+  }
+  #optionsMenu .menuBack {
+    margin-top: 3px;
+  }
   .menuPanel h2 {
     margin-bottom: 5px;
   }
@@ -1092,6 +1113,11 @@ canvas.gratuity {
   }
   #menuKeys {
     bottom: 4px;
+  }
+}
+@media (max-height: 255px) {
+  #titleScreen[data-page="options"] #packetTitle {
+    display: none;
   }
 }
 

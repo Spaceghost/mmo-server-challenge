@@ -78,6 +78,17 @@ try {
   });
   const url = new URL(base);
   url.searchParams.delete("renderer");
+  const maximum = process.env.SPLAT_4K === "1";
+  if (maximum) {
+    assert.notEqual(backend, "classic");
+    await page.addInitScript(() => localStorage.setItem("hellcasino-splats", "4k"));
+  }
+  async function checkBackingSize(selector) {
+    if (maximum) await page.waitForFunction(selector => {
+      const view = document.querySelector(selector);
+      return view?.width === 4096 && view.height === 2560;
+    }, selector, { timeout: 30000 });
+  }
   // Start once the menu module has run. Waiting for every title asset
   // can leave an idle tab in the full-screen tour before this click.
   await boardPacket(page, url.href);
@@ -102,6 +113,7 @@ try {
       return covered > 100;
     }, backend, { timeout: 45000 });
     assert(requests.some(u => u.endsWith("/deck/0_0.spz")));
+    await checkBackingSize(".deck-glass");
     assert(!requests.some(u => u.endsWith("/deck/0_-4.spz")), "unseen aft deck was loaded on boarding");
     if (pictures) {
       await mkdir(pictures, { recursive: true });
@@ -209,6 +221,7 @@ try {
       }));
       throw Error("Missed " + name + " at " + JSON.stringify(pose), { cause });
     }
+    await checkBackingSize(".lantern-glass");
     // Read the painted canvas, independently of the renderer label. The runner
     // underfoot is red damask on the gilt stair and jade on the moon deck.
     const color = await page.waitForFunction(

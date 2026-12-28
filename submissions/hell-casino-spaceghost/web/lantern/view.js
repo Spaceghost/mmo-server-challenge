@@ -1,10 +1,12 @@
+import { splatRatio } from "./boarding.js";
+
 // Compile shaders and sort splats off the socket and input thread when available.
 function initialPose(place) {
   const stairs = place === "lantern";
   const deck = place === "promenade";
   return [0, deck ? -165 : stairs ? 3540 : place.endsWith("-ring") ? -82 : -205,
     deck ? 41 : stairs ? 65 : 43, 0,
-    innerWidth, innerHeight, devicePixelRatio || 1];
+    innerWidth, innerHeight, splatRatio(innerWidth, innerHeight)];
 }
 
 function stats(canvas, { splats, degree, ready }) {

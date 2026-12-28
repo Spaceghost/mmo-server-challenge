@@ -12,6 +12,7 @@ const pages = {
   guide: $("titleGuide"),
 };
 const motion = $("demoSetting"),
+  splats = $("splatSetting"),
   reduced = matchMedia("(prefers-reduced-motion: reduce)");
 const sounds = {};
 reel.muted = true;
@@ -25,6 +26,7 @@ let page = "main",
 const autoMotion = () => !reduced.matches && !navigator.connection?.saveData;
 try {
   motionChoice = localStorage.getItem("hellcasino-menu-demo");
+  splats.checked = localStorage.getItem("hellcasino-splats") === "4k";
 } catch {}
 motion.checked = motionChoice === null ? autoMotion() : motionChoice === "on";
 function clack(name) {
@@ -230,6 +232,12 @@ $("watchDemo").onclick = () => {
 $("demoReturn").onclick = back;
 $("openMenu").onclick = openTitle;
 for (const button of title.querySelectorAll(".menuBack")) button.onclick = back;
+splats.onchange = () => {
+  try {
+    localStorage.setItem("hellcasino-splats", splats.checked ? "4k" : "auto");
+  } catch {}
+  resetIdle();
+};
 motion.onchange = () => {
   motionChoice = motion.checked ? "on" : "off";
   try {

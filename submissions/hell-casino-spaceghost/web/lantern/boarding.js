@@ -4,6 +4,14 @@
 export const quality = new URL(location.href).searchParams.get("renderer") || "auto";
 export const useGlass = ["auto", "splat", "webgpu", "build"].includes(quality);
 
+// The two engines, doorways and foreground layers share a 16:10 frame.
+// Sample the option on each new frame so it can change during a visit.
+export function splatRatio(width, height) {
+  return useGlass && document.getElementById("splatSetting")?.checked
+    ? 4096 / Math.max(1, width, 1.6 * height)
+    : devicePixelRatio || 1;
+}
+
 let opening;
 export function startDeck() {
   if (!useGlass || opening) return;
