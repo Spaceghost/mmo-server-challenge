@@ -42,6 +42,7 @@ local function malloc(size: csize): pointer <cimport, nodecl> end
 local function calloc(n: csize, size: csize): pointer <cimport, nodecl> end
 local function realloc(mem: pointer, size: csize): pointer <cimport, nodecl> end
 local function free(mem: pointer) <cimport, nodecl> end
+local function memmove(dst: pointer, src: pointer, size: csize): pointer <cimport, nodecl> end
 local function memcpy(dst: pointer, src: pointer, size: csize): pointer <cimport, nodecl> end
 local function sqrtf(n: float32): float32 <cimport, nodecl> end
 local function isfinite(n: float32): boolean <cimport, nodecl> end
@@ -68,13 +69,16 @@ local STATE_STRIDE <comptime> = 21 + 9 + 105*13
 local REL_MAX <comptime> = 1300
 
 local SMALL_CHUNK <comptime> = 128
-local Chunk = @record{size: cint, last: uint32, capacity: cint, bytes: [0]uint8}
+local Chunk = @record{size: cint, capacity: cint, bytes: [0]uint8}
 -- Keep frequently accessed player fields separate from the reliable lanes.
--- A staged chunk becomes its numbered outgoing message at commit.
+-- Outgoing messages live in one contiguous run per client. Metadata
+-- refers to the wire length, including the six-byte reliable header.
+local SentChunk = @record{size: cint, last: uint32}
 local INLINE_RELIABLE <comptime> = 8
 local ReorderQueue = @[REORDER]*Chunk
 local SessionStorage = @record{
-  staged: *Chunk, inline_out: [INLINE_RELIABLE]*Chunk, outgoing: *[0]*Chunk, out_mask: uint32, ahead: *ReorderQueue,
+  frames: Bytes, head: cint, tail: cint, capacity: cint,
+  out_mask: uint32, outgoing: *[0]SentChunk, inline_out: [INLINE_RELIABLE]SentChunk, ahead: *ReorderQueue,
   passage: voyage.Passage, supper: widow.Run, wallet: game.Wallet
 }
 local session_storage: [CAPACITY]SessionStorage
@@ -240,8 +244,8 @@ local function advance_hotspot()
   casino_snap_hotspot(&hotspot_x, &hotspot_y)
 end
 
--- Main-thread ingress and per-port replication occupy different phases.
--- Short replies and full reliable chunks return to separate pools on their port.
+-- Only incoming out-of-order messages need separate allocations.
+-- Short and full chunks return to separate pools on their port.
 local SPARES <comptime> = 2048
 local ChunkPool = @record{count: cint, chunks: [SPARES]*Chunk}
 local spares: [16][2]ChunkPool
@@ -274,7 +278,7 @@ end
 local function grow_outgoing(p: *Player): boolean
   local old_mask = p.storage.out_mask
   local capacity = 2*(old_mask+1)
-  local slots = (@*[0]*Chunk)(calloc(csize(capacity), #pointer))
+  local slots = (@*[0]SentChunk)(calloc(csize(capacity), #SentChunk))
   if slots == nilptr then return false end
   local mask = capacity-1
   for offset: uint32 = 0,old_mask do
@@ -296,31 +300,52 @@ local function commit_reliable(p: *Player)
     p.closing = true
     return
   end
-  local chunk = p.storage.staged
-  chunk.size = p.staged_size
-  chunk.last = 0xffffffff_u32
-  p.storage.staged = nilptr
-  p.storage.outgoing[p.next_out & p.storage.out_mask] = chunk
+  local store = p.storage
+  local b = Bytes(&store.frames[store.tail])
+  write_le(b, p.next_out, 4)
+  write_le(Bytes(&b[4]), uint64(p.staged_size), 2)
+  local length = p.staged_size+6
+  store.outgoing[p.next_out & store.out_mask] = (@SentChunk){size=length, last=0xffffffff_u32}
+  store.tail = store.tail + length
   p.next_out = p.next_out + 1
   p.staged_size = 0
+end
+
+-- head..tail are committed chunks and tail begins the open frame. Compact
+-- only when the next write would run past the end. Offsets are implicit
+-- in the lengths, so moving the bytes never invalidates a sequence.
+local function grow_frames(p: *Player, needed: cint): boolean
+  local store = p.storage
+  local live = store.tail - store.head
+  if store.head > 0 then
+    local length = live
+    if p.staged_size > 0 then length = length + 6 + p.staged_size end
+    if length > 0 then memmove(store.frames, &store.frames[store.head], csize(length)) end
+    store.head, store.tail = 0, live
+  end
+  if live + needed <= store.capacity then return true end
+  local size: cint = store.capacity*2
+  if size < 192 then size = 192 end
+  if size < live+needed then size = live+needed end
+  local maximum: cint = (REL_MAX+6)*(REL_QUEUE+1)
+  if size > maximum then size = maximum end
+  if size < live+needed then return false end
+  local buffer = Bytes(realloc(store.frames, csize(size)))
+  if buffer == nilptr then return false end
+  store.frames, store.capacity = buffer, size
+  return true
 end
 
 local function reserve_frame(p: *Player, size: cint): Bytes
   if p.staged_size + size > REL_MAX then commit_reliable(p) end
   if p.closing then return nilptr end
-  -- Promote a short staging buffer without splitting its numbered message.
   local needed = p.staged_size + size
-  local chunk = p.storage.staged
-  if chunk == nilptr or needed > chunk.capacity then
-    local next = take_chunk(p.port, needed)
-    if next == nilptr then p.closing = true; return nilptr end
-    if chunk ~= nilptr then
-      memcpy(Bytes(&next.bytes[0]), Bytes(&chunk.bytes[0]), csize(p.staged_size))
-      return_chunk(p.port, chunk)
-    end
-    p.storage.staged, chunk = next, next
+  local store = p.storage
+  if store.tail+6+needed > store.capacity and not grow_frames(p, 6+needed) then
+    p.closing = true
+    return nilptr
   end
-  local out = Bytes(&chunk.bytes[p.staged_size])
+  local out = Bytes(&store.frames[store.tail+6+p.staged_size])
   p.staged_size = needed
   return out
 end
@@ -1103,7 +1128,7 @@ local function on_packet(port: cint, peer: uint64, data: Bytes, size: cint, epoc
       chat_limits[slot] = (@ChatLimit){}
       p.id, p.peer, p.port, p.nonce = id, peer, port, nonce
       p.storage = &session_storage[slot]
-      p.storage.outgoing = (@*[0]*Chunk)(&p.storage.inline_out[0])
+      p.storage.outgoing = (@*[0]SentChunk)(&p.storage.inline_out[0])
       p.storage.out_mask = INLINE_RELIABLE-1
       p.incoming, p.acked, p.next_out, p.sent = 1, 1, 1, 1
       p.heard, p.hello_due = tick, tick + 100
@@ -1122,11 +1147,23 @@ local function on_packet(port: cint, peer: uint64, data: Bytes, size: cint, epoc
     p.heard = tick
     local ack = uint32(read_le(Bytes(&data[5]), 4))
     if ack > p.sent then p.closing = true; return end
-    while p.acked < ack do
-      local i = p.acked & p.storage.out_mask
-      return_chunk(p.port, p.storage.outgoing[i])
-      p.storage.outgoing[i] = nilptr
-      p.acked = p.acked + 1
+    if ack > p.acked then
+      local store = p.storage
+      -- ACKs can arrive after an action has already begun a new message.
+      if ack == p.next_out and p.staged_size == 0 then
+        store.head, store.tail = 0, 0
+        -- Retain space for routine replies. An unusually large survey
+        -- should not pin its high-water mark for the rest of a session.
+        if store.capacity > 2*(REL_MAX+6) then
+          free(store.frames)
+          store.frames, store.capacity = nilptr, 0
+        end
+      else
+        for seq: uint32 = p.acked, ack-1 do
+          store.head = store.head + store.outgoing[seq & store.out_mask].size
+        end
+      end
+      p.acked = ack
     end
     local offset: cint = 21
     for i: cint = 1, cint(read_le(Bytes(&data[19]), 2)) do
@@ -1166,11 +1203,8 @@ local function remove_player(slot: cint)
   bye[0] = 6
   write_le(Bytes(&bye[1]), p.id, 4)
   net_send(p.port, p.peer, Bytes(&bye[0]), 5)
-  for i: cint = 0,cint(p.next_out-p.acked)-1 do
-    return_chunk(p.port, p.storage.outgoing[(p.acked+uint32(i)) & p.storage.out_mask])
-  end
   if p.storage.out_mask >= INLINE_RELIABLE then free(p.storage.outgoing) end
-  return_chunk(p.port, p.storage.staged)
+  free(p.storage.frames)
   if p.storage.ahead ~= nilptr then
     for i: cint = 0, REORDER - 1 do return_chunk(p.port, p.storage.ahead[i]) end
     free(p.storage.ahead)
@@ -1761,24 +1795,25 @@ local function emit_reliable(w: *Fanout, p: *Player): *Segment
   -- Budget retries after a stall. New reliable INFO always precedes the state
   -- that refers to it. New chunks never spend the retransmission budget.
   local retry_budget: cint = 24*1024
+  local store = p.storage
+  local offset = store.head
   for seq: uint32 = p.acked, p.next_out - 1 do
-    local chunk = p.storage.outgoing[seq & p.storage.out_mask]
+    local chunk = &store.outgoing[seq & store.out_mask]
     local fresh = seq >= p.sent
-    if fresh or (tick-chunk.last >= 5 and chunk.size+6 <= retry_budget) then
-      if not fresh then retry_budget = retry_budget-chunk.size-6 end
-      if s.size + 6 + chunk.size > 1400 then
+    local size = chunk.size
+    if fresh or (tick-chunk.last >= 5 and size <= retry_budget) then
+      if not fresh then retry_budget = retry_budget-size end
+      if s.size+size > 1400 then
         write_le(Bytes(&s.bytes[19]), nrel, 2)
         s = open_segment(w)
         nrel = 0
       end
-      local b = Bytes(&s.bytes[s.size])
-      write_le(b, seq, 4)
-      write_le(Bytes(&b[4]), uint64(chunk.size), 2)
-      memcpy(Bytes(&b[6]), &chunk.bytes[0], csize(chunk.size))
-      s.size = s.size + 6 + chunk.size
+      memcpy(&s.bytes[s.size], &store.frames[offset], csize(size))
+      s.size = s.size + size
       nrel = nrel + 1
       chunk.last = tick
     end
+    offset = offset + size
   end
   write_le(Bytes(&s.bytes[19]), nrel, 2)
   p.sent = p.next_out

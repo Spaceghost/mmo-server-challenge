@@ -130,7 +130,7 @@ The chip cart visits sixteen 100 × 100-unit cashier exchanges on one continuous
 
 The browser’s [movement worker](web/pilot.js) sends regular MOVE frames over the stock bridge. For a guided walk it schedules a stop at the waypoint. For held keys it checks the walkable path up to the next wall, doorway or deck crossing. Inside a table pavilion it repeats one step at a time. A step on the outer deck covers 94 map units, a quarter of the width of the Winter Garden. The worker can send the stop while the page compiles shaders. An authoritative TICK_END confirms where the guest landed. A new key or destination replaces the pending move. WebRTC keeps the gateway’s own swept movement.
 
-The challenge runs at 20 Hz. Each passenger receives TICK_END every tick, exact positions within 50 units every tick, and a full 150-unit survey every fourth tick. The server orders 13-byte STATE records in horizontal strips, subdividing the busiest strips by longitude. It shares large runs of records and tests the circle edges with an AVX2 or portable mask. A [lookup table](research/scaling/README.md#packing-rows-along-the-edge) gathers the selected edge records into the same packets as the remaining runs. Five ticks of shared position history and a list of fresh arrivals let a worker send reliable names before the first matching position.
+The challenge runs at 20 Hz. Each passenger receives TICK_END every tick, exact positions within 50 units every tick, and a full 150-unit survey every fourth tick. The server orders 13-byte STATE records in horizontal strips, subdividing the busiest strips by longitude. It shares large runs of records and tests the circle edges with an AVX2 or portable mask. A [lookup table](research/scaling/README.md#packing-rows-along-the-edge) gathers the selected edge records into the same packets as the remaining runs. Five ticks of shared position history and a list of fresh arrivals let a worker send reliable names before the first matching position. The [reliable window](research/scaling/README.md#reusing-the-reliable-window) stores each numbered message with its header so a retry can reuse the original bytes.
 
 Sixteen UDP sockets share the same world. Each passenger keeps a place in one of 16 groups on their socket. Each group spreads its full surveys over four ticks and sends to nearby viewers together. Workers take turns of up to 128 recipients, with one writer at a time per socket. At 2,048 connections on machines with at least four CPUs, two receivers drain sockets while workers send. The simulation applies the batches in port order. Linux workers share full blocks of 105 STATE records across snapshots with scatter/gather I/O. A route without UDP segmentation falls back to individual datagrams. [Network controls and measurements](research/scaling/README.md)
 
@@ -191,6 +191,11 @@ node checks/deck.mjs
 gcc -std=gnu11 -O2 -Wall -Wextra -Werror checks/quays.c -lm -o build/check-quays
 ./build/check-quays
 node checks/tip-flags.mjs
+# Offline test of the reliable sender after ./build.sh
+"${NELUA:-nelua}" --no-cache --release --cc=gcc --print-code server.nelua > build/reliable-server.c
+gcc -std=gnu11 -I. -O1 -fwrapv -fno-strict-aliasing -ffp-contract=off \
+  checks/reliable-store.c build/linux.o -pthread -lcrypto -lm -o build/reliable-store
+./build/reliable-store
 # Against a fresh server so both guests board together
 python3 -B checks/reliable-window.py 127.0.0.1 7000
 nelua --release checks/rules.nelua

@@ -85,7 +85,20 @@ def run(host, port):
             outgoing, _ = wait_tick(sock, first, seq + 1, seen, rejected)
         assert outgoing > 65 and seen == set(range(1, outgoing))
         assert len(rejected) == 80
-        send(sock, first, outgoing, 83)
+        # Retire just the prefix, then append across the old end of the
+        # buffer. Retries must contain exactly the remaining sequence range.
+        cut = outgoing // 2
+        for seq in range(83, 115):
+            layer = struct.pack("<HBIB", 6, 4, seq, 1)
+            send(sock, first, cut, seq + 1, seq, layer)
+            outgoing, _ = wait_tick(sock, first, seq + 1, seen, rejected)
+        assert len(rejected) == 112
+        retried, replies = set(), set()
+        for _ in range(6):
+            wait_tick(sock, first, 115, retried, replies)
+        assert retried == set(range(cut, outgoing))
+        assert replies == {n for n in rejected if n >= cut}
+        send(sock, first, outgoing, 115)
         sock.send(struct.pack("<BI", 6, first))
         for _ in range(20):
             data = sock.recv(1400)
@@ -139,4 +152,4 @@ if __name__ == "__main__":
     port = int(sys.argv[2]) if len(sys.argv) > 2 else 7000
     run(host, port)
     aimed_tip(host, port)
-    print("Reordered MOVE, cumulative ACK, 80 reliable replies, reconnect and retried tips passed")
+    print("Reordered MOVE, partial and cumulative ACKs, 112 reliable replies, reconnect and retried tips passed")

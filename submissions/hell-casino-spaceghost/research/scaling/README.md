@@ -419,6 +419,38 @@ env PORT=28332 BIND_ADDRESS=127.0.0.1 HOTSPOT_SEED=718494030 REPLAY_CLOCK=1 \
   LD_PRELOAD="$PWD/build/stock-nav/replay.so" ./build/hellcasino
 ```
 
+#### Reusing the reliable window
+
+Following [Openwater’s description of its reliable writer](https://github.com/arjaythedev/mmo-server-challenge/pull/13#issuecomment-8140362965), a passenger now keeps the numbered messages in one contiguous buffer. Each message already has its six-byte sequence and length header. A send or retry copies the framed bytes directly. A separate ring holds lengths and retry times for up to 128 messages. A partial acknowledgement advances the first live byte, even when a game action has already started another message. The next write compacts the live suffix only if it reaches the end of the allocation.
+
+Storage starts at 192 bytes and grows on demand. A fully acknowledged, idle window releases any buffer bigger than two full messages (2,612 bytes). This limits the memory retained after a large group comes into view together. The sender still charges retries against the 24 KiB budget after five ticks. Out-of-order incoming commands keep their own storage.
+
+The [differential test](../../checks/reliable-store.c) runs the generated sender, parser and packet writer against an independent ring of 1,300-byte arrays. It checks a completely full window, overflow, reordering of acknowledgements, compaction, every split across an open message and byte-for-byte retry contents. The address and undefined behaviour sanitizers passed 20,641 ticks, 67,917 message deliveries and 8,932 acknowledgements during open messages.
+
+```sh
+./build.sh
+"${NELUA:-nelua}" --no-cache --release --cc=gcc --print-code server.nelua > build/reliable-server.c
+gcc -std=gnu11 -I. -O1 -fwrapv -fno-strict-aliasing -ffp-contract=off \
+  checks/reliable-store.c build/linux.o -pthread -lcrypto -lm -o build/reliable-store
+./build/reliable-store
+```
+
+For the sanitizer run, use a compiler with the sanitizer runtimes installed and add `-g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer` to the test compilation. The [UDP check](../../checks/reliable-window.py) exercises the same acknowledgement path through a live socket.
+
+With 4,096 players, 32 observers and a reconnect for every 23rd player at tick 384, the previous writer and this one agreed on all 400 measured tick sizes, datagram counts, position digests, reliable digests and tip digests. Each run passed 111,487,651 visibility checks and delivered 280,331 numbered messages. To repeat it on Linux, use the same [stock navigation library](build_nav.py) for both servers. Run the following from this submission and set `SERVER` to the binary under test.
+
+```sh
+python3 -B research/scaling/build_nav.py
+gcc -std=gnu11 -O3 -ffp-contract=off -Wall -Wextra -Werror -shared -fPIC \
+  -DCROWD_STOCK_NAV -DCROWD_STATE_DIGEST research/scaling/replay.c \
+  -L build/stock-nav '-Wl,-rpath,$ORIGIN' -lscorepath -ldl -lm -o build/stock-nav/compare.so
+env PORT=29110 BIND_ADDRESS=127.0.0.1 HOTSPOT_SEED=148577804 REPLAY_CLOCK=1 \
+  CROWD=4096 FANOUT_WORKERS=4 WARM_TICKS=480 SAMPLE_TICKS=400 AUDIT_VIEWERS=32 \
+  CROWD_NAMES=1 RECONNECT_TICK=384 RECONNECT_STRIDE=23 CROWD_TICK_TRACE=build/reconnect.csv \
+  CASINO_REFERENCE_MAP="$PWD/terrain.txt" LD_PRELOAD="$PWD/build/stock-nav/compare.so" \
+  "${SERVER:-./build/hellcasino}"
+```
+
 #### Five minutes with names of all lengths
 
 I repeated the fixed-load test above with the [original entry](https://github.com/Spaceghost/mmo-server-challenge/commit/f71818acbacae0d2a418f5d96a9b2f5d9d22c208) and [452b788](https://github.com/Spaceghost/mmo-server-challenge/commit/452b78880f292dbd8fafd553f9d085accf09db42). These runs include both the map and server changes. Use each revision’s own terrain, the same replay library and the command above with `WARM_TICKS=2400 SAMPLE_TICKS=6000`. The two seeds come from [#18](https://github.com/arjaythedev/mmo-server-challenge/pull/18#issuecomment-8000132092) and [#20](https://github.com/arjaythedev/mmo-server-challenge/pull/20#issuecomment-8127918330). The rows follow execution order.
@@ -562,7 +594,7 @@ The control is the previous PR head, `03ff4f3`. Each pair used the same core wir
 
 At 22,500 both versions delivered all 13.5 million player ticks and 3,379,718,006 position records. At 21,500 they delivered all 3.44 million player ticks and 818,031,055 position records. The required rows accounted for 95.92% of the control’s UDP bytes. The flag codec and resulting packet packing saved 1,113,222 bytes, or 0.0100% of all UDP payload. Kernel CPU still dominates the real UDP replay. The four-core replay traded 0.42 CPU-ms/tick for 38.06 MiB of resident memory.
 
-Short reliable replies now use 128-byte buffers. A staging message that outgrows 128 bytes moves to a 1,300-byte buffer and is committed as one numbered chunk. Its port reuses each size separately after acknowledgement. For snapshot storage, the server reserves at most one segment per pending reliable chunk, one per 105 STATE rows rounded up, and one for the tick end and optional tip. This halves the fixed transmit arena while preserving room for a single 255-segment snapshot.
+This earlier version used 128-byte buffers for short reliable replies. The current server [reuses the reliable window](#reusing-the-reliable-window). The earlier staging buffer grew to 1,300 bytes before committing a large message as one numbered chunk. The port reused each size separately after acknowledgement. For snapshot storage, the server reserves at most one segment per pending reliable chunk, one per 105 STATE rows rounded up, and one for the tick end and optional tip. This halves the fixed transmit arena while preserving room for a single 255-segment snapshot.
 
 Ghost Town builds directly into UDP segmentation buffers and flushes a 64-entry batch at 58 entries or 256 KiB. DOORBUSTER estimates a viewer’s snapshot size, uses 64-entry send batches and refreshes its viewer order every 16 ticks. Hell Casino adopted bounded reservations and 64-entry batches. On our identical 21,500-player stream, changing only the batch size from 32 to 64 reduced kernel calls from 125,928 to 67,775. Adding 96 or 160 KiB block limits to the 32-entry version raised calls to 186,974 or 140,507. Refreshing viewer order every 16 ticks gave mixed CPU results at 22,500, so this build retains the per-tick spatial order. [Ghost Town fanout](https://github.com/0xlorenz/mmo-server-challenge/blob/62f95de200afe512f8bc118b8d4375183c0cf263/submissions/ghost-town-0xlorenz/src/fanout.valk) · [DOORBUSTER UDP reservations](https://github.com/miniminh/mmo-server-challenge/blob/effe7f350b3c1dde28bbd970a9ea89cf2fa60f58/submissions/doorbuster-miniminh/src/udp.rs#L1317) · [DOORBUSTER viewer ordering](https://github.com/miniminh/mmo-server-challenge/blob/effe7f350b3c1dde28bbd970a9ea89cf2fa60f58/submissions/doorbuster-miniminh/src/game.rs#L1000)
 
@@ -867,7 +899,7 @@ BIND_ADDRESS=127.0.0.1 PORT=26128 HOTSPOT_SEED=287573953 REPLAY_CLOCK=1 \
 
 The `loopback_payload_gbps` field uses elapsed wall time for the measured sends. The `peak_payload_gbps` and `peak_ipv4_gbps` fields describe demand per 20 game ticks. After the server exits, press Ctrl-C in both receiver terminals. Their two byte counts must add up to the server’s `wire bytes`. Restart the receivers before testing another build. During the measured ticks the fixture forwards each batch through the kernel and validates the protocol frames in process. Server process CPU includes both operations. The receivers run on the other two cores.
 
-To exercise the reliable queue, start `./run.sh` on the default loopback port and run `python3 checks/reliable-window.py` from the submission directory. The test delivers MOVE before HELLO, holds acknowledgements through 80 numbered replies, and reconnects on the same socket.
+To exercise the reliable queue, start `./run.sh` on the default loopback port and run `python3 checks/reliable-window.py` from the submission directory. The test delivers MOVE before HELLO, holds acknowledgements through 80 numbered replies, acknowledges half the window, and checks the exact set of retries after 32 more replies. It then reconnects on the same socket and checks reliable tips.
 
 The transport-only control uses the production UDP queues and 20,000 recipients on real local sockets. It sends one minimum-sized 42-byte tick per guest. The first three available CPUs serve the packets and the fourth drains the sockets. The control takes about twenty seconds.
 
