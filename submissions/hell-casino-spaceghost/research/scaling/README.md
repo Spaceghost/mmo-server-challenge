@@ -140,6 +140,8 @@ Each tick’s process timer stops before the audit, queue diagnostics and trace 
 
 For a large population use `AUDIT_VIEWERS=32`. The [visibility check](audit.h) samples observers across the arrival order, rotating through all 16 sockets when there are at least 16 clients per stratum. For each observer it compares **every** other guest's exact TICK_END coordinates against the STATE records, including during warmup. It tracks near and far deadlines, names before positions, duplicate rows and missing departures independently of the server's spatial index. `AUDIT=1` still checks everyone for populations up to 512. Turn both off for timing runs.
 
+The client fixture sends the name `Guest` by default to preserve the old comparisons. Set `CROWD_NAMES=1` to exercise every length from one through sixteen. The audit now checks the length and bytes of each INFO against the HELLO. [The regression check](../../checks/replay.py) enables varied names and compares delivery with one and four workers. Both the old and new name writers passed all 872,155,740 pair checks in that suite, including trials with all clients on one socket.
+
 I repeated two routes with [8aee09c](https://github.com/Spaceghost/mmo-server-challenge/commit/8aee09ca9ef647f018824640a52a4cccf9a8e968) and 32 observers, including 14 chasers. Both audits passed, including the warmups. All 6,000 per-tick byte and packet counts in each hold matched the runs at f9be357. Each delivered all 168,000,000 TICK_END frames with zero audit errors, gaps, incomplete snapshots or decode failures.
 
 | Admission and seed | Warmup ticks | Directed pair checks | Near deadlines | Far deadlines | STATE records in hold |
@@ -177,7 +179,7 @@ Sum the four near columns and `far_once` over the five output rows to get the mi
 
 ### Live checks on the shared host
 
-[Upstream CI on 5c61580](https://github.com/arjaythedev/mmo-server-challenge/actions/runs/52208499263/job/161446531550) held all 200 players at 20 Hz with 1 / 1 ms tick jitter, 45 / 45 ms input latency, all 481,139 movement checks correct and no misses in 65,051 near or 282,285 far visibility checks. There were no missed ticks or drops.
+[Upstream CI on a81ef9b](https://github.com/arjaythedev/mmo-server-challenge/actions/runs/52236401999/job/161535600424) held all 200 players at 20 Hz for two minutes. It reported 1 / 1 ms p95 / p99 jitter and 45 / 45 ms input latency. All 481,184 movement checks, 58,398 near checks and 271,537 far checks passed.
 
 [Upstream CI on c000966](https://github.com/arjaythedev/mmo-server-challenge/actions/runs/52198728424/job/161415316304) passed the submission check with 200 players for 120 seconds. It recorded 1 / 1 ms p95 / p99 tick jitter, 45 / 45 ms input latency, all 481,274 movement checks correct and no misses in 60,153 near or 216,516 far visibility checks. All expected ticks arrived. The referee recorded zero drops and zero protocol violations.
 
@@ -216,17 +218,29 @@ Two further 4,000-player trials on that build tested CPU placement under heavy c
 
 A 3,500-player hold on the same shared CPUs with two workers per process and inline receive also **failed**. The referee logged 2,001 / 2,001 ms jitter, 145 / 292 ms input latency and 6.69% dropped connections. It also flagged 746 of 147,090 USEs as late and reported 44% of chasers at the hotspot. All 18,287,462 measured visibility checks passed. None of the live hold counts here are official challenge results.
 
-Run the server and the referee in two terminals, both in the submission directory. This reproduces the local comparison on CPUs 0 through 3. Change the paths and CPU numbers if necessary.
+The next local trials used the unmodified referee, instant warmup and the same seeds. Each hold lasted five minutes. Two server workers on CPUs 0–1 handled input inline. All measured moves, move acknowledgements and visibility checks passed. The server reported no exhausted receive budgets, send retries, unsent datagrams or GSO fallbacks.
+
+| Players | Server | Referee threads and CPUs | Jitter p95 / p99 ms | Input p95 / p99 ms | Visibility checks | Moves | Missed ticks / drops | Verdict |
+| ---: | --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
+| 3,500 | a81ef9b | 2 on 2–3 | 43 / 69 | 65 / 80 | 16,306,364 | 21,016,099 | 0 / 0 | Pass |
+| 4,000 | a81ef9b | 2 on 2–3 | 97 / 165 | 70 / 92 | 20,886,807 | 24,043,476 | 0 / 0 | Failed jitter |
+| 4,000 | Fixed 8-byte copies | 3 on 1–3 | 24 / 43 | 68 / 80 | 21,066,725 | 24,021,990 | 0 / 0 | Pass |
+| 4,500 | Fixed 8-byte copies | 3 on 1–3 | 37 / 118 | 73 / 90 | 22,769,703 | 27,031,704 | 0 / 0 | Failed jitter |
+
+The [full referee output](local-holds.json) includes the two failed steps. In the first 4,000-player run, a late reading of `/proc/<pid>/task/<tid>/schedstat` showed 59 seconds of CPU queueing for each referee worker. For the repeat, three referee threads ran on CPUs 1–3, sharing CPU 1 with the server. Changing the thread count also changes the population sampled from the seed. These trials show what the shared host could sustain on those runs. The separate [replay](#packing-rows-along-the-edge) isolates the server change.
+
+To repeat the three-thread trial, use two terminals in the submission directory. Change CPU numbers and the path to the referee as needed. For the two-thread trials use CPUs 2–3 with `--threads 2`.
 
 ```sh
 # Server
-taskset -c 0-3 env PORT=28600 BIND_ADDRESS=127.0.0.1 HOTSPOT_SEED=42 FANOUT_WORKERS=2 ./run.sh
+taskset -c 0,1 env PORT=28600 BIND_ADDRESS=127.0.0.1 HOTSPOT_SEED=42 \
+  FANOUT_WORKERS=2 FANOUT_RECEIVERS=0 ./run.sh
 
 # Referee
 ulimit -Sn 65536
-taskset -c 0-3 ../../target/release/tide-bot --host 127.0.0.1 --port 28600 \
-  --transport udp --terrain terrain.txt --seed 42 --bot-seed 713921 --threads 2 \
-  --mode hold --warmup instant --count 3000 --secs 300 --out build/hold.json
+taskset -c 1,2,3 ../../target/release/tide-bot --host 127.0.0.1 --port 28600 \
+  --transport udp --terrain terrain.txt --seed 42 --bot-seed 713921 --threads 3 \
+  --mode hold --warmup instant --count 4000 --secs 300 --out build/hold.json
 ```
 
 ### Bandwidth at 30,000 and 32,000
@@ -338,6 +352,27 @@ The 16 groups trade a little CPU for a much smaller tail. Arrival order gave the
 A viewer’s temporary list holds long runs and a separate vector of 16-bit row indices for scattered records and runs of one to four. The worker writes INFO first. It can then point the kernel at complete blocks of 105 contiguous STATE records, gather scattered records together into the private part of the packet, and copy the remaining runs. Only the last index vector can extend beyond the used portion of the scratch space, which has seven spare indices. Unaligned 16-byte copies overlap inside a packet. A three-byte pad protects the source at slot 65,535. Each final copy writes exactly 13 bytes.
 
 The [row tests](../../checks/row-spans.c) exercise byte masks, packet boundaries, the last legal row, and exact distance tests on both sides of the circle. The new worker buffers reduced the uninitialized data segment by 4,609,376 bytes relative to the intermediate implementation with a separate span for each sparse mask. The incoming queues reserve their worst case in virtual memory and touch only the bytes that arrive.
+
+#### Names at the edge of the circle
+
+A crossing can require many introductions at once. [Openwater’s author](https://github.com/arjaythedev/mmo-server-challenge/pull/13#issuecomment-8140362965) described preparing reliable data directly during fanout. Hell Casino already frames each INFO once at login and reserves space in a numbered message. A comparison with Openwater’s spatially sorted name table pointed to a cheaper operation here. Every INFO occupies eight header bytes followed by a name of length `n` from 1 to 16. Three eight-byte copies at offsets 0, `floor(n/2)` and `n` cover exactly that range. No padding goes into the message or beyond the end of a chunk.
+
+On the shared host I compared `a81ef9b` with the new [name writer](../../server.nelua) in old, new, new, old order. Each trial used four workers, 28,000 guests and one measured minute after a minute of warmup. These timings exclude both client callbacks. The busiest second by IPv4 bytes began at tick 1,719.
+
+| Writer | CPU ms/tick | CPU ms/tick in busiest second | Wall time per tick p99 ms | Ticks over 50 ms |
+| --- | ---: | ---: | ---: | ---: |
+| Variable copy | 30.421 / 30.190 | 34.118 / 33.904 | 38.393 / 29.963 | 4 / 1 |
+| Three fixed copies | 29.363 / 29.473 | 32.540 / 32.492 | 29.872 / 30.695 | 1 / 2 |
+
+Mean server CPU fell 2.9% overall and 4.4% in the busiest second. The 1,200 byte counts and datagram counts matched across all four trials. Every run produced 33,600,000 tick markers and 12,341,502,780 position records. A separate 4,096-player comparison reconnected every 23rd guest at tick 384 during warmup. Both writers passed 111,487,651 visibility checks and produced matching position, reliable and tip digests over 400 measured ticks. The 22,352 legal combinations of name length and starting offset in a 128- or 1,300-byte chunk also passed with address and undefined-behaviour sanitizers.
+
+```sh
+# Use the same replay library for both binaries
+env PORT=28332 BIND_ADDRESS=127.0.0.1 HOTSPOT_SEED=718494030 REPLAY_CLOCK=1 \
+  FANOUT_WORKERS=4 CROWD=28000 WARM_TICKS=1200 SAMPLE_TICKS=1200 CROWD_NAMES=1 \
+  CROWD_TICK_TRACE=build/names.csv CASINO_REFERENCE_MAP="$PWD/terrain.txt" \
+  LD_PRELOAD="$PWD/build/stock-nav/replay.so" ./build/hellcasino
+```
 
 ### Compiler comparison
 

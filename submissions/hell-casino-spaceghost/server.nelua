@@ -1385,9 +1385,15 @@ end
 
 local function info(p: *Player, slot: cint)
   local intro = &introductions[slot]
-  local size: cint = 2 + intro[0]
-  local b = reserve_frame(p, size)
-  if b ~= nilptr then memcpy(b, &intro[0], csize(size)) end
+  -- Eight header bytes and 1..16 name bytes. The three overlapping
+  -- copies cover exactly this frame, even at the end of a chunk.
+  local n = cint(intro[7])
+  local b = reserve_frame(p, 8+n)
+  if b == nilptr then return end
+  local mid = n >> 1
+  memcpy(b, &intro[0], 8)
+  memcpy(&b[mid], &intro[mid], 8)
+  memcpy(&b[n], &intro[n], 8)
 end
 
 local function distance2(p: *Player, q: *Point): float32

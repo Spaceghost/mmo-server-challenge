@@ -72,11 +72,20 @@ static Pair *pair_for(Guest *p, uint32_t id, uint32_t tick) {
 static void audit_frame(Guest *p, uint8_t op, const uint8_t *b, unsigned size, uint32_t tick) {
     if (!pairs || !pairs[p->index])
         return;
-    if (op == 0x84 && size >= 5) {
+    if (op == 0x84) {
+        if (size < 5) {
+            audit_error("short INFO", p->index, 0, tick);
+            return;
+        }
         uint32_t id = u32(b);
         Pair *v = pair_for(p, id, tick);
-        if (v)
+        if (v) {
+            uint8_t name[16];
+            unsigned n = guest_name(owners[id % 65536] - 1, name);
+            if (size != 5 + n || b[4] != n || memcmp(b + 5, name, n))
+                audit_error("INFO name differs from HELLO", p->index, id, tick);
             v->named = id;
+        }
     } else if (op == 0x83 && size >= 6 && size == 6u + 4u * u16(b + 4)) {
         for (unsigned i = 0; i < u16(b + 4); i++) {
             uint32_t id = u32(b + 6 + 4 * i);

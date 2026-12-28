@@ -197,6 +197,7 @@ __attribute__((constructor)) static void init(void) {
     if (setenv("FANOUT_SENDERS", "0", 1) || setenv("FANOUT_RECEIVERS", "0", 1))
         abort();
     count = setting("CROWD", 20000);
+    vary_names = setting("CROWD_NAMES", 0);
 #ifdef CROWD_RAMP
     if (!count || count > 65000 || getenv("WARM_TICKS") || setting("RECONNECT_TICK", 0) ||
         setting("TIGHT_CROWD", 0) || setting("CHASE_PERCENT", 40) != 40) {

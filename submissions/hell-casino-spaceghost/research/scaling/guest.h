@@ -276,6 +276,22 @@ static int guest_direction(Guest *g, unsigned step, float *out_x, float *out_y) 
     return 1;
 }
 
+/* Keep the original five-byte name for comparisons with archived runs.
+ * In the name test, every sixteen arrivals cover all legal lengths. */
+static unsigned vary_names;
+static unsigned guest_name(unsigned index, uint8_t *name) {
+    if (!vary_names) {
+        memcpy(name, "Guest", 5);
+        return 5;
+    }
+    unsigned n = 1 + index % 16;
+    for (unsigned i = 0; i < n; ++i) {
+        name[i] = 'A' + (index + 11 * i) % 26;
+        index /= 26;
+    }
+    return n;
+}
+
 static int guest_output(Guest *g, unsigned step, uint8_t *out) {
     if (g->stage < 2) {
         if (step - g->last_tx < 5)
@@ -291,9 +307,11 @@ static int guest_output(Guest *g, unsigned step, uint8_t *out) {
         return 0;
     if (!g->pending_len) {
         if (g->stage == 2) {
-            uint8_t hello[] = {7, 0, 1, 5, 'G', 'u', 'e', 's', 't'};
-            memcpy(g->pending, hello, sizeof hello);
-            g->pending_len = sizeof hello;
+            unsigned n = guest_name(g->index, g->pending + 4);
+            w16(g->pending, 2 + n);
+            g->pending[2] = 1;
+            g->pending[3] = n;
+            g->pending_len = 4 + n;
         } else {
             float dx, dy;
             if (!guest_direction(g, step, &dx, &dy)) return 0;

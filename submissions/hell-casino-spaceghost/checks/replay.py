@@ -33,6 +33,7 @@ def trial(directory, count, ticks, workers, single_port=None):
             "TRACK_ORDER": "1",
             "AUDIT": "1" if count <= 512 else "0",
             "AUDIT_VIEWERS": str(viewers),
+            "CROWD_NAMES": "1",
         },
         stdout=subprocess.PIPE,
         check=True,
