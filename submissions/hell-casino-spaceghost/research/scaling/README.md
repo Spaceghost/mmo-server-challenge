@@ -235,18 +235,31 @@ The [full referee output](local-holds.json) includes the failed steps. In the fi
 
 With all four CPUs available to both processes, the **4,500-player** run passed with 191,986 USEs and no late results. In the first 5,000-player run, each referee thread had spent about 119 seconds waiting for CPU time by the end of the run. Fifteen of 212,136 USEs were late. Adding a fourth referee thread brought p95 below 50 ms but made p99 worse. Dividing the CPUs evenly between the referee and the server produced the worst jitter of these trials. The [separate replay](#names-at-the-edge-of-the-circle) isolates the server change.
 
-To repeat the 4,500-player pass, use two terminals in the submission directory. Change CPU numbers and the path to the referee as needed. For the two-thread trials use CPUs 0–1 for the server and 2–3 for the referee with `--threads 2`.
+#### Five minutes with 5,000 live clients
+
+Three server workers and three referee threads sharing CPUs 0–3 **passed with 5,000 players**. The server ran at 20 Hz with no missed ticks, dropped connections, send retries or unsent datagrams. The referee checked every move acknowledgement and recorded nine late USE results out of 218,490. This is a local loopback result on a shared host. Official scoring uses separate machines.
+
+| Players | Server workers | Referee threads | Jitter p95 / p99 ms | Input p95 / p99 ms | Slow loops | Visibility checks | Moves | Verdict |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| 5,000 | 1 | 3 | 2001 / 2001 | 103 / 116 | 0.003% | 21,856,896 | 26,152,463 | Fail |
+| 5,000 | 4 | 3 | 40 / 71 | 72 / 92 | 1.989% | 25,083,656 | 30,063,939 | Void |
+| 5,000 | 4 | 4 | 50 / 212 | 74 / 106 | 1.346% | 25,888,922 | 30,071,830 | Void |
+| 5,000 | 3 | 3 | 35 / 65 | 73 / 93 | 0.397% | 24,604,854 | 30,065,039 | Pass |
+
+These four trials ran the same server at `452b788` with inline receives and the same five-minute hold as above. For the first, the server used only CPU 0 and the referee used CPUs 1–3. Loopback packet handling saturated that core, and the referee measured 13.10% missed ticks. Both processes shared all four CPUs for the other three trials. With four server workers, the referee spent over 10 ms in more than 1% of its loop iterations. It marked both steps void, including the one with 40 / 71 ms jitter. The [raw reports](local-holds.json) include the CPU assignments for each trial.
+
+Run the following in two terminals in the submission directory to reproduce the 5,000-player test. Change CPU numbers and the path to the referee as needed. Use `FANOUT_WORKERS=2` and `--count 4500` for the earlier 4,500-player pass.
 
 ```sh
 # Server
 taskset -c 0-3 env PORT=28600 BIND_ADDRESS=127.0.0.1 HOTSPOT_SEED=42 \
-  FANOUT_WORKERS=2 FANOUT_RECEIVERS=0 ./run.sh
+  FANOUT_WORKERS=3 FANOUT_RECEIVERS=0 ./run.sh
 
 # Referee
 ulimit -Sn 65536
 taskset -c 0-3 ../../target/release/tide-bot --host 127.0.0.1 --port 28600 \
   --transport udp --terrain terrain.txt --seed 42 --bot-seed 713921 --threads 3 \
-  --mode hold --warmup instant --count 4500 --secs 300 --out build/hold.json
+  --mode hold --warmup instant --count 5000 --secs 300 --out build/hold.json
 ```
 
 ### Bandwidth at 30,000 and 32,000
