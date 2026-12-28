@@ -20,3 +20,16 @@ To render the second film, point HC at the submission directory from that revisi
 export HC=/path/to/mmo-server-challenge/submissions/hell-casino-spaceghost
 python3 explain.py | ffmpeg -f rawvideo -pixel_format bgra -video_size 1280x720 -framerate 20 -i - -pix_fmt yuv420p -threads 2 -c:v libx264 -crf 17 -preset veryfast -movflags +faststart server.mp4
 ```
+
+## Animated previews
+
+The four [PR previews](gallery/) use the [259d383 game build](https://github.com/Spaceghost/mmo-server-challenge/tree/259d383e1dc44d9eb788ed19253da821c444a4b2/submissions/hell-casino-spaceghost). The saloon, split screen and stair crossing come from the newer 4K camera tour. The chart plays back both builds on the same route, from the raw 6,000-tick traces in `research/scaling/load.json.gz`. Each loop has a matching still for readers who prefer reduced motion.
+
+To render the GIFs, set HC as above, with the silent 30 fps 3840 × 2400 tour in `$HC/build/riverboat-4k.mp4`. Run the commands from a scratch folder. The script uses Pillow, Pycairo, P052, Liberation Sans and Mono, FFmpeg and Gifsicle 1.95.
+
+```sh
+python3 /path/to/gallery/previews.py extract saloon tables crossing logbook
+for pair in saloon/020 tables/001 crossing/070 logbook/077; do
+  ffmpeg -i "$pair.png" -frames:v 1 -pix_fmt yuvj444p -q:v 2 "${pair%/*}.jpg"
+done
+```
