@@ -33,3 +33,24 @@ for pair in saloon/020 tables/001 crossing/070 logbook/077; do
   ffmpeg -i "$pair.png" -frames:v 1 -pix_fmt yuvj444p -q:v 2 "${pair%/*}.jpg"
 done
 ```
+
+### The coin, the quays and the comparison
+
+[Six more loops](gallery/encore.py) use the camera tour, the in-game atlases and the [archives present at 7707b49](https://github.com/Spaceghost/mmo-server-challenge/tree/7707b495e69ab0cee16ebb733556af013e4409e1/submissions/hell-casino-spaceghost).
+
+* **House coin** slows the toss and places the eight turning faces and two duet notes beside it. The enlarged coin and notes are details from the sprite sheets. A duet in the game requires a second passenger.
+* **Three windows** shows the paddlewheel gallery, Bonded Freight and Dead Letter Quay at the same time.
+* **Through the glass** moves a divider across matched views from [the comparison page](https://github.com/Spaceghost/mmo-server-challenge/blob/7707b495e69ab0cee16ebb733556af013e4409e1/submissions/hell-casino-spaceghost/web/compare.html). The original is f71818a. The revised views use the same camera positions.
+
+### Reading the charts
+
+* [Four routes](gallery/atlas.gif) compares the original and revised builds in the [gradual-admission archive](https://github.com/Spaceghost/mmo-server-challenge/tree/7707b495e69ab0cee16ebb733556af013e4409e1/submissions/hell-casino-spaceghost/research/scaling#gradual-admission). Each marker is the end of a bar starting at zero. The CPU and rate columns have separate scales. The changes compare the means over all four routes.
+* [Three loads](gallery/burst.gif) uses the [Openwater route](https://github.com/Spaceghost/mmo-server-challenge/tree/7707b495e69ab0cee16ebb733556af013e4409e1/submissions/hell-casino-spaceghost/research/scaling#openwaters-route-at-three-populations) with Hell Casino build 452b788. Each curve shows IPv4 demand over the last 20 ticks. The gold line is a constant 40 Gbit/s. Queue time is the largest backlog remaining at the end of a 50 ms slot, expressed as time to transmit at that rate.
+* [Seventeen trials](gallery/trials.gif) plots each result in [local-holds.json](https://github.com/Spaceghost/mmo-server-challenge/blob/7707b495e69ab0cee16ebb733556af013e4409e1/submissions/hell-casino-spaceghost/research/scaling/local-holds.json). Separate shapes mark passes, failures and void runs. All three count toward the total attempted. Vertical offsets separate overlapping points. The trials shared a machine with other work. Builds and thread assignments varied.
+
+Use the same scratch folder and tools as above. The 4K footage must be available to extract the coin toss and the three windows. The other four animations need only the checked-in assets and measurements.
+
+```sh
+python3 /path/to/gallery/previews.py extract
+python3 /path/to/gallery/encore.py tip ports glass atlas burst trials
+```
