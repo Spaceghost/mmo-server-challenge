@@ -1,0 +1,34 @@
+[Script Info]
+ScriptType: v4.00+
+PlayResX: 1600
+PlayResY: 1100
+ScaledBorderAndShadow: yes
+WrapStyle: 2
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Label,DejaVu Sans,29,&H0080C6FC,&H00000000,&H00000000,&H00000000,-1,0,0,0,100,100,2,0,1,0,0,4,48,24,0,1
+Style: Line,DejaVu Sans,36,&H00F3F6FC,&H00000000,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,4,48,24,0,1
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.00,0:00:03.30,Label,,0,0,0,,{\pos(44,1051)\fad(90,90)}HELL CASINO
+Dialogue: 0,0:00:00.00,0:00:03.30,Line,,0,0,0,,{\pos(436,1051)\fad(90,90)}Board the riverboat in 1878. Doom runs the promenade.
+Dialogue: 0,0:00:03.30,0:00:05.90,Label,,0,0,0,,{\pos(44,1051)\fad(90,90)}THE PROMENADE
+Dialogue: 0,0:00:03.30,0:00:05.90,Line,,0,0,0,,{\pos(436,1051)\fad(90,90)}Aim at a passenger and tap the coin button to send a coin.
+Dialogue: 0,0:00:05.90,0:00:08.70,Label,,0,0,0,,{\pos(44,1051)\fad(90,90)}CROWN KEEP
+Dialogue: 0,0:00:05.90,0:00:08.70,Line,,0,0,0,,{\pos(436,1051)\fad(90,90)}Walk through the doorway to a poker table on the bluff.
+Dialogue: 0,0:00:08.70,0:00:11.20,Label,,0,0,0,,{\pos(44,1051)\fad(90,90)}THE HELLBOAT
+Dialogue: 0,0:00:08.70,0:00:11.20,Line,,0,0,0,,{\pos(436,1051)\fad(90,90)}Switch to JFBuild and walk the same deck.
+Dialogue: 0,0:00:11.20,0:00:13.30,Label,,0,0,0,,{\pos(44,1051)\fad(90,90)}BOILER RING
+Dialogue: 0,0:00:11.20,0:00:13.30,Line,,0,0,0,,{\pos(436,1051)\fad(90,90)}Duel a passenger or fend off a boarding party.
+Dialogue: 0,0:00:13.30,0:00:15.50,Label,,0,0,0,,{\pos(44,1051)\fad(90,90)}SIGNAL YARD
+Dialogue: 0,0:00:13.30,0:00:15.50,Line,,0,0,0,,{\pos(436,1051)\fad(90,90)}The second table opens onto a railway yard.
+Dialogue: 0,0:00:15.50,0:00:19.70,Label,,0,0,0,,{\pos(44,1051)\fad(90,90)}THE QUAYS
+Dialogue: 0,0:00:15.50,0:00:19.70,Line,,0,0,0,,{\pos(436,1051)\fad(90,90)}Take the fight through the freight sheds and flooded slips.
+Dialogue: 0,0:00:19.70,0:00:22.10,Label,,0,0,0,,{\pos(44,1051)\fad(90,90)}WINTER GARDEN
+Dialogue: 0,0:00:19.70,0:00:22.10,Line,,0,0,0,,{\pos(436,1051)\fad(90,90)}Madame Celeste keeps the third table under glass.
+Dialogue: 0,0:00:22.10,0:00:24.50,Label,,0,0,0,,{\pos(44,1051)\fad(90,90)}MOONWAKE
+Dialogue: 0,0:00:22.10,0:00:24.50,Line,,0,0,0,,{\pos(436,1051)\fad(90,90)}The same combat rules run in both engines.
+Dialogue: 0,0:00:24.50,0:00:28.20,Label,,0,0,0,,{\pos(44,1051)\fad(90,90)}THE GRAND STAIR
+Dialogue: 0,0:00:24.50,0:00:28.20,Line,,0,0,0,,{\pos(436,1051)\fad(90,90)}Watch the lamps as the stair climbs from II to III.
+Dialogue: 0,0:00:28.20,0:00:31.00,Label,,0,0,0,,{\pos(44,1051)\fad(90,90)}THE MOON DECK
+Dialogue: 0,0:00:28.20,0:00:31.00,Line,,0,0,0,,{\pos(436,1051)\fad(90,90)}Step onto the upper deck and look back at the river.
