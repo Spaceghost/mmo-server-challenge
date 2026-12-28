@@ -142,7 +142,9 @@ In the **deployed copy** of `web/deployment.json`, set `{"location":"webrtc","ga
 
 The optional deployment supports numbered salons up to 999,999,999,999,999,999. The directory and mirror doors switch the presence connection while the table socket and chip rack stay live. A shareable room address identifies its salon, physical annex, gateway and signed stair-crossing count. Each full 32-passenger room spills into another annex. An exact link to a full annex offers the next available one. Gateway capacity is finite and configurable. The challenge maps its 625 salons onto physical 400-unit squares and walks the authoritative player to a selected address. [Independent gateway](presence/main.go) · [Room addressing](web/rooms.js)
 
-A plain core USE chooses the nearest eligible visible passenger within 150 units. The browser sends an explicit aim immediately before USE. For passenger tips the server privately identifies the other participant in each recipient’s own tick. The game-defined self flags can point to an exact player ID in the same datagram, patch the recipient’s own ID or identify a member of staff. A longer ID patch costs a four- to seven-byte frame including framing. The browser also accepts the original 12-byte tip payload. For staff it checks the target against the same WAD roster as the gateway, validates range and acknowledges the gratuity. Each member of staff has a line of their own. An empty toss lands on the deck. WebRTC carries targeting and a 9-byte gratuity event locally. Seated browsers discard late effects. The gateway receives a versioned availability flag, with periodic refresh for packet loss.
+A plain core USE chooses the nearest eligible visible passenger within 150 units. The server identifies both participants privately in each recipient’s tick. The self flags can point to an exact player ID in the same datagram, patch the recipient’s own ID or identify a member of staff. A longer ID patch costs a four- to seven-byte frame including framing.
+
+The browser sends an explicit aim immediately before USE. For an accepted aim the server sends the original 12-byte `0xA5` receipt with the sender, recipient and tick on the reliable stream to each participant. A lost snapshot can no longer swallow the coin toss. The reliable window suppresses duplicate receipts and the self flags stay clear of tip data for this toss. For staff it checks the target against the same WAD roster as the gateway, validates range and acknowledges the gratuity. Each member of staff has a line of their own. An empty toss lands on the deck. WebRTC carries targeting and a 9-byte gratuity event locally. Seated browsers discard late effects. The gateway receives a versioned availability flag, with periodic refresh for packet loss.
 
 Floor speech reaches passengers within 150 units on the same landing. Tournament and duel opponents can talk across their table even if they boarded in different salons. A line allows 120 UTF-8 bytes. Each passenger can send once every two seconds. The HUD keeps the last 32 lines.
 
@@ -157,6 +159,8 @@ node checks/deck.mjs
 gcc -std=gnu11 -O2 -Wall -Wextra -Werror checks/quays.c -lm -o build/check-quays
 ./build/check-quays
 node checks/tip-flags.mjs
+# Against a fresh server so both guests board together
+python3 -B checks/reliable-window.py 127.0.0.1 7000
 nelua --release checks/rules.nelua
 gcc -std=c11 -O2 -ffp-contract=off checks/terrain.c -lm -o build/check-terrain
 ./build/check-terrain

@@ -533,10 +533,25 @@ local function staff_near(p: *Player, id: uint32): boolean
   return dx * dx + dy * dy <= 320 * 320
 end
 
-local function tip_guest(p: *Player, target_id: uint32)
+local function post_tip(p: *Player, actor: uint32, hit: uint32, aimed: boolean)
+  -- Reserve both participants for this tick. Plain USE sends its compact
+  -- identity with TICK_END. Explicit aim already requires a round trip, so
+  -- queue the full receipt beside the reward and let the transport retry it.
+  p.pop_from = actor
+  if not aimed then p.pop_to = hit; return end
+  p.pop_to = 0
+  local receipt = queue(p, 0xA5, 12)
+  if receipt == nilptr then return end
+  write_le(receipt, actor, 4)
+  write_le(Bytes(&receipt[4]), hit, 4)
+  write_le(Bytes(&receipt[8]), tick, 4)
+end
+
+local function tip_guest(p: *Player, target_id: uint32, aimed: boolean)
   if is_staff(target_id) then
     if not on_promenade(p) or p.pop_from~=0 or (p.popped and tick-p.last_pop<8) or not staff_near(p, target_id) then return end
-    p.popped,p.last_pop,p.pop_from,p.pop_to=true,tick,p.id,target_id
+    p.popped, p.last_pop = true, tick
+    post_tip(p, p.id, target_id, aimed)
     return
   end
   local q = live_player(target_id)
@@ -547,8 +562,8 @@ local function tip_guest(p: *Player, target_id: uint32)
   if dx * dx + dy * dy > 150 * 150 then return end
   p.popped, p.last_pop = true, tick
   q.hit, q.last_hit = true, tick
-  p.pop_from, p.pop_to = p.id, q.id
-  q.pop_from, q.pop_to = p.id, q.id
+  post_tip(p, p.id, q.id, aimed)
+  post_tip(q, p.id, q.id, aimed)
 end
 
 -- Status contains event code, game, queue size, required seats and current balance.
@@ -867,7 +882,7 @@ local function do_use(p: *Player, seq: uint32)
     -- A plain v1 USE tips the nearest eligible neighbor. An explicit aim
     -- of zero leaves the coin flight to the local deck or WebRTC gateway.
     if not aimed then aim = nearest_guest(p) end
-    if aim ~= 0 then tip_guest(p, aim) end
+    if aim ~= 0 then tip_guest(p, aim, aimed) end
   end
 end
 
@@ -1805,6 +1820,7 @@ end
 local function emit_tip(w: *Fanout, s: *Segment, tail: Bytes, p: *Player): (*Segment, uint8)
   local actor, hit = p.pop_from, p.pop_to
   p.pop_from = 0
+  if hit == 0 then return s, 0 end -- already in the reliable stream
   local a = &players[actor % CAPACITY]
   if a.id ~= actor or not on_promenade(a) then return s, 0 end
   local peer = hit
