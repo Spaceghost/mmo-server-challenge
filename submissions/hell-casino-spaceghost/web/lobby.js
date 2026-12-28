@@ -34,6 +34,9 @@ let routeSeconds = null;
 const emit = (name, detail) =>
   document.dispatchEvent(new CustomEvent(name, { detail }));
 const tips = new TipReader();
+// A gateway that understands tips-v1 confirms it on this particular
+// ordered channel. A reconnect must negotiate again.
+const reliableTips = new WeakSet();
 const keys = new Set(),
   people = new Map();
 let own = 0,
@@ -318,14 +321,17 @@ async function connectLocation(run) {
     let speechDelay = 500;
     function openSpeech() {
       if (generation !== run || connection !== pc || pc.signalingState === "closed") return;
-      const speech = pc.createDataChannel("chat-v1");
+      const speech = pc.createDataChannel("chat-v1", {protocol: "tips-v1"});
       speech.binaryType = "arraybuffer";
       chatChannel = speech;
       speech.onopen = () => { speechDelay = 500; };
       speech.onmessage = ({ data }) => {
         if (generation !== run || speech !== chatChannel || !(data instanceof ArrayBuffer)) return;
         const b = new DataView(data);
-        if (b.byteLength === 2 && b.getUint8(0) === 0x88) emit("floorchaterror", b.getUint8(1));
+        if (b.byteLength === 1 && b.getUint8(0) === 0xf1) reliableTips.add(speech);
+        else if (b.byteLength === 9 && b.getUint8(0) === 0xf1)
+          showPop(b.getUint32(1, true), b.getUint32(5, true));
+        else if (b.byteLength === 2 && b.getUint8(0) === 0x88) emit("floorchaterror", b.getUint8(1));
         else emit("floorchat", b);
       };
       speech.onclose = () => {
@@ -567,11 +573,14 @@ export function tryTip(id = pickTip() ?? 0) {
     popStatus.textContent = "Your coin rings on the deck.";
     return;
   }
-  if (separate && channel.bufferedAmount <= 1024) {
+  if (!separate) return;
+  const delivery = reliableTips.has(chatChannel) && chatChannel.readyState === "open"
+    ? chatChannel : channel;
+  if (delivery.bufferedAmount <= 1024) {
     const d = new DataView(new ArrayBuffer(5));
     d.setUint8(0, 1);
     d.setUint32(1, id, true);
-    channel.send(d.buffer);
+    delivery.send(d.buffer);
   }
 }
 popButton.onclick = () => tryTip();

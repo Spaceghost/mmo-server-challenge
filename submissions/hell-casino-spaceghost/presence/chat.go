@@ -32,12 +32,17 @@ func (g *gateway) attachChat(r *room, p *guest, d *webrtc.DataChannel) {
 	}
 	d.OnOpen(func() {
 		g.mu.Lock()
-		defer g.mu.Unlock()
 		if r.guests[p.id] != p || p.chat != nil {
+			g.mu.Unlock()
 			go d.Close()
 			return
 		}
 		p.chat = d
+		g.mu.Unlock()
+		if d.Protocol() == tipProtocol {
+			// A one-byte offer confirms that this gateway understands tips.
+			_ = d.Send([]byte{0xf1})
+		}
 	})
 	d.OnClose(func() {
 		g.mu.Lock()
@@ -47,6 +52,10 @@ func (g *gateway) attachChat(r *room, p *guest, d *webrtc.DataChannel) {
 		}
 	})
 	d.OnMessage(func(m webrtc.DataChannelMessage) {
+		if !m.IsString && len(m.Data) == 5 && m.Data[0] == 1 && d.Protocol() == tipProtocol {
+			g.pop(r, p, d, binary.LittleEndian.Uint32(m.Data[1:]))
+			return
+		}
 		g.mu.Lock()
 		if r.guests[p.id] != p || p.chat != d {
 			g.mu.Unlock()

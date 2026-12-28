@@ -107,19 +107,31 @@ func (g *gateway) remove(name string, r *room, p *guest) {
 	}
 }
 
+// Old clients have only the lossy lobby stream for coin effects. Prefer the
+// ordered stream when the client advertises support for binary tips on it.
+const tipProtocol = "tips-v1"
+
+func (p *guest) tipChannel() *webrtc.DataChannel {
+	if p.chat != nil && p.chat.Protocol() == tipProtocol {
+		return p.chat
+	}
+	return p.dc
+}
+
 // A pop belongs to the two passengers on this floor. It never enters the table connection.
 func (g *gateway) pop(r *room, p *guest, dc *webrtc.DataChannel, id uint32) {
 	g.mu.Lock()
 	now := time.Now()
 	var recipients []*webrtc.DataChannel
-	if r.guests[p.id] != p || p.dc != dc || !p.seatSeen || p.seated || now.Sub(p.lastPop) < time.Second {
+	if r.guests[p.id] != p || p.dc == nil || (p.dc != dc && p.tipChannel() != dc) ||
+		!p.seatSeen || p.seated || now.Sub(p.lastPop) < time.Second {
 		g.mu.Unlock()
 		return
 	}
 	if nearbyStaff(p, id) {
 		for _, q := range r.guests {
 			if q.layer == p.layer && q.dc != nil && !q.seated && math.Hypot(q.x-p.x, q.y-p.y) <= 180 {
-				recipients = append(recipients, q.dc)
+				recipients = append(recipients, q.tipChannel())
 			}
 		}
 	} else {
@@ -130,7 +142,7 @@ func (g *gateway) pop(r *room, p *guest, dc *webrtc.DataChannel, id uint32) {
 			return
 		}
 		q.lastHit = now
-		recipients = []*webrtc.DataChannel{dc, q.dc}
+		recipients = []*webrtc.DataChannel{p.tipChannel(), q.tipChannel()}
 	}
 	p.lastPop = now
 	g.mu.Unlock()
@@ -298,6 +310,11 @@ func (g *gateway) offer(w http.ResponseWriter, req *http.Request) {
 			defer g.mu.Unlock()
 			if p.dc != d || (p.seen && int16(seq-p.seq) <= 0) {
 				return
+			}
+			// Confirm the final position on the next tick. A guided walk
+			// can overshoot its mark while the stop is in flight.
+			if dx == 0 && dy == 0 && (p.dx != 0 || p.dy != 0) {
+				r.dirty = true
 			}
 			p.dx, p.dy, p.seq, p.seen, p.input = dx, dy, seq, true, time.Now()
 		})

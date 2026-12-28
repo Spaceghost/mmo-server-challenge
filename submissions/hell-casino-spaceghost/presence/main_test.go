@@ -1,6 +1,10 @@
 package main
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/pion/webrtc/v4"
+)
 
 func TestAnnexAddresses(t *testing.T) {
 	g := &gateway{rooms: make(map[string]*room), limit: seats * 3}
@@ -48,6 +52,40 @@ func TestLandingAndStaff(t *testing.T) {
 	p.y = lobbyY + float64(gangwayY-480)/2
 	if !nearbyStaff(p, firstStaff+2) || nearbyStaff(p, firstStaff+9) {
 		t.Fatal("staff distance")
+	}
+}
+
+func TestTipChannel(t *testing.T) {
+	pc, err := webrtc.NewPeerConnection(webrtc.Configuration{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pc.Close()
+	open := func(label, protocol string) *webrtc.DataChannel {
+		t.Helper()
+		d, err := pc.CreateDataChannel(label, &webrtc.DataChannelInit{Protocol: &protocol})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	lobby := open("lobby-v1", "")
+	legacy := open("chat-v1", "")
+	ordered := open("chat-v1", "tips-v1")
+	p := guest{dc: lobby}
+	for _, test := range []struct {
+		chat, want *webrtc.DataChannel
+	}{
+		{nil, lobby},
+		{legacy, lobby},
+		{ordered, ordered},
+		{nil, lobby}, // the ordered stream closed
+		{legacy, lobby},
+	} {
+		p.chat = test.chat
+		if p.tipChannel() != test.want {
+			t.Fatal("wrong tip destination after channel change")
+		}
 	}
 }
 
