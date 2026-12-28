@@ -5,6 +5,7 @@ import { gunzipSync } from "node:zlib";
 import { inView, neighborhood, promenade } from "../web/lantern/stream.js";
 import { size, tiles, bay, aisles, barriers, left as westEdge, right as eastEdge, bottom as southEdge } from "../web/lantern/tiles.js";
 import { sight } from "../web/lantern/sight.js";
+import { wallCharts } from "../web/lantern/charts.js";
 import { footprint } from "../web/lantern/contact.js";
 import { ambient, lightActors, readLights } from "../web/lantern/bounce.js";
 import { rivalPose } from "../web/arena/paint.js";
@@ -28,8 +29,9 @@ for (const [name, w, h] of [
 // Lossless WebP stores dimensions and the alpha flag in the VP8L header.
 for (const [name, w, h] of [
   ["gratuity", 1472, 2176], ["mint", 2560, 1280], ["second-line", 512, 256], ["waterline", 4096, 724],
-  ["footlights", (eastEdge-westEdge)*2, aisles.length*2*25],
-  ...["HCPLANK","HCPARQ","HCTILE","HCRUNNER","HCDAMASK","HCIRON"].map(name => [name,1024,1024]),
+  ["footlights", (eastEdge-westEdge)*5, aisles.length*2*25],
+  ...["HCPLANK","HCPARQ","HCTILE","HCRUNNER","HCDAMASK","HCIRON",
+    "MAHOGANY","ROSEWOOD","HCCOFF","HCGLASS"].map(name => [name,1024,1024]),
 ]) {
   const atlas = readFileSync(new URL("../web/lantern/" + name + ".webp", import.meta.url));
   assert.equal(atlas.toString("ascii", 8, 16), "WEBPVP8L", name);
@@ -250,19 +252,46 @@ const wad = readFileSync(new URL("../web/maps/hellcasino.wad", import.meta.url))
 const deck = decodeDeck(wad.buffer.slice(wad.byteOffset, wad.byteOffset + wad.byteLength));
 const { left: west, bottom, width, height, step } = deck.nav;
 assert(tiles.length < 128);
-// Every metre of a depth barrier must face an open sector, including
+// Each bay of a depth barrier must face an open sector, including
 // the short walls either side of a door and the risers of the stair.
 assert(barriers.length > 0);
-for (const [x,y,u,v,foot,head] of barriers) {
+const {faces,charts} = wallCharts();
+const pageWidth = eastEdge-westEdge, pageHeight = 2*aisles.length;
+const used = new Set();
+let splitWalls = 0;
+for (let index=0; index<barriers.length; ++index) {
+  const [x,y,u,v,foot,head,s,t] = barriers[index];
   assert((x === u) !== (y === v) && foot < head);
   const dx = Math.sign(u-x), dy = Math.sign(v-y);
+  const span = Math.abs(x-u)+Math.abs(y-v);
+  const id = index+1;
+  const depth = Math.ceil((head-foot)/16);
+  assert.deepEqual([...charts.subarray(8*id,8*id+8)], [
+    (dx ? Math.min(x,u) : Math.min(y,v))*bay,foot,span*bay,head-foot,s,t,depth,span*2,
+  ]);
+  assert(s >= 4*pageWidth && s+depth <= 5*pageWidth && t >= 0 && t+2*span <= pageHeight);
+  for (let a=s; a<s+depth; ++a) for (let b=t; b<t+2*span; ++b) {
+    const key = b*pageWidth+a;
+    assert(!used.has(key), "Overlapping wall charts");
+    used.add(key);
+  }
   for (let i=.5; i<Math.abs(x-u)+Math.abs(y-v); ++i) {
     const east = x+dx*i+dy*.5, north = y+dy*i-dx*.5;
     const row = aisles[Math.floor(north)-southEdge];
     assert(row.some((a,k) => !(k%2) && a <= east && east < row[k+1]),
       "Reversed wall at "+[east,north]);
+    // Repeat the shader's lookup on both sides of every gap.
+    const col = Math.floor(east)-westEdge + (dx ? pageWidth : 0);
+    const strip = Math.floor(north)-southEdge + (dy-dx < 0 ? aisles.length : 0);
+    const j = 4*(strip*2*pageWidth+col);
+    if (faces[j+1]) ++splitWalls;
+    for (const h of [foot+.1,head-.1]) {
+      const high = faces[j+1] && h > faces[j+2];
+      assert.equal(faces[high ? j+1 : j],id,"Wall lookup at "+[east,north,h]);
+    }
   }
 }
+assert(splitWalls > 0 && used.size > 0);
 assert.equal(step, bay);
 assert(west >= westEdge * bay && west + width * step <= eastEdge * bay);
 assert(bottom >= southEdge * bay && bottom + height * step <= (aisles.length + southEdge) * bay);

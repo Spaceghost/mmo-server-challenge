@@ -14,7 +14,7 @@ try {
   page.on("pageerror", e => errors.push(e.message));
   page.on("request", req => {
     const name = new URL(req.url()).pathname.split("/").pop();
-    if (/^(HC[A-Z]+|footlights|waterline)\.webp$/.test(name)) fetches.push(name);
+    if (/^(HC[A-Z]+|MAHOGANY|ROSEWOOD|footlights|waterline)\.webp$/.test(name)) fetches.push(name);
   });
   // A missing patch must not suppress other surfaces or change the mask.
   await page.route("**/HCPLANK.webp", r =>
@@ -37,14 +37,15 @@ try {
       const ptr = d._casino_floor();
       return ptr ? new Uint8Array(d.HEAPU8.buffer, ptr,640*400).slice() : null;
     };
-    function pose(x,y) {
-      const h = d._casino_pose(x,y,90);
+    function pose(x,y,degrees=90) {
+      const h = d._casino_pose(x,y,degrees);
       d._casino_frame(14 | 2048);
       if (d._casino_floor() || d._casino_finishes()) throw Error("Floor on a legacy frame");
       const mask = capture();
       const finishes = d._casino_finishes();
       if (!mask || !finishes || d._casino_sky()) throw Error("Missing floor");
-      return {x,y,h,mask,finishes};
+      const facets = new Uint8Array(d.HEAPU8.buffer,d._casino_facets(),1024).slice();
+      return {x,y,h,mask,finishes,facets,yaw:(90-degrees)*Math.PI/180};
     }
     const planks = pose(-1936,-2448);
     d._casino_peer(0,-1936,-2372,1,1);
@@ -58,8 +59,8 @@ try {
     d._casino_table(0);
     const plate = waterline(), pause = () => new Promise(r => setTimeout(r,40));
     function read(pass, camera, x) {
-      const {mask,y,h,finishes} = camera;
-      if (pass.draw(anchor, mask, 0, 640, {camera:{x,y,h}, sky:false, finishes}))
+      const {mask,y,h,finishes,facets,yaw} = camera;
+      if (pass.draw(anchor,mask,yaw,640,{camera:{x,y,h},sky:false,finishes,facets}))
         throw Error("A floor-only draw replaced the sky");
       const canvas = anchor.previousElementSibling;
       if (!canvas || canvas.hidden) return null;
@@ -70,24 +71,31 @@ try {
       if (gl.getError() !== gl.NO_ERROR) throw Error("Could not read a frame");
       return data;
     }
-    const counts = new Array(6).fill(0);
+    const counts = new Array(10).fill(0);
     async function coverage(pass, camera, skip = 0) {
       for (let i=0; i<250; ++i) {
         const data = read(pass,camera,camera.x+i*.02);
         let waiting = !data;
         if (data) for (let k=0; k<camera.mask.length; ++k) {
-          const code = camera.mask[k], layer = code & 7;
+          const code = camera.mask[k];
+          const layer = camera.facets[4*code], axis = camera.facets[4*code+1];
           const offset = 4*((399-k%400)*640+Math.floor(k/400));
           const alpha = data[offset+3];
-          if (code && (layer < 1 || layer > 6 || !(camera.finishes & 1<<(layer-1))))
+          if (code && (layer < 1 || layer > counts.length || axis > 3 || !(camera.finishes & 1<<(layer-1))))
             throw Error("Unexpected material "+code);
           if (!code || layer === skip) {
-            if (alpha) throw Error("Painted outside a loaded flat");
+            if (alpha) throw Error("Painted outside a loaded surface");
           } else if (!alpha) waiting = true;
-          else if (alpha < 233 || alpha > 236) throw Error("Unexpected opacity "+alpha);
+          else {
+            const density = axis < 2 ? .76 : (axis === 3 ? .87 : .92);
+            if (Math.abs(alpha-255*density)>1.5) throw Error("Unexpected opacity "+alpha);
+          }
         }
         if (!waiting) {
-          for (const code of camera.mask) if (code && (code&7) !== skip) ++counts[(code&7)-1];
+          for (const code of camera.mask) {
+            const layer = camera.facets[4*code];
+            if (layer && layer !== skip) ++counts[layer-1];
+          }
           return;
         }
         await pause();
@@ -95,38 +103,74 @@ try {
       throw Error("Unpainted spans at "+[camera.x,camera.y]);
     }
     await coverage(plate,planks);
-    if (performance.getEntriesByType("resource").some(r => /\/HC(?!PLANK)/.test(r.name)))
-      throw Error("Requested unseen finishes");
+    const names = ["HCPLANK","HCPARQ","HCTILE","HCRUNNER","HCDAMASK","HCIRON",
+      "MAHOGANY","ROSEWOOD","HCCOFF","HCGLASS"];
+    const requests = performance.getEntriesByType("resource").map(e => e.name.split("/").pop());
+    for (const [i,name] of names.entries()) {
+      if (requests.includes(name+".webp") !== !!(planks.finishes & 1<<i))
+        throw Error("Load order for "+name);
+    }
 
     // A lateral step of 23 pixels at this depth must move the grain by
     // 23 pixels. View-dependent illumination can still change slightly.
-    const line = 50, shift = 23, before = read(plate, planks, planks.x);
-    const after = read(plate, planks, planks.x+shift*planks.h/(200-line-.5));
-    let aligned = 0, fixed = 0, n = 0;
-    for (let x=0; x<640-shift; x++) {
-      const k = (640*line+x)*4;
-      if (!before[k+3] || !before[k+shift*4+3]) continue;
-      for (let j=k; j<k+3; j++) {
-        aligned += Math.abs(before[j+shift*4]-after[j]);
-        fixed += Math.abs(before[j]-after[j]);
-        ++n;
+    function tracking(camera, line, units, surface = 0) {
+      const shift = 23, before = read(plate,camera,camera.x);
+      const after = read(plate,camera,camera.x+shift*units);
+      let aligned = 0, fixed = 0, n = 0;
+      for (let x=0; x<640-shift; x++) {
+        const at = 400*x + 399-line;
+        if (surface && (camera.mask[at] !== surface || camera.mask[at+400*shift] !== surface)) continue;
+        const k = (640*line+x)*4;
+        if (!before[k+3] || !before[k+shift*4+3]) continue;
+        for (let j=k; j<k+3; j++) {
+          aligned += Math.abs(before[j+shift*4]-after[j]);
+          fixed += Math.abs(before[j]-after[j]);
+          ++n;
+        }
       }
+      return {n,aligned:aligned/n,fixed:fixed/n};
     }
-    for (const q of [[-464,-1808], [-1872,-272], [-48,1552], [1744,-1584], [-1040,-2448]])
+    const deck = tracking(planks,50,planks.h/(200-50-.5));
+    const upper = pose(-1872,-272);
+    await coverage(plate,upper);
+    const line = 321, coffer = upper.mask[320*400+399-line];
+    if (upper.facets[4*coffer+1]!==3) throw Error("Expected a ceiling");
+    const height = new DataView(upper.facets.buffer).getInt16(4*coffer+2,true);
+    const ceiling = tracking(upper,line,(height-upper.h)/(line+.5-200),coffer);
+    for (const q of [[-464,-1808],[-464,-1808,180],[-48,1552],[1744,-1584],
+                     [-1040,-2448],[2150,1300,180],[1184,1336,0]]) {
       await coverage(plate,pose(...q));
+    }
+    const panel = pose(1744,-1584,270);
+    await coverage(plate,panel);
+    const code = panel.mask[0];
+    if (!code || panel.facets[code*4+1]!==1 || panel.mask.some(v => v!==code))
+      throw Error("Expected the south wall");
+    const intercept = new DataView(panel.facets.buffer).getInt16(code*4+2,true);
+    const wall = tracking(panel,154,(intercept-panel.y)/320);
+    // A lift or a door may move without changing the shape of the mask.
+    // Change only the intercept, then put back the original plane.
+    const moved = {...panel,facets:panel.facets.slice()};
+    new DataView(moved.facets.buffer).setInt16(code*4+2,intercept-12,true);
+    const initial = read(plate,panel,panel.x);
+    const middle = read(plate,moved,panel.x);
+    const restored = read(plate,panel,panel.x);
+    if (!initial.some((v,i) => Math.abs(v-middle[i]) > 5) || initial.some((v,i) => v!==restored[i]))
+      throw Error("Reused a stale wall position");
     plate.hide();
     const fresh = waterline();
     const mixed = pose(-1040,-2448);
     if ((mixed.finishes & 33) !== 33) throw Error("Expected contiguous iron and teak");
     await coverage(fresh,mixed,1);
-    return {counts,n,aligned:aligned/n,fixed:fixed/n};
+    return {counts,deck,wall,ceiling};
   });
   assert.deepEqual(errors, []);
   assert.equal(fetches.filter(name => name === "HCPLANK.webp").length,2);
   assert.equal(fetches.filter(name => name === "waterline.webp").length,0);
-  assert(result.counts.every(n => n>90000));
-  assert(result.n>1000 && result.fixed>2 && result.aligned<result.fixed*.2, JSON.stringify(result));
   console.log(JSON.stringify(result));
+  assert(result.counts.every(n => n>90000));
+  for (const {n,aligned,fixed} of [result.deck,result.wall,result.ceiling])
+    assert(n > 1000 && fixed > 2 && aligned < fixed*.2, JSON.stringify(result));
 } finally {
   await browser.close();
 }

@@ -1,7 +1,7 @@
 namespace glassworks
 
-test "floor samples, including the fibres and cuts, repeat in both directions" {
-    for layer in 0..6 {
+test "surface samples, including the fibres and cuts, repeat in both directions" {
+    for layer in 0..10 {
         for i in 0..13 {
             let x = i.to_f32()*7.03125
             let y = i.to_f32()*9.125+0.625
@@ -17,9 +17,9 @@ test "floor samples, including the fibres and cuts, repeat in both directions" {
 }
 
 test "each deck finish carries a nonzero orientation byte at both seams" {
-    let data = floor_splats(24)
-    assert data.len() == 6*24*24*4
-    for i in 0..(6*24*24) {
+    let data = surface_splats(24)
+    assert data.len() == 10*24*24*4
+    for i in 0..(10*24*24) {
         let axis = data[4*i+3]
         assert axis > 0 && (axis & 15) <= 14 && (axis >> 4) <= 14
     }

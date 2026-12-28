@@ -1,5 +1,6 @@
 """Expose Doom's clipped sprite columns for WebGPU composition and real multiplayer checks."""
 from pathlib import Path
+import re
 
 def replace(path, old, new):
     file = Path(path)
@@ -75,6 +76,19 @@ replace('r_plane.c','    spanfunc ();', '''    extern void casino_plane(int,int,
     casino_plane(ds_y,ds_x1,ds_x2);
     spanfunc ();''')
 
+# Capture only solid wall ranges after the BSP has cut the visible columns.
+# Masked wall ornaments go through the separate sprite callback above.
+replace('r_segs.c', '    R_RenderSegLoop ();', '''    extern void casino_edge(line_t*,int,int,int);
+    casino_edge(linedef,midtexture,toptexture,bottomtexture);
+    R_RenderSegLoop ();''')
+segments = Path('r_segs.c').read_text()
+for part, name in enumerate(('midtexture','toptexture','bottomtexture')):
+    # The original source wraps the lower wall column on two lines.
+    call = re.search(r'R_GetColumn\('+name+r',\s*texturecolumn\);\n([ \t]+)colfunc \(\);', segments)
+    assert call, name
+    indent = '\n'+call[1]
+    replace('r_segs.c', call[0], call[0]+indent+'extern void casino_wall(int,int,int,int);'+
+            indent+f'casino_wall(dc_x,dc_yl,dc_yh,{part});')
 
 # The view renders four times as many native pixels. Visplane columns must hold y=399.
 replace('i_video.h','#define SCREENWIDTH  320','#define SCREENWIDTH  640')
@@ -84,7 +98,6 @@ replace('i_video.h','#define SCREENHEIGHT 200','#define SCREENHEIGHT 400')
 replace('st_stuff.c', 'st_statusbaron = (!fullscreen) || automapactive;', 'st_statusbaron = !fullscreen;')
 replace('am_map.c', 'finit_height = SCREENHEIGHT - 32;', 'finit_height = SCREENHEIGHT;')
 p=Path('r_defs.h')
-import re
 p.write_text(re.sub(r'byte(\s+)(pad[1-4]|top\[SCREENWIDTH\]|bottom\[SCREENWIDTH\]);',r'unsigned short\1\2;',p.read_text()).replace('MAXDRAWSEGS\t\t256','MAXDRAWSEGS\t\t2048'))
 p=Path('r_plane.c')
 p.write_text(p.read_text().replace('!= 0xff)', '!= 0xffff)').replace('= 0xff;', '= 0xffff;').replace('MAXVISPLANES\t128','MAXVISPLANES\t1024').replace('SCREENWIDTH*64','SCREENWIDTH*256').replace('dc_iscale = pspriteiscale>>detailshift;', 'dc_iscale = (pspriteiscale/2)>>detailshift;'))

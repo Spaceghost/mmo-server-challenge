@@ -1,4 +1,4 @@
-/// Close-range finishes for the existing MAP01 flats. Each 128-unit
+/// Close-range finishes for the existing MAP01 surfaces. Each 128-unit
 /// repeat carries a wrapping ellipse field so linear travel and turns
 /// use the same grain, right through the boundary of a streamed cloud.
 namespace glassworks
@@ -137,17 +137,21 @@ priv fn motif(layer: u64, x: f32, y: f32) -> color.Rgb {
         2 => ceramic(x,y)
         3 => brocade(x,y,true)
         4 => brocade(x,y,false)
-        _ => steel(x,y)
+        5 => steel(x,y)
+        6 => veneer(x,y,false)
+        7 => veneer(x,y,true)
+        8 => coffer(x,y)
+        _ => skylight(x,y)
     }
 }
 
 /// Add two rows and columns of neighbours on each edge to estimate the
 /// local structure tensor across both periodic seams.
-priv fn floor_splats(side: u64) -> Vec<u8> {
-    let out = Vec.with_capacity<u8>(side*side*4*6)
+priv fn surface_splats(side: u64) -> Vec<u8> {
+    let out = Vec.with_capacity<u8>(side*side*4*10)
     let stride = side+4
     let step = 128.0/side.to_f32()
-    for layer in 0..6 {
+    for layer in 0..10 {
         let field = Vec.with_capacity<u8>(stride*stride*4)
         for v in 0..stride {
             let y = (((v+side-2)%side).to_f32()+0.5)*step

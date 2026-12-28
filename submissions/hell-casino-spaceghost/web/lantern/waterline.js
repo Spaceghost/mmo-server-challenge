@@ -1,5 +1,5 @@
 import { weight } from "./ellipse.js";
-import { floorGlass } from "./marquetry.js";
+import { surfaceGlass } from "./marquetry.js";
 
 // The distant shore has no measurable parallax. Its Gaussians live on
 // a cylinder centred on the viewer. Analytically invert the projection
@@ -126,7 +126,7 @@ function view() {
   const software = info && /swiftshader|llvmpipe|software/i.test(gl.getParameter(info.UNMASKED_RENDERER_WEBGL));
   const last = new Uint32Array(400*640/4);
   let yaw, x, y, h, painted, refineAfter;
-  function draw(mask, angle, pixels, shore, floor, camera, visible) {
+  function draw(mask, angle, pixels, shore, floor, camera, visible, facets) {
     const words = new Uint32Array(mask.buffer, mask.byteOffset, last.length);
     let i = 0;
     while (i < last.length && words[i] === last[i]) ++i;
@@ -134,7 +134,8 @@ function view() {
     // Straight travel may change the floor even when the same material
     // covers the whole view. Orientation alone suffices for the distant bank.
     const moved = yaw !== angle || i < last.length || painted !== layers ||
-      (floor && (Math.abs(camera.x-x) > .001 || Math.abs(camera.y-y) > .001 || camera.h !== h));
+      (floor && (Math.abs(camera.x-x) > .001 || Math.abs(camera.y-y) > .001 || camera.h !== h ||
+        floor.changed(facets)));
     const now = performance.now();
     if (moved) refineAfter = now + 350;
     const target = !software && now >= refineAfter ? 2*pixels : pixels;
@@ -156,13 +157,13 @@ function view() {
     if (shore) shore(angle);
     if (floor) {
       ({x,y,h} = camera);
-      floor.draw(camera,angle,visible);
+      floor.draw(camera,angle,visible,facets);
     }
   }
   return {canvas,gl,draw};
 }
 
-// Both materials share one column-major mask. Keep the native paint for
+// The river and deck share a column-major mask. Keep the native paint for
 // either layer until its own data is ready. No transfer on the menu.
 export function waterline() {
   let surface, shore, floor, failed = false;
@@ -176,7 +177,7 @@ export function waterline() {
     failed = true;
     console.warn("Keeping the painted deck", e.message || e.type);
   }
-  function draw(anchor, mask, yaw, pixels, { camera, sky = true, finishes = 0 } = {}) {
+  function draw(anchor, mask, yaw, pixels, { camera, facets, sky = true, finishes = 0 } = {}) {
     if (!mask || failed) { hide(); return false; }
     try {
       if (sky && !requested) {
@@ -197,16 +198,16 @@ export function waterline() {
         openShore(gl).then(pass => { shore=pass; })
           .catch(e => console.warn("Keeping the painted sky",e.message));
       }
-      if (camera && !fitting) {
+      if (camera && facets && !fitting) {
         fitting = true;
-        floorGlass(gl,link,bitmap).then(pass => { floor=pass; })
-          .catch(e => console.warn("Keeping the painted floor",e.message));
+        surfaceGlass(gl,link,bitmap).then(pass => { floor=pass; })
+          .catch(e => console.warn("Keeping the painted surfaces",e.message));
       }
-      const visible = camera && floor ? floor.prepare(finishes) : 0;
+      const visible = camera && facets && floor ? floor.prepare(finishes) : 0;
       const river = sky && shore, boards = visible && floor;
       if (!river && !boards) { hide(); return false; }
       if (canvas.nextElementSibling !== anchor) anchor.before(canvas);
-      surface.draw(mask,yaw,pixels,river,boards,camera,visible);
+      surface.draw(mask,yaw,pixels,river,boards,camera,visible,facets);
       canvas.hidden = false;
       return !!river;
     } catch (e) {

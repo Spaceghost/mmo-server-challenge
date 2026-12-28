@@ -1,28 +1,37 @@
-import { weight } from "./ellipse.js";
 // The first pass samples Blood's degree-four spherical harmonic field on
 // the MAP01 grid. Re-evaluate only when the eye moves. A turn in place
 // changes the set of cells in view, but the outgoing direction at each
 // sample is identical. Both engines use the same world-space response.
+import { wallCharts } from "./charts.js";
+import { weight } from "./ellipse.js";
 import { bay, left, right, bottom, aisles } from "./tiles.js";
 
-const width = 2*(right-left), height = 2*aisles.length;
+const width = 5*(right-left), height = 2*aisles.length;
 const grid = `
 const vec2 start = vec2(${left*bay}.,${bottom*bay}.);
-const vec2 extent = vec2(${width*bay/2}.,${height*bay/2}.);`;
+const vec2 extent = vec2(${(right-left)*bay}.,${height*bay/2}.);`;
 
 const harmonics = `#version 300 es
 precision highp float;
 precision highp sampler2DArray;
 uniform vec3 eye;
 uniform sampler2DArray field;
-in vec2 uv;
 out vec4 light;
-${grid}
+
+// Six alpha channels store a signed position as pairs of nonzero
+// base-128 digits. The RGB coefficients keep all 25 terms.
+float coordinate(ivec2 tile, int layer) {
+  float hi = texelFetch(field,ivec3(tile,layer),0).a;
+  float lo = texelFetch(field,ivec3(tile,layer+1),0).a;
+  vec2 digits = round(vec2(hi,lo)*255.)-1.;
+  return dot(digits,vec2(128.,1.))-8192.;
+}
 
 void main() {
   ivec2 tile = ivec2(gl_FragCoord.xy);
   vec4 dc = texelFetch(field, ivec3(tile, 0), 0);
-  vec3 pos = vec3(start+uv*extent, dc.a*255.-128.);
+  if (dc.a == 1.) { light = vec4(.5,.5,.5,1.); return; }
+  vec3 pos = vec3(coordinate(tile,0),coordinate(tile,2),coordinate(tile,4));
   vec3 d = normalize((pos-eye).xzy*vec3(1.,1.,-1.));
   float x = d.x, y = d.y, z = d.z;
   float xx = x*x, yy = y*y, zz = z*z;
@@ -46,9 +55,9 @@ void main() {
   light = vec4(response,1.);
 }`;
 
-// A visplane has constant elevation. Intersect each camera ray with
-// that plane analytically, including both derivatives of the footprint.
-// At a stair tread the neighbouring fragment can be on another plane.
+// The native mask selects a surface per fragment. Intersect each camera
+// ray with that plane and differentiate the hit analytically. Adjacent
+// fragments may be on a different stair tread or at right angles.
 const material = `#version 300 es
 precision highp float;
 precision highp sampler2D;
@@ -58,6 +67,9 @@ uniform int loaded;
 uniform vec2 forward;
 uniform vec2 resolution;
 uniform sampler2D openings;
+uniform highp usampler2D planes;
+uniform highp isampler2D faces;
+uniform highp isampler2D charts;
 uniform sampler2D illumination;
 uniform sampler2DArray finishes;
 in vec2 uv;
@@ -86,29 +98,69 @@ vec3 grain(vec2 world, vec2 dx, vec2 dy, int layer) {
   return mix(sum.rgb/sum.a,mip,smoothstep(.85,1.65,footprint));
 }
 
+vec2 flatCoords(vec3 p, int axis) {
+  return axis == 0 ? p.yz : (axis == 1 ? p.xz : p.xy);
+}
+
+// The two full grids start at the same corner of the map. Vertical
+// charts have independent height and are rotated in the last fifth of
+// the atlas. Clamp to texel centres so adjacent walls never share light.
+vec3 lighting(vec3 world, int axis, bool overhead) {
+  vec2 gridSize = extent/16.;
+  vec2 size = vec2(textureSize(illumination,0));
+  vec2 xy = world.xy-start;
+  if (axis == 2) {
+    vec2 p = clamp(xy/16.,vec2(.5),gridSize-.5);
+    if (overhead) p.x += gridSize.x;
+    return textureLod(illumination,p/size,0.).rgb;
+  }
+  bool negative = eye[axis] < world[axis];
+  xy[axis] += negative ? -16. : 16.;
+  ivec2 square = ivec2(floor(xy/32.));
+  ivec2 bays = ivec2(gridSize*.5);
+  if (any(lessThan(square,ivec2(0))) || any(greaterThanEqual(square,bays))) return vec3(.5);
+  square += ivec2(axis*bays.x, negative ? bays.y : 0);
+  ivec3 ids = texelFetch(faces,square,0).xyz;
+  int id = ids.y != 0 && world.z > float(ids.z) ? ids.y : ids.x;
+  if (id == 0) return vec3(.5);
+  vec4 rect = vec4(texelFetch(charts,ivec2(0,id),0));
+  vec4 page = vec4(texelFetch(charts,ivec2(1,id),0));
+  vec2 p = ((flatCoords(world,axis)-rect.xy)/rect.zw).yx*page.zw;
+  vec2 at = page.xy+clamp(p,vec2(.5),page.zw-.5);
+  return textureLod(illumination,at/size,0.).rgb;
+}
+
 void main() {
   int code = int(texture(openings, vec2(1.-uv.y,uv.x)).r*255.+.5);
-  if (code == 0 || code == 255 || uv.y >= .5) discard;
-  int layer = (code & 7)-1;
+  if (code == 0 || code == 255) discard;
+  uvec4 face = texelFetch(planes,ivec2(code,0),0);
+  int layer = int(face.x)-1;
   if (layer < 0 || (loaded & (1<<layer)) == 0) discard;
-  float y = float((code>>3)*4-48);
-  vec2 ray = (uv-.5)*vec2(2.,1.25);
-  float depth = (y-eye.z)/ray.y;
-  if (depth <= 0.) discard;
+  int axis = min(int(face.y),2);
+  // Signed 16-bit intercept, little endian like the Wasm memory.
+  float position = float(int(face.z)+256*int(face.w)-(face.w>=128u ? 65536 : 0));
+  vec2 q = (uv-.5)*vec2(2.,1.25);
   vec2 right = vec2(forward.y,-forward.x);
-  vec2 offset = (forward+ray.x*right)*depth;
-  vec2 world = eye.xy+offset;
-  vec2 dx = right*(2.*depth/resolution.x);
-  vec2 dy = offset*(-1.25/(ray.y*resolution.y));
-  vec3 shade = textureLod(illumination, (world-start)/extent, 0.).rgb;
-  vec3 dye = grain(world/128., dx/128., dy/128., layer);
+  vec3 ray = vec3(forward+q.x*right,q.y);
+  if (abs(ray[axis]) < 1.e-5) discard;
+  float depth = (position-eye[axis])/ray[axis];
+  if (depth <= 0.) discard;
+  vec3 world = eye+depth*ray;
+  vec3 du = vec3(2.*right/resolution.x,0.);
+  vec3 dv = vec3(0.,0.,1.25/resolution.y);
+  vec3 tilt = ray/ray[axis];
+  vec2 dx = flatCoords(depth*(du-tilt*du[axis]),axis);
+  vec2 dy = flatCoords(depth*(dv-tilt*dv[axis]),axis);
+  vec3 shade = lighting(world,axis,face.y == 3u);
+  vec3 dye = grain(flatCoords(world,axis)/128., dx/128., dy/128., layer);
   vec3 fabric = dye*mix(vec3(1.), shade*(255./128.), .92);
-  // Keep a little of the native detail below the lit surface.
-  const float alpha = .92;
+  // Keep a little native paint behind the gilt and stained glass.
+  float alpha = axis < 2 ? .76 : (face.y == 3u ? .87 : .92);
   color = vec4(fabric*alpha,alpha);
 }`;
 
-const finishes = ["HCPLANK","HCPARQ","HCTILE","HCRUNNER","HCDAMASK","HCIRON"];
+const finishes = ["HCPLANK","HCPARQ","HCTILE","HCRUNNER","HCDAMASK","HCIRON",
+  "MAHOGANY","ROSEWOOD","HCCOFF","HCGLASS"];
 const side = 1024;
 
 function fabrics(gl, bitmap) {
@@ -122,12 +174,12 @@ function fabrics(gl, bitmap) {
   const ext = gl.getExtension("EXT_texture_filter_anisotropic");
   if (ext) gl.texParameterf(t,ext.TEXTURE_MAX_ANISOTROPY_EXT,
     Math.min(8,gl.getParameter(ext.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
-  if (gl.getError() !== gl.NO_ERROR) throw Error("Floor array unavailable");
+  if (gl.getError() !== gl.NO_ERROR) throw Error("Finish array unavailable");
   let pending = 0, loaded = 0, ready = 0;
   async function upload(i) {
     const image = await bitmap(finishes[i]);
     try {
-      if (image.width !== side || image.height !== side) throw Error("Wrong floor dimensions");
+      if (image.width !== side || image.height !== side) throw Error("Wrong finish dimensions");
       gl.activeTexture(gl.TEXTURE3);
       gl.texSubImage3D(t,0,0,0,i,side,side,1,gl.RGBA,gl.UNSIGNED_BYTE,image);
       if (gl.getError() !== gl.NO_ERROR) throw Error("Cannot load "+finishes[i]);
@@ -153,7 +205,7 @@ function fabrics(gl, bitmap) {
   };
 }
 
-export async function floorGlass(gl, link, bitmap) {
+export async function surfaceGlass(gl, link, bitmap) {
   const samples = await bitmap("footlights");
   try {
     if (samples.width !== width || samples.height !== height*25) throw Error("Wrong lighting grid");
@@ -192,12 +244,40 @@ export async function floorGlass(gl, link, bitmap) {
   try {
     gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,kind,texture,0);
     if (gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE)
-      throw Error("Cannot shade the floor");
+      throw Error("Cannot shade the deck");
   } finally {
     gl.bindFramebuffer(gl.FRAMEBUFFER,null);
   }
+  gl.uniform1i(gl.getUniformLocation(floor,"planes"),5);
+  gl.activeTexture(gl.TEXTURE5);
+  gl.bindTexture(kind,gl.createTexture());
+  gl.texStorage2D(kind,1,gl.RGBA8UI,256,1);
+  gl.texParameteri(kind,gl.TEXTURE_MIN_FILTER,gl.NEAREST);
+  gl.texParameteri(kind,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
+  function indices(name,slot,w,h,data) {
+    gl.uniform1i(gl.getUniformLocation(floor,name),slot);
+    gl.activeTexture(gl.TEXTURE0+slot);
+    gl.bindTexture(kind,gl.createTexture());
+    gl.texImage2D(kind,0,gl.RGBA16I,w,h,0,gl.RGBA_INTEGER,gl.SHORT,data);
+    gl.texParameteri(kind,gl.TEXTURE_MIN_FILTER,gl.NEAREST);
+    gl.texParameteri(kind,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
+  }
+  const {faces,charts} = wallCharts();
+  indices("faces",6,2*(right-left),height,faces);
+  indices("charts",7,2,charts.length/8,charts);
+  if (gl.getError() !== gl.NO_ERROR) throw Error("Cannot upload the wall charts");
+  const last = new Uint8Array(1024);
+  function changed(facets) {
+    for (let i=0; i<last.length; ++i) if (last[i] !== facets[i]) return true;
+    return false;
+  }
   let x0, y0, h0;
-  function draw({x,y,h}, yaw, layers) {
+  function draw({x,y,h}, yaw, layers, facets) {
+    if (changed(facets)) {
+      gl.activeTexture(gl.TEXTURE5);
+      gl.texSubImage2D(kind,0,0,0,256,1,gl.RGBA_INTEGER,gl.UNSIGNED_BYTE,facets);
+      last.set(facets);
+    }
     if (x !== x0 || y !== y0 || h !== h0) {
       gl.bindFramebuffer(gl.FRAMEBUFFER, field);
       gl.viewport(0,0,width,height);
@@ -216,5 +296,5 @@ export async function floorGlass(gl, link, bitmap) {
     gl.uniform2f(resolution,w,v);
     gl.drawArrays(gl.TRIANGLES,0,3);
   }
-  return { prepare, draw };
+  return { prepare, changed, draw };
 }

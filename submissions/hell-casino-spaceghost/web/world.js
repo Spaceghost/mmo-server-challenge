@@ -918,11 +918,12 @@ export function createWorld(canvas, interact, revue, arena, [doom, iwad]) {
       (litDeck || glass ? 4 : 0) | (pose ? 8 : 0) | (wardrobe && (litDeck || glass) ? wardrobe.mode : 0));
     const memory = doom.HEAPU8.buffer;
     const sky = outside && doom._casino_sky();
-    const flats = outside && doom._casino_floor?.();
+    const flats = outside && doom._casino_facets && doom._casino_floor?.();
     const mask = sky || flats;
     const shore = river?.draw(deckGlass?.canvas, mask && new Uint8Array(memory, mask, 640*400),
       yaw, viewWidth * pixelRatio, {
         sky: !!sky, camera: flats && deckCamera, finishes: flats && doom._casino_finishes(),
+        facets: flats && new Uint8Array(memory, doom._casino_facets(), 1024),
       });
     if (!image || image.data.buffer !== memory) {
       image = new ImageData(
