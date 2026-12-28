@@ -362,6 +362,24 @@ The [receiver test](../../checks/udp-stream.c) changes individual bytes without 
 
 With the server at `be0d0b6`, these 90 ticks crossed loopback in 2,248,540 datagrams. The receivers recovered 126,488,723 STATE records and 1,215,000 TICK_END frames. Every queue matched its byte total, accounting for 1,806,511,951 bytes. The replay advances the simulation clock directly. Elapsed work reached 319 ms at p99 on the shared host, far above a 50 ms real-time tick.
 
+#### Five simulated minutes through 30,000 UDP sockets
+
+I sent a short test followed by 6,000 measured ticks from `b51ada9` on the same route. One player occupied each socket. The driver uses an in-memory clock and generates input locally. After warmup, all output goes through the kernel to two receivers on this machine. Both the server and the receivers used two CPUs each, shared with other work. **This checks delivery at a fixed population. It does not establish a live 20 Hz score.**
+
+| Warmup + measured ticks | Datagrams received | Payload bytes received | STATE records | TICK_ENDs | Wall seconds |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1,200 + 150 | 19,517,833 | 22,556,122,026 | 1,669,187,850 | 4,500,000 | 47.137 |
+| 2,400 + 6,000 | 844,218,441 | 990,815,220,177 | 73,588,012,041 | 180,000,000 | 2,010.838 |
+
+Both times, all 30,000 byte totals agreed and the receivers counted exactly as many STATE records and tick endings as the sender. There were no malformed streams, gaps or incomplete ticks. In the longer run, all 11,997 chasers arrived before each of five jumps. Sending the measured payload averaged **3.942 Gbit/s** in elapsed time. Tick work reached 645.957 ms at p99. Matching the simulated tick rate would have required 27.052 Gbit/s of IPv4 traffic on average and **39.452 Gbit/s** over the busiest 20 ticks.
+
+```sh
+ulimit -Sn 65536
+CROWD=30000 CROWD_NAMES=1 WARM_TICKS=2400 SAMPLE_TICKS=6000 HOTSPOT_SEED=718494030 \
+  CROWD_TICK_TRACE="$PWD/build/udp-30000.csv" \
+  python3 -B research/scaling/forward.py --verify-ticks
+```
+
 #### Earlier queue and flush comparisons
 
 The [earlier loopback test](#reproduction) used the fixed waypoint driver with 28,000 clients, 1,100 warmup ticks and 150 measured ticks. Two CPUs ran the server and two drained UDP. With `FANOUT_GATHER` set to 0, 1, 1, 0 in succession, CPU excluding decode was 192.420, 178.255, 176.670 and 182.594 ms per tick. The two receivers accounted for all 17.62 GB in each run. Sharing rows reduced mean CPU time by 5.4% including kernel delivery. This test runs without a 20 Hz clock.
@@ -511,6 +529,23 @@ env PORT=28332 BIND_ADDRESS=127.0.0.1 HOTSPOT_SEED=718494030 REPLAY_CLOCK=1 \
   CASINO_REFERENCE_MAP="$PWD/terrain.txt" LD_PRELOAD="$PWD/build/stock-nav/replay.so" \
   "${SERVER:-./build/hellcasino}" >"build/$tag.json"
 ```
+
+#### Packing along the crowd
+
+After a jump, the procession to a cashier often runs mostly along one axis. A horizontal line fits into a few long row copies. A vertical line can require many small ones. [b51ada9](https://github.com/Spaceghost/mmo-server-challenge/commit/b51ada9182a3fafaa641b18c4894bee9f8d6d6f5) samples one in four slots in the previous frame and counts pairs sharing each row and each column. It picks the denser axis for this tick. The axis changes the copy order. Both orientations use the original two coordinates for exact distance tests and for the wire.
+
+I used the fixed-load command above on four seeds, once per build in each order, for sixteen five-minute runs. Each pair below compares the previous server at `3771c8e` to `b51ada9`. CPU excludes the input and decode callbacks. Each number averages two runs. Busy is the mean CPU time in the 20 consecutive ticks with the most IPv4 bytes in that run.
+
+| Seed | CPU ms/tick | CPU p99 ms | Busy ms/tick | Peak IPv4 Gbit/s |
+| --- | ---: | ---: | ---: | ---: |
+| 321857849 | 28.591 → 28.939 | 35.025 → 34.514 | 32.901 → 30.396 | 32.054 |
+| 390247388 | 29.827 → 29.967 | 37.794 → 36.541 | 35.927 → 31.099 | 35.137 |
+| 627183023 | 29.085 → 29.059 | 35.010 → 34.660 | 31.931 → 31.478 | 35.175 |
+| 718494030 | 28.683 → 28.754 | 34.669 → 34.523 | 30.344 → 30.686 | 34.141 |
+
+Busy CPU fell **5.7%** on average (32.776 → 30.915 ms), with a regression on the fourth route. CPU p99 fell on all four. Whole-run CPU grew 0.5% (29.046 → 29.180 ms). Wall p99 averaged 132.93 → 135.51 ms on four cores shared with the light bake. This comparison measures the cost of preparing updates in memory. It gives no live capacity score.
+
+Each run accounted for all 168 million TICK_ENDs with zero gaps, incomplete snapshots or decode errors. Each pair matched on position and USE result counts. Packing INFO frames in a different order changed the payload by at most 45,935 bytes and the datagram count by at most 1,096 over five minutes. All four traffic peaks match to three decimals. A separate 4,096-player reconnect test against the exact radius calculation checked 111,487,651 directed pairs. See [the visibility test](../../checks/visibility.c) for the smaller deterministic case that exercises both orientations.
 
 #### Five minutes with names of all lengths
 
