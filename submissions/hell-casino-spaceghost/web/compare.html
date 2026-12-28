@@ -270,7 +270,7 @@
       }
       nav {
         display: grid;
-        grid-template-columns: repeat(12, minmax(75px, 1fr));
+        grid-template-columns: repeat(18, minmax(64px, 1fr));
         gap: 7px;
         overflow: auto;
         padding: 5px 2px;
@@ -526,7 +526,7 @@
       const collection = [
         {
           title: "Grand Saloon",
-          note: "The chandelier, glass screens and carpet sit over the same Doom map. Compare the stained-glass borders and reflections.",
+          note: "Follow the chandelier down to its reflection in the red runner, then look at the herons in the glass.",
           engine: "Doom",
           a: "comparison/grand-saloon-first.webp",
           b: "comparison/grand-saloon-now.webp",
@@ -534,15 +534,23 @@
         },
         {
           title: "The Gratuity",
-          note: "Look closely at the token in flight, the embroidery on the cuff and the host’s salute.",
+          note: "Find the chip as it leaves the gloved hand. The host raises his hat beneath the silk canopy.",
           engine: "Doom",
           a: "comparison/the-gratuity-first.webp",
           b: "comparison/the-gratuity-now.webp",
           preview: "comparison/the-gratuity-preview.webp",
         },
         {
+          title: "The Pilot Glass",
+          note: "Zoom in on the painted paddles, the lead between the panes and the feathers on the white heron.",
+          engine: "Doom",
+          a: "comparison/the-pilot-glass-first.webp",
+          b: "comparison/the-pilot-glass-now.webp",
+          preview: "comparison/the-pilot-glass-preview.webp",
+        },
+        {
           title: "Gilt Stair",
-          note: "Look through the clock arch at the second stairway. The red carpet gives way to jade.",
+          note: "The arch under the clock frames a second flight of steps. The runner changes from red to jade.",
           engine: "Doom",
           a: "comparison/gilt-stair-first.webp",
           b: "comparison/gilt-stair-now.webp",
@@ -550,15 +558,55 @@
         },
         {
           title: "Moon Deck",
-          note: "Look out across the water. The rail lights, reflections and distant paddlewheel resolve independently.",
+          note: "Follow the light from the Belle’s cabin windows down to the broken reflections in the river.",
           engine: "Doom",
           a: "comparison/moon-deck-first.webp",
           b: "comparison/moon-deck-now.webp",
           preview: "comparison/moon-deck-preview.webp",
         },
         {
+          title: "Portrait Gallery",
+          note: "Look for brushwork in the faces, fine gold braid on the coats and highlights on each oval frame.",
+          engine: "JFBuild",
+          a: "comparison/portrait-gallery-first.webp",
+          b: "comparison/portrait-gallery-now.webp",
+          preview: "comparison/portrait-gallery-preview.webp",
+        },
+        {
+          title: "Magnolia Court",
+          note: "Pink blossoms hang over a bed of ferns. The skylight casts a blue sheen over the tile.",
+          engine: "Doom",
+          a: "comparison/magnolia-court-first.webp",
+          b: "comparison/magnolia-court-now.webp",
+          preview: "comparison/magnolia-court-preview.webp",
+        },
+        {
+          title: "Silk Arcade",
+          note: "Look at the light on the brass ribs of the canopy between the folds of red velvet.",
+          engine: "Doom",
+          a: "comparison/silk-arcade-first.webp",
+          b: "comparison/silk-arcade-now.webp",
+          preview: "comparison/silk-arcade-preview.webp",
+        },
+        {
+          title: "The Veranda",
+          note: "Compare the blue gaslight with the warm lamps under the gallery roof.",
+          engine: "JFBuild",
+          a: "comparison/the-veranda-first.webp",
+          b: "comparison/the-veranda-now.webp",
+          preview: "comparison/the-veranda-preview.webp",
+        },
+        {
+          title: "Moonrise",
+          note: "Follow the trail of light from the clouds over the cypress trees to the ripples beyond the rail.",
+          engine: "Doom",
+          a: "comparison/moonrise-first.webp",
+          b: "comparison/moonrise-now.webp",
+          preview: "comparison/moonrise-preview.webp",
+        },
+        {
           title: "Paddlewheel Gallery",
-          note: "Both views use the same JFBuild floor and camera. Look for the dial hands through the steam pipes.",
+          note: "Look at the gauge faces, iron braces and brass rims above the machinery.",
           engine: "JFBuild",
           a: "comparison/paddlewheel-gallery-first.webp",
           b: "comparison/paddlewheel-gallery-now.webp",
@@ -566,7 +614,7 @@
         },
         {
           title: "Crown Keep",
-          note: "Look across the green felt to the sandstone battlements.",
+          note: "Look beyond the felt at the crenellated towers on the river bluff.",
           engine: "Doom",
           a: "comparison/crown-keep-first.webp",
           b: "comparison/crown-keep-now.webp",
@@ -574,7 +622,7 @@
         },
         {
           title: "Signal Yard",
-          note: "Trace the gold lattice above the dealer and the lights along the edge of the red felt.",
+          note: "Compare the lattice above the dealer and the light around the rim of the table.",
           engine: "Doom",
           a: "comparison/signal-yard-first.webp",
           b: "comparison/signal-yard-now.webp",
@@ -582,7 +630,7 @@
         },
         {
           title: "Winter Garden",
-          note: "Compare the foliage and the lantern light around the table.",
+          note: "Look through the branches at the lanterns and the glasshouse beyond the table.",
           engine: "Doom",
           a: "comparison/winter-garden-first.webp",
           b: "comparison/winter-garden-now.webp",
@@ -590,7 +638,7 @@
         },
         {
           title: "Boiler Ring",
-          note: "Compare the steam gauge and the Marshal’s braid at the same moment in a duel.",
+          note: "Compare the firebox grates and the gleam on the Packet Marshal’s uniform.",
           engine: "Doom",
           a: "comparison/boiler-ring-first.webp",
           b: "comparison/boiler-ring-now.webp",
@@ -598,7 +646,7 @@
         },
         {
           title: "Moonwake Ring",
-          note: "The other fighter wears a brass diving suit. Beyond the arch, the Belle is lit from bow to stern.",
+          note: "Look past the brass diving suit to the lights through the arch.",
           engine: "JFBuild",
           a: "comparison/moonwake-ring-first.webp",
           b: "comparison/moonwake-ring-now.webp",
@@ -606,7 +654,7 @@
         },
         {
           title: "Bonded Freight",
-          note: "Look for the brass numbers on the cargo and the reflection of the pendant light on the landing.",
+          note: "Look for the brass numbers on the cargo and the glow of the pendant over the landing.",
           engine: "JFBuild",
           a: "comparison/bonded-freight-first.webp",
           b: "comparison/bonded-freight-now.webp",
@@ -614,7 +662,7 @@
         },
         {
           title: "Dead Letter Quay",
-          note: "Look up into the blue light and follow the reflections across the loading bay.",
+          note: "Compare the blue highlights on the packing cases with the reflections on the loading bay.",
           engine: "JFBuild",
           a: "comparison/dead-letter-quay-first.webp",
           b: "comparison/dead-letter-quay-now.webp",

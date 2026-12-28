@@ -19,10 +19,7 @@ export function clipDoor(matrix, distance, yaw, far, webgpu) {
 // the north end of MAP01 across the seam. A physical 448-unit opening
 // keeps the distant deck out of the windows over the river on either side.
 export function stairExit(x, y, eye, yaw) {
-  if (y < 0) {
-    y += 7488;
-    eye += 40;
-  }
+  if (y < 0) y += 7488;
   const doorY = 3168;
   const dy = doorY - y, c = Math.cos(yaw), s = Math.sin(yaw);
   // Clip the horizontal line of the sill against the camera's side

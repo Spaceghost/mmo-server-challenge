@@ -33,6 +33,26 @@ def door_lamps(ship):
                 yield gate, side, face, gate["x"] + side*80, z
 
 
+def salons():
+    """Centres of the four moonlight salons in MAP01."""
+    for x in (-1184,1120):
+        for z in (-3264,3264):
+            yield x, z
+
+
+def columns():
+    for x, z in salons():
+        for dx in (-240,240):
+            for dz in (-80,80):
+                yield x+dx, z+dz, -1 if dx>0 else 1, -1 if dz>0 else 1
+
+
+def salon_lamps():
+    for x, z in salons():
+        for dx in (-136,136):
+            yield x+dx, 118, z
+
+
 def fixtures(ship):
     for x, z, _, kind, _ in ship.things:
         cell = ship.grid.get((x//BAY, z//BAY))
@@ -41,6 +61,8 @@ def fixtures(ship):
             yield x, h, z, *(MOON if kind == 2028 else GAS)
     # Uprights flanking the rotunda, footlights on stage, and the fireboxes.
     yield 0, 132, 103, 3.2, 2.25, 1.14, 312
+    for light in salon_lamps():
+        yield *light, *GAS
     for light in stage_lamps():
         yield *light, *GAS
     for gate, _, face, x, z in door_lamps(ship):

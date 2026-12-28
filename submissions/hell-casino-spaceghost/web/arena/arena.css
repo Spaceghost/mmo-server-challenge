@@ -5,6 +5,7 @@
 body.in-ring #scene {
   z-index: 0;
 }
+body.in-ring .waterline,
 body.in-ring .lantern-glass {
   z-index: 1;
 }

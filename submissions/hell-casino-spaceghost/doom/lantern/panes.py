@@ -1,6 +1,5 @@
-"""Fit the original indexed triptych to the screens and the curved fanlight."""
+"""Push the lead and the glass relief out from the two screens and fanlight."""
 from functools import cache
-import gzip
 import math
 from pathlib import Path
 import struct
@@ -10,26 +9,23 @@ import tempfile
 import optics
 
 HERE = Path(__file__).resolve().parent
-WIDTH, HEIGHT = 384, 128
+TRANSOM = HERE / "atelier" / "transom.png"
 
 
 @cache
-def triptych():
-    glass = (HERE.parent / "pilot-glass.idx").read_bytes()
-    base = gzip.decompress((HERE.parents[1]/"web"/"doom"/"freedoom-base.gz").read_bytes())
-    _, count, directory = struct.unpack_from("<4sII", base)
-    if len(glass) != WIDTH*HEIGHT:
-        raise ValueError("unexpected transom size")
-    palette = next(offset for offset, _, name in struct.iter_unpack("<II8s", base[directory:directory+16*count])
-                   if name.rstrip(b"\0") == b"PLAYPAL")
-    colors = [base[palette+i*3:palette+i*3+3] for i in glass]
+def triptych(width, height):
+    rgb = subprocess.check_output(["magick", TRANSOM, "-resize", f"{width}x{height}!",
+                                   "-alpha", "off", "-depth", "8", "rgb:-"])
+    if len(rgb) != width*height*3:
+        raise ValueError("Unexpected triptych size")
+    colors = [rgb[i:i+3] for i in range(0,len(rgb),3)]
     with tempfile.TemporaryDirectory() as work:
         src, dst = Path(work)/"picture", Path(work)/"axes"
-        src.write_bytes(struct.pack("<4sII", b"HGP\1", WIDTH, HEIGHT) +
+        src.write_bytes(struct.pack("<4sII", b"HGP\1", width, height) +
                         b"".join(rgb+b"\xff" for rgb in colors))
         subprocess.run([optics.BAKER, src, dst], check=True)
         axes = dst.read_bytes()
-        if len(axes) != 2*WIDTH*HEIGHT:
+        if len(axes) != 2*width*height:
             raise ValueError("incomplete glass tensor")
     # The dark tracery stands proud of the coloured panes.
     relief = [.42*min(1, max(0, (46-max(rgb))/28)) for rgb in colors]
@@ -54,36 +50,41 @@ def ellipse(c, s, width, shear, height):
     return (math.sqrt((xx+yy+spread)/2), math.sqrt((xx+yy-spread)/2), .18), (0, 0, q)
 
 
-def panel(cloud, start, z, opening=None):
-    colors, axes, relief = triptych()
-    pitch = 436/WIDTH if opening else 1
-    for col in range(WIDTH):
+def panel(cloud, start, z, opening=None, *, back=False):
+    # The wall shader resolves the high-frequency colour on each side
+    # of the partition. Geometry carries the raised cames and reflections.
+    # The curved fanlight hangs free, so give it more samples per foot.
+    width, rows = (768,256) if opening else (384,128)
+    colors, axes, relief = triptych(width,rows)
+    pitch = 436/width if opening else 1
+    face = 1 if back else -1
+    for col in range(width):
         x = start+(col+.5)*pitch
         if opening:
             # Parameterise the arch by source column. No rows are lost to
             # nearest-neighbour lookup in the narrow crown of the window.
             lift = opening(x)
             top = 127+49*lift
-            height = (67-14*lift)/HEIGHT
+            height = (67-14*lift)/rows
             slope = opening(x+pitch/2)-opening(x-pitch/2)
         else:
-            top, height, slope = HEIGHT, 1, 0
-        for row in range(HEIGHT):
-            i = row*WIDTH+col
+            top, height, slope = rows, 1, 0
+        for row in range(rows):
+            i = row*width+col
             h = top-(row+.5)*height
-            shear = slope*(49+14*(row+.5)/HEIGHT)
+            shear = slope*(49+14*(row+.5)/rows)
             shape, q = ellipse((axes[2*i]-128)/127, (axes[2*i+1]-128)/127, pitch, shear, height)
             # Transform the bevel gradient with the inverse transpose.
             left = i-1 if col else i
-            right = i+1 if col+1 < WIDTH else i
-            above = i-WIDTH if row else i
-            below = i+WIDTH if row+1 < HEIGHT else i
+            right = i+1 if col+1 < width else i
+            above = i-width if row else i
+            below = i+width if row+1 < rows else i
             du = (relief[right]-relief[left])/2
             dv = (relief[above]-relief[below])/2
             dy = dv/height
             dx = (du-shear*dy)/pitch
             length = math.hypot(dx, dy, 1)
-            normal = (-dx/length, -dy/length, -1/length)
+            normal = (-dx/length, -dy/length, face/length)
             finish = optics.LEAD if relief[i] > .2 else optics.STAIN
-            dye = colors[i] if opening else tuple(1.09*v for v in colors[i])
-            cloud.dot((x, h, z-relief[i]), shape, dye, .99, q, finish, normal)
+            alpha = .99 if opening else .055+.39*relief[i]
+            cloud.dot((x,h,z+face*relief[i]), shape, colors[i], alpha, q, finish, normal)

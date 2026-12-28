@@ -51,6 +51,21 @@ for (const name of ["HCNAV", "HCPLACES", "HCSTAFF", "HCGAMES", "HCBASIN"]) {
 assert.equal(deck.map.name, "MAP01");
 assert(deck.map.subsectors.length > 1);
 assert.equal(deck.sectorAt(deck.spawn.x, deck.spawn.z).tag, 1);
+// Either end of the stair must be climbable in Doom. Check both edges of
+// every tread against the decoded BSP, including both teleport destinations.
+for (const side of [-1, 1]) {
+  for (const x of [-211, 0, 211]) {
+    let last = 0;
+    for (let d = 560; d > -128; d -= 32) {
+      const y = side * (3744 - d);
+      const h = deck.sectorAt(x/deck.units, -y/deck.units).floorHeight;
+      assert.equal(h, Math.max(0, Math.min(40, 8 * Math.floor((288-d)/32))), [x,y].join(","));
+      assert(h === last || h === last + 8);
+      last = h;
+    }
+    assert.equal(last, 40);
+  }
+}
 // The last waypoint must cross the door, even from the outer edge of
 // the preceding waypoint's acceptance circle in protocol coordinates.
 const salon = { x: 5000, y: 5000 };

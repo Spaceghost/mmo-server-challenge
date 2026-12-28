@@ -8,6 +8,8 @@ import {
   WebGLRenderer,
   WebGPURenderer,
 } from "./renderer.js";
+import { pavilions } from "./pavilions.js";
+import { tide, floatHull, modelBoat, modelScale } from "./mooring.js";
 import { clipDoor } from "./clip.js";
 
 async function openBackend(canvas, gpu, lost) {
@@ -55,12 +57,24 @@ export async function landing(canvas, gpu, lost, { capture = false } = {}) {
     144, // Include the full length of the promenade in either direction.
   );
   const sets = new Map();
-  let active, stairs, deck, releaseWalls;
+  let active, stairs, table, deck, releaseWalls;
   let painter;
+  // The table model and the full-size ship share the same GPU buffers.
+  // Only a single scene is active. Retain the ship until its last use.
+  let packet;
+  function release(clouds) {
+    for (const mesh of clouds) {
+      if (mesh === packet) {
+        if ([...sets.values()].some(group => group.includes(mesh))) continue;
+        packet = null;
+      }
+      mesh.dispose();
+    }
+  }
   function dispose() {
     releaseWalls?.();
     deck?.dispose();
-    for (const clouds of sets.values()) for (const cloud of clouds) cloud.dispose();
+    for (const mesh of new Set([...sets.values()].flat())) mesh.dispose();
     sets.clear();
     painter?.dispose();
     renderer.dispose();
@@ -69,9 +83,14 @@ export async function landing(canvas, gpu, lost, { capture = false } = {}) {
     let dirty = true;
     painter = new GaussianSplatRenderer({
       renderer,
-      minPixelRadius: 0.1,
+      // Keep every ellipse that can affect the eight-bit canvas. Extend
+      // opaque Gaussians to the half-step of the alpha channel. Fainter
+      // sources stop sooner at the same threshold in both backends.
+      minPixelRadius: 0,
+      minAlpha: 0.5 / 255,
+      maxStdDev: Math.sqrt(2 * Math.log(510)),
+      clipXY: 1.6,
       fastSort: false,
-      maxStdDev: 3,
       preBlurAmount: 0,
       blurAmount: 0.3,
       onDirty: () => {
@@ -81,8 +100,8 @@ export async function landing(canvas, gpu, lost, { capture = false } = {}) {
     scene.add(painter);
     let priorWidth = 0,
       priorHeight = 0;
-    let oldX, oldY, oldEye, oldYaw, oldHorizon, oldDoor, refineAfter = 0;
-    function draw(x, y, eye, yaw, width, height, pixelRatio, horizon = 0, doorY) {
+    let lastTide, oldX, oldY, oldEye, oldYaw, oldHorizon, oldDoor, refineAfter = 0;
+    function draw(x, y, eye, yaw, width, height, pixelRatio, horizon = 0, doorY, seconds) {
       deck?.update(x, y, yaw);
       if (deck && !deck.ready()) return;
       const still = Math.abs(x - oldX) < 0.1 && Math.abs(y - oldY) < 0.1 &&
@@ -103,6 +122,16 @@ export async function landing(canvas, gpu, lost, { capture = false } = {}) {
         priorWidth = w;
         priorHeight = h;
         dirty = true;
+      }
+      // Let the viewer hold still for supersampling while the hull moves.
+      if (stairs || table) {
+        const beat = tide(seconds, table ? yaw+Math.PI : yaw, capture, software);
+        if (beat !== lastTide) {
+          if (table) modelBoat(sets.get(active)[1], beat);
+          else floatHull(sets.get(active)[2], beat);
+          lastTide = beat;
+          dirty = true;
+        }
       }
       // A recording reads back each pose immediately. Once the browser
       // presents the previous frame, that swap texture can be empty.
@@ -126,7 +155,7 @@ export async function landing(canvas, gpu, lost, { capture = false } = {}) {
       const north = y > 0;
       camera.position.set(
         x / 64,
-        (eye - (stairs && north ? 40 : 0)) / 64,
+        (eye - (stairs ? 40 : 0)) / 64,
         -(y - (stairs ? (north ? 3744 : -3744) : 0)) / 64,
       );
       camera.rotation.set(0, -yaw, 0);
@@ -200,8 +229,9 @@ export async function landing(canvas, gpu, lost, { capture = false } = {}) {
         ]);
         if (active) scene.remove(...sets.get(active));
         painter.clearSplats();
-        stairs = false;
+        stairs = table = false;
         active = place;
+        releaseWalls?.();
         releaseWalls = partition(scene);
         deck = promenade(scene, makeMesh, () => { dirty = true; }, software);
         await deck.prime(pose[0], pose[1]);
@@ -210,41 +240,55 @@ export async function landing(canvas, gpu, lost, { capture = false } = {}) {
         if (deck.ready()) await prime(pose);
         return;
       }
+      const hall = pavilions.get(place);
+      const model = hall?.id <= 3;
       let clouds = sets.get(place);
       if (!clouds) {
-        const files = place === "lantern" ? ["gilt-stair", "moon-deck"] : [place];
-        clouds = files.map(makeMesh);
+        const files = place === "lantern" ? ["gilt-stair", "moon-deck", "belle"] :
+          model ? [place, "belle"] : [place];
+        clouds = files.map(name => name === "belle" ? (packet ??= makeMesh(name)) : makeMesh(name));
         try {
           await Promise.all(clouds.map((mesh) => mesh.initialized));
           if (clouds.some(mesh => !mesh.numSplats || mesh.splats.getNumSh() !== 4))
             throw Error("Incomplete lighting for " + place);
         } catch (error) {
-          for (const mesh of clouds) mesh.dispose();
+          release(clouds);
           throw error;
         }
       }
       sets.delete(place);
       sets.set(place, clouds);
+      const geometry = place === "lantern" || hall ? await import("./bulkheads.js") : null;
+      const district = hall?.wide && (await import("./quays.js")).quays[place];
       if (active) scene.remove(...sets.get(active));
+      releaseWalls?.();
+      releaseWalls = district ? geometry.partition(scene,district)
+        : hall ? geometry.pavilionPlanes(scene, hall) : geometry?.treads(scene);
       painter.clearSplats();
+      if (packet) packet.scale.setScalar(model ? modelScale : 1);
       scene.add(...clouds);
       active = place;
+      table = model;
       stairs = place === "lantern";
+      lastTide = undefined;
       dirty = true;
       try {
         await prime(pose);
       } catch (error) {
         scene.remove(...clouds);
-        for (const mesh of clouds) mesh.dispose();
         sets.delete(place);
+        release(clouds);
+        releaseWalls?.();
+        releaseWalls = null;
         active = null;
         throw error;
       }
       // Keep the three most recently visited places. Only the current set is drawn.
       if (sets.size > 3) {
         const oldest = sets.keys().next().value;
-        for (const mesh of sets.get(oldest)) mesh.dispose();
+        const stale = sets.get(oldest);
         sets.delete(oldest);
+        release(stale);
       }
     }
     return {

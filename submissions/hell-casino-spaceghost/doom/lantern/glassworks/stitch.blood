@@ -179,3 +179,19 @@ priv fn packed_axis(e: Edge) -> u8 {
     let z = byte(7.0+14.0*e.xy/e.trace)
     x*16+z
 }
+
+/// Preserve the full painted colour. A fourth, nonzero byte holds the
+/// short axis of the Gaussian in image space, with y pointing down.
+priv fn transom_splats(data: [u8], w: u64, h: u64) -> Vec<u8> {
+    let out = Vec.with_capacity<u8>(4*w*h)
+    for y in 0..h {
+        for x in 0..w {
+            let i = 4*(y*w+x)
+            out.push(data[i])
+            out.push(data[i+1])
+            out.push(data[i+2])
+            out.push(packed_axis(tensor(data, x, y, w, h)))
+        }
+    }
+    out
+}

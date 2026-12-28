@@ -7,6 +7,9 @@ import subprocess
 
 import optics
 import panes
+import stairwell
+import nightboat
+from stairwell import floor_height
 
 HERE = Path(__file__).resolve().parent
 UNIT = 64.0
@@ -125,7 +128,7 @@ class Cloud:
                 u, v = (i + .5) / nx, (j + .5) / ny
                 pt = tuple(corner[k] + u * across[k] + v * up[k] for k in range(3))
                 self.dot(pt, radii, color(*pt) if callable(color) else color,
-                         alpha, material=material, normal=normal)
+                         alpha(*pt) if callable(alpha) else alpha, material=material, normal=normal)
 
     def foot(self, x, h, z, rx, rz, opacity=.65):
         """Two horizontal Gaussians for the contact and softer ambient shadow."""
@@ -134,23 +137,13 @@ class Cloud:
                      (12, 9, 14), opacity*alpha, material=optics.LIGHT)
 
     def write(self, name):
-        optics.write(name, self)
-
-
-def floor_height(d, north):
-    absolute_y = 3744 - d
-    if absolute_y >= 3648:
-        return 0
-    if absolute_y >= 3456:
-        i = (absolute_y - 3456) // 32
-        return 8 * (i - 5) if north else 8 * (5 - i)
-    return -40 if north else 0
+        return optics.write(name, self)
 
 
 def stair(cloud, north):
     sign = -1 if north else 1
     for d in range(0, 576, 32):
-        y, z = floor_height(d+16, north), sign*d
+        y, z = floor_height(d+16), sign*d
         wood = CEDAR if north else (57, 91, 91)
         def parquet(x, h, s):
             board = math.floor((x + (int(abs(s)/32) % 2)*32) / 64)
@@ -159,14 +152,16 @@ def stair(cloud, north):
             light = .77 + .25*math.exp(-((abs(x)-110)/80)**2)
             light += .18*math.cos((abs(s)-144)*math.tau/192) if north else .16*abs(x)/224
             return shade(wood, grain * light * cloud.rng.uniform(.93, 1.05))
-        cloud.tile((-224, y, z), (448, 0, 0), (0, 0, sign*32), 5, parquet, optics.OAK)
+        # The projected weave supplies the fine detail. Preserve the
+        # cloud's reflected light without hiding the grain underneath.
+        cloud.tile((-224, y, z), (448, 0, 0), (0, 0, sign*32), 5, parquet, optics.OAK, alpha=.047)
         def damask(x, h, s):
             thread = min((x+s)%36, (x-s)%36)
             field, braid = (VELVET, (210, 134, 77)) if north else (JADE, (140, 183, 155))
             if 54 < abs(x) < 59 or thread < 2:
                 return shade(braid, cloud.rng.uniform(.88, 1.05))
             return shade(field, cloud.rng.uniform(.66, 1.12))
-        cloud.tile((-65, y+1.8, z), (130, 0, 0), (0, 0, sign*32), 1.6, damask, optics.KILIM)
+        cloud.tile((-65, y+1.8, z), (130, 0, 0), (0, 0, sign*32), 1.6, damask, optics.KILIM, alpha=.043)
         trim = GILT if north else PEWTER
         metal = optics.GOLD if north else optics.SILVER
         for side in (-1, 1):
@@ -176,33 +171,35 @@ def stair(cloud, north):
             for t in (4,12,20,28):
                 cloud.dot((side*56,y+2.36,z+sign*t), (1.3,.14,1.3), trim)
                 cloud.dot((side*56,y+2.44,z+sign*t), (.66,.13,.66), IRON)
-            # Staggered maple boards with inlaid mahogany seams.
-            for k in range(4):
-                zz = z+sign*k*8
-                cloud.rod((side*72,y+.69,zz), (side*221,y+.69,zz), .31, (44,22,16) if north else IRON)
-                xx = side*(87+((k*37+d)%108))
-                cloud.rod((xx,y+.6,zz),(xx,y+.6,zz+sign*8),.26,IRON)
         for u in (-32,0,32):
             v = z+sign*16
-            cloud.outline([(u+dx,y+2.29,v+dz) for dx,dz in [(0,-14),(15,0),(0,14),(-15,0),(0,-14)]],.39,trim,metal)
-            for i in range(8):
-                a = i*math.pi/4
-                cloud.inlay((u,y+2.4,v),(u+6*math.sin(a),y+2.4,v+6*math.cos(a)),.53,trim,metal)
-            cloud.dot((u,y+2.62,v),(1.61,.12,1.61),IRON)
-            cloud.dot((u,y+2.73,v),(.74,.08,.74),trim,material=metal)
-        for x in (-195, -130, 130, 195):
-            x += (int(d/32) % 2)*15
-            cloud.rod((x, y+.6, z), (x, y+.6, z+sign*32), .65, (65,44,35) if north else IRON)
-        if 96 <= d <= 288:
-            cloud.rod((-222, y, z), (222, y, z), .81, BRASS if north else PEWTER)
-            prev = floor_height(d-16, north)
-            if prev != y:
-                low = min(prev,y)
-                cloud.tile((-224, low, z), (448, 0, 0), (0, abs(prev-y), 0), 2, wood, optics.OAK)
-                for lift in (1,6):
-                    cloud.rod((-221,low+lift,z),(221,low+lift,z),.39,trim)
-                for x in range(-209,220,11):
-                    cloud.dot((x,low+3.5,z),(.62,.62,.45),trim)
+            cloud.outline([(u+dx,y+2.29,v+dz) for dx,dz in [(0,-14),(15,0),(0,14),(-15,0),(0,-14)]],.24,trim,metal)
+            # Pick out the four woven flower tips without covering their silk.
+            for i in range(4):
+                a = i*math.pi/2
+                tx, tz = u + 10*math.sin(a), v + 10*math.cos(a)
+                cloud.dot((tx,y+2.44,tz),(.46,.09,.46),trim,material=metal)
+            cloud.dot((u,y+2.5,v),(1.16,.11,1.16),IRON)
+            cloud.dot((u,y+2.61,v),(.68,.08,.68),trim,material=metal)
+        prev = floor_height(d-16)
+        if y != prev:
+            # A thin metal nosing, velvet runner and dark recessed oak.
+            # All views of the joined stair agree on which tread is higher.
+            facing = (0, 0, sign)
+            lip = z+sign*.36
+            cloud.tile((-224,y,z),(448,0,0),(0,8,0),1.5,shade(wood,.76),optics.OAK,facing,alpha=.14)
+            cloud.tile((-65,y+1.3,lip),(130,0,0),(0,8.9,0),.98,damask,optics.KILIM,facing,alpha=.26)
+            for side in (-1,1):
+                for x in (51,61,65,68):
+                    cloud.rod((side*x,y+1.6,lip),(side*x,prev+2.18,lip),
+                              .44,trim,metal,facing,pitch=2)
+                for lift,r,tint in ((.55,.52,IRON),(1.36,.32,trim),(6.17,.79,IRON),(7.77,.68,trim)):
+                    cloud.rod((side*70,y+lift,lip),(side*223,y+lift,lip),
+                              r,tint,metal,facing,pitch=2.7)
+                for x in range(76,218,12):
+                    cloud.dot((side*x,y+3.9,lip),(.67,.76,.48),trim,material=metal,normal=facing)
+            cloud.tube((-65,prev+1.91,lip),(65,prev+1.91,lip),.69,trim,metal,8)
+            cloud.rod((-66,y+2.14,lip),(66,y+2.14,lip),.54,IRON,optics.IRON,facing)
 
 
 def curve(cloud, pts, r, c, material=None, normal=None, alpha=.98):
@@ -282,23 +279,94 @@ def lamp(cloud, x, h, z, moonlit, *, light=True):
     pendant(cloud, x, h-12, z, 1.7, moonlit)
 
 
+def hurricane(c, x, h, z, cool=False):
+    """Eight facets of seeded glass around a two-part gas mantle."""
+    wick = (176,250,248) if cool else (255,193,84)
+    base = (35,63,72) if cool else (98,48,21)
+    lip = PEWTER if cool else GILT
+    metal = optics.SILVER if cool else optics.GOLD
+    for lift,r,dye in ((-9,3.1,base),(-8,4.1,lip),(-7.2,5,base),(-6.7,4.95,lip),
+                       (6.2,5.3,lip),(7,5.4,base),(7.6,5.9,lip),(11,2.7,base),(12,1.77,lip)):
+        circlet(c,x,h+lift,z,r,r,.28 if dye==lip else .58,dye,metal,count=16)
+    for i in range(8):
+        a = i*math.pi/4
+        u,v = math.cos(a),math.sin(a)
+        def at(r,y):
+            return x+r*u,h+y,z+r*v
+        n = (u,0,v)
+        c.rod(at(4.92,-7),at(5.2,7),.36,base,metal,n,pitch=2)
+        c.rod(at(5.24,-6.81),at(5.47,6.39),.13,lip,metal,n,pitch=1.1)
+        c.rod(at(5.61,7.7),at(1.71,12),.91,base,metal,n)
+        c.rod(at(5.87,7.7),at(1.92,12),.26,lip,metal,n)
+        c.rod(at(4.42,-6.4),at(4.57,6),.55,(248,245,202),optics.LIGHT,alpha=.34)
+        c.dot(at(5.41,5),(.28,.82,.28),lip,material=metal,normal=n)
+    c.dot((x,h,z),(3.2,5.1,3.2),wick,material=optics.LIGHT)
+    c.dot((x,h-1,z),(1.67,4.12,1.67),(255,253,210),material=optics.LIGHT)
+    c.dot((x,h,z),(6.8,8.6,6.8),wick,.19,material=optics.LIGHT)
+    c.dot((x,h,z),(15,19,15),wick,.026,material=optics.LIGHT)
+    pendant(c,x,h-12,z,1.7,cool)
+
+
+def standard(c, x, z, north):
+    """A fluted iron casting, with a ring of acanthus round the capital."""
+    lip = GILT if north else PEWTER
+    core = (71,32,23) if north else (22,55,64)
+    mid = (128,69,32) if north else (68,107,112)
+    metal = optics.GOLD if north else optics.SILVER
+    base = floor_height(abs(z))
+    c.rod((x,base,z),(x,127,z),3.8,core,metal)
+    for j in range(16):
+        u,v = math.cos(j*math.pi/8),math.sin(j*math.pi/8)
+        def at(r,h):
+            return x+r*u,h,z+r*v
+        n = (u,0,v)
+        c.rod(at(4.35,base+2),at(4.35,121),1.04,core if j%2 else mid,metal,n,pitch=5)
+        if j%2 == 0:
+            c.rod(at(5.21,base+13),at(5.21,109),.31,lip,metal,n,pitch=4)
+            c.rod(at(5.22,107),at(7.2,114),.74,mid,metal,n)
+            c.rod(at(5.34,107),at(7.72,114),.21,lip,metal,n)
+            c.rod(at(7.2,114),at(5.8,117),.82,lip,metal,n)
+            c.dot(at(6,105),(.57,1.39,.57),GILT,material=optics.GOLD,normal=n)
+    for y,r in ((base+2,8.4),(base+7,7.1),(base+12,5.7),(109,5.5),
+                (117,7.4),(120,8.5),(125,11.5),(127,12.2)):
+        c.dot((x,y,z),(.72*r,1.38,.72*r),mid,material=metal)
+        circlet(c,x,y,z,r,r,.71,core,metal,count=20)
+        circlet(c,x,y+.86,z,r,r,.32,lip,metal,count=20)
+
+
+def chandelier(c, z, cluster):
+    """Tension rods support a gilded gallery and a double fringe of drops."""
+    c.tube((0,176,z),(0,128,z),1.29,BRASS,optics.GOLD,10)
+    for y,r,dye in ((170,6,GILT),(164,3,BRASS),(158,2,GILT),(131,7,BRASS),(128,6,GILT),
+                    (126,29,BRASS),(127,30,GILT),(124,27,GILT),(122,26,BRASS)):
+        circlet(c,0,y,z,r,r,.69,dye,count=50)
+    for i,(x,h,s) in enumerate(cluster):
+        c.rod((0,162,z),(x,128,s),.47,BRASS,optics.GOLD)
+        c.tube((0,129,z),(x,126,s),.82,BRASS,optics.GOLD,7)
+        hurricane(c,x,h,s)
+        for j in range(5):
+            a = (5*i+j)*math.tau/40
+            u,v = 26*math.sin(a), z+26*math.cos(a)
+            c.rod((u,122,v),(u,125,v),.29,GILT,optics.GOLD)
+            pendant(c,u,120-2.1*math.cos(1.26*j),v,1.34)
+    pendant(c,0,121,z,4.7)
+
+
 def ribs(cloud, z, north):
     metal = GILT if north else PEWTER
     fill = (128, 73, 43) if north else (72, 115, 113)
     for side in (-1, 1):
         x = side * 217
-        cloud.rod((x, -39, z), (x, 137, z), 5.5, fill)
-        for off in (-3.5, 3.5):
-            cloud.rod((x+off, 0, z-3.5), (x+off, 128, z-3.5), 1.25, metal)
-        for h, w in ((-2, 9), (8, 8), (117, 9), (129, 12)):
-            cloud.dot((x, h, z), (w, 2.8, 8), metal)
+        standard(cloud,x,z,north)
         # Carved fan brackets beneath the shallow elliptical ceiling rib.
         for k in (0, 1, 2):
             points = []
             for j in range(12):
                 a = j * math.pi / 22
                 points.append((side*(216-(28+k*13)*math.sin(a)), 124+(17+k*7)*(1-math.cos(a)), z))
-            curve(cloud, points, 1.35, metal)
+            curve(cloud,points,.87,fill)
+            for face in (-1,1):
+                curve(cloud,[(x,h+.58,z+.66*face) for x,h,z in points],.29,metal)
     arch = [(219 * math.cos(i*math.pi/48), 127 + 50*math.sin(i*math.pi/48), z)
             for i in range(49)]
     curve(cloud, arch, 2.5, fill)
@@ -361,10 +429,17 @@ def fanlight(cloud):
     def opening(x):
         return math.sqrt(max(0, 1-(x/218)**2))
     panes.panel(cloud, -218, 0, opening)
-    for lift, spread in ((60, 63), (127, 49)):
-        curve(cloud, [(x, lift+spread*opening(x), 0) for x in range(-218,219,2)], 2, GILT)
-    for x in (-72, 72):
-        cloud.rod((x,60+63*opening(x),0), (x,127+49*opening(x),0), 1.8, BRASS)
+    for lift, spread in ((60,63),(127,49)):
+        for offset,radius,dye in ((0,1.63,IRON),(-1,.42,GILT),(1,.71,BRASS)):
+            for depth in (-1.35,1.35):
+                curve(cloud,[(x,lift+spread*opening(x)+offset,depth)
+                             for x in range(-218,219,2)],radius,dye)
+    for x in (-109,109):
+        lo, hi = 60+63*opening(x), 127+49*opening(x)
+        cloud.tube((x,lo,0),(x,hi,0),1.14,BRASS,optics.GOLD,sides=9)
+        for z in (-1.4,1.4):
+            for dx in (-.4,.68):
+                cloud.rod((x+dx,lo,z),(x+dx,hi,z),.18,GILT,pitch=1.75)
 
 
 def staircase_panel(c, side, z):
@@ -395,15 +470,145 @@ def staircase_panel(c, side, z):
     c.dot(pos(0,59,.9), (1.1,6.25,2.8), GILT, material=optics.GOLD, normal=face)
     c.dot(pos(0,59,1.8), (.52,3.8,1.6), (25,67,62), material=optics.ENAMEL, normal=face)
     # Continuous turned handrail, with two brackets and a dark reveal below.
-    c.rod(pos(-48,32,1),pos(48,32,1),1.75,(55,25,19),optics.WALNUT,face)
-    c.tube(pos(-48,34,7),pos(48,34,7),1.63,BRASS,optics.GOLD,10)
+    c.rod(pos(-48,32,1),pos(48,32,1),1.14,(55,25,19),optics.WALNUT,face)
+    c.tube(pos(-48,34,7),pos(48,34,7),1.64,BRASS,optics.GOLD,15)
     for u in (-29,29):
-        curve(c, [pos(u,24),pos(u,27,5),pos(u,32,7)], 1.02,BRASS,optics.GOLD)
-        c.dot(pos(u,23), (1.5,3.4,2.9), GILT, material=optics.GOLD, normal=face)
+        for r,w,dye in ((3.6,.61,IRON),(3.3,.35,GILT),(2.4,.23,BRASS)):
+            curve(c,[pos(u+r*math.cos(j*math.pi/10),23+r*math.sin(j*math.pi/10),1.65)
+                     for j in range(21)],w,dye,optics.GOLD,face)
+        curve(c,[pos(u,24),pos(u,25,3),pos(u,27,6),pos(u,32,7)],.79,BRASS,optics.GOLD)
+        curve(c,[pos(u,31,6),pos(u,29,4),pos(u,26,1)],.35,GILT,optics.GOLD)
+        c.dot(pos(u,23,2),(.72,1.54,1.54),IRON,material=optics.IRON,normal=face)
+        c.dot(pos(u,23,2.47),(.46,.87,.87),GILT,material=optics.GOLD,normal=face)
+
+
+def coffered_barrel(c,north):
+    """The two galleries share a sprung vault. Lay each shingle tangent
+    to the ellipse, with its thin axis along the inward normal.
+    """
+    sign = -1 if north else 1
+    trim,edge = (BRASS,GILT) if north else (IRON,PEWTER)
+    metal = optics.GOLD if north else optics.SILVER
+    base = (86,46,36) if north else (15,47,64)
+    enamel = (110,42,36) if north else (20,99,106)
+    fields = 10
+    angle = math.pi/fields
+    def pos(u,z,h=0):
+        a = u*angle
+        return (220*math.sin(a),128+51*math.cos(a)-h,sign*z)
+    for i in range(-fields//2,fields//2):
+        for j in range(14):
+            u = i+(j+.5)/14
+            a = u*angle
+            dx,dy = 220*math.cos(a),-51*math.sin(a)
+            length = math.hypot(dx,dy)
+            quat = (0,0,math.sin(.5*math.atan2(dy,dx)))
+            normal = (dy/length,-dx/length,0)
+            for k in range(96):
+                # Alternate the heartwood direction across each bay.
+                rib = min(j,13-j,k%16,15-k%16)
+                grain = .93+.09*math.cos(j+.64*math.sin(.55*k+1.25*u))
+                tint = (trim if rib == 1 else base if rib == 0 else
+                        blend(base,enamel,.22 if (i+k//16)%2 else .64))
+                c.dot(pos(u,k*6+3),(length*angle*.72/14,.17,4.24),
+                      shade(tint,grain),.55 if rib == 1 else .08,quat,metal if rib == 1 else optics.WALNUT,normal)
+        for inset,color,width in ((0,trim,1.55),(-.028,edge,.33),(.028,edge,.33)):
+            h = 1.8 if inset else .95
+            c.rod(pos(i+inset,0,h),pos(i+inset,576,h),width,color,metal,pitch=4)
+        for bay in range(6):
+            mid = bay*96+48
+            # Eight leaves in a brass bezel. Keep each petal on the curve
+            # even where the roof turns down sharply into the cornice.
+            def point(a,r):
+                return pos(i+.5+.25*r*math.cos(a),mid+19*r*math.sin(a),2.34)
+            for r,w,dye in ((1.22,.49,trim),(1.12,.21,edge),(.34,.41,edge)):
+                curve(c,[point(j*math.tau/32,r) for j in range(33)],w,dye,metal)
+            for j in range(8):
+                a = j*math.pi/4
+                peak = point(a,.77 if j%2 else 1.05)
+                curve(c,[point(a,.33),point(a-.21,.64),peak,
+                         point(a+.21,.64),point(a,.33)],.56 if j%2 else .81,
+                      edge if j%2 else trim,metal)
+                c.dot(peak,(.5,.5,.5),CREAM if north else GLASS,material=metal)
+            c.dot(pos(i+.5,mid,2.92),(2.8,.67,2.8),edge,material=metal)
+            c.dot(pos(i+.5,mid,3.6),(1.45,.79,1.45),enamel,material=optics.ENAMEL)
+
+
+def openwork(c,x,z):
+    # A baluster is mortised into the rail in front of each pair of
+    # scrolls. The large vessel remains visible through the ironwork.
+    face = (1 if x<0 else -1,0,0)
+    def at(u,h,relief=0):
+        return (x+face[0]*relief,h,z+u)
+    # Follow the tread line below the open scrolls. The plinth closes
+    # the narrow gap between the flat rail and the descending steps.
+    for d in range(0,96,32):
+        h = floor_height(z+d+16)
+        c.tile(at(d,h), (0,0,32), (0,10-h,0), 2.4, (27,60,69), optics.IRON,face,alpha=.08)
+        c.rod(at(d,h+3,1),at(d+32,h+3,1),.8, PEWTER,optics.SILVER,face)
+        for u in (d+4,d+28):
+            c.rod(at(u,h+2,1),at(u,9,1),.74,IRON,optics.IRON,face)
+        if h < -12:
+            y = (10+h)/2
+            for dh,du in ((9,8),(7,6)):
+                curve(c,[at(d+16+a,y+b,1.8) for a,b in
+                         ((0,dh),(du,0),(0,-dh),(-du,0),(0,dh))],
+                      .45,GILT if dh == 9 else PEWTER,optics.SILVER,face)
+            c.dot(at(d+16,y,2),(.65,2.55,2.55),GLASS,material=optics.ENAMEL,normal=face)
+    for h in (10,36,116):
+        c.tube(at(0,h),at(96,h),1.25,PEWTER,optics.SILVER,8)
+        c.rod(at(0,h-2),at(96,h-2),.62,IRON,optics.IRON,face)
+        c.rod(at(0,h+1.67),at(96,h+1.67),.32,GILT,optics.GOLD,face)
+    for j in range(4):
+        u = 12+24*j
+        for sign in (-1,1):
+            points = []
+            for k in range(21):
+                t = k/20
+                angle,r = 1.15+t*6.8,11.4-10*t
+                du = 4.92+.57*r*math.cos(angle)
+                points.append(at(u+sign*du,22.7+r*math.sin(angle)))
+            curve(c,[at(u,11),at(u+sign*7,15),at(u+sign*10,24),*points],.67,IRON,optics.IRON,face)
+            curve(c,[(a+face[0]*.46,b+.42,d) for a,b,d in points],.28,PEWTER,optics.SILVER,face)
+            c.dot(points[-1],(1.1,.76,.76),GILT,material=optics.GOLD)
+        for offset in (0,12):
+            c.rod(at(u-offset,11),at(u-offset,36),.68,IRON,optics.IRON,face)
+        curve(c,[at(u,29,1),at(u-3,23,1),at(u,17,1),at(u+3,23,1),
+                 at(u,29,1)],.64,PEWTER,optics.SILVER,face)
+        c.dot(at(u,23,1.5),(.91,2.9,1.44),GLASS,material=optics.ENAMEL,normal=face)
+        c.dot(at(u,25,2.4),(.29,.6,.45),CREAM,material=optics.LIGHT)
+
+
+def hanger(c, x, h, z, moonlit):
+    """Cut steel chain with alternating links and a fluted mounting plate."""
+    hue = PEWTER if moonlit else BRASS
+    kind = optics.SILVER if moonlit else optics.GOLD
+    top, bottom = 119, h+12
+    c.tube((x,top,z),(x,132,z),.95,hue,kind,8)
+    for y, radius in ((120,2.4),(123,4),(127,6),(129,8)):
+        c.dot((x,y,z),(radius,.86,radius),hue,material=kind)
+        circlet(c,x,y-.8,z,radius,radius,.36,GILT,kind,count=14)
+    n = max(1,round((top-bottom)/4.2))
+    for k in range(n):
+        t = bottom+(k+.5)*(top-bottom)/n
+        axis = (k%2)*math.pi/2+math.pi/6
+        def link(a):
+            return (x+1.19*math.cos(axis)*math.cos(a),t+2.83*math.sin(a),
+                    z+1.19*math.sin(axis)*math.cos(a))
+        curve(c,[link(j*math.tau/10) for j in range(11)],.29,hue,kind)
+
+
+def stair_cloud(seed):
+    cloud = Cloud(seed, "stairwell")
+    # Lights on both sides of the arch illuminate the common crest.
+    for x,h,z in stairwell.lamps():
+        color = optics.COOL if z > 0 else optics.WARM
+        cloud.lights.append((x,h,z,*color,175))
+    return cloud
 
 
 def warm_landing():
-    c = Cloud(1878)
+    c = stair_cloud(1878)
     stair(c, True)
     # Timber panels, incised brass bands and ruby glass panels lead up to the clock.
     for side in (-1, 1):
@@ -413,174 +618,52 @@ def warm_landing():
             def walnut(x, y, s):
                 grain = .85 + .15*math.sin(s*.22 + 1.6*math.sin(y*.075))
                 return shade(CEDAR, grain * (1.22 if 56 < y < 122 else .8))
-            c.tile((x,-40,z), (0,0,96), (0,207,0), 5, walnut, optics.WALNUT)
+            c.tile((x,-40,z), (0,0,96), (0,207,0), 5, walnut, optics.WALNUT,alpha=.073)
             c.tile((x-side*1.7,46,z+12), (0,0,72), (0,63,0), 2.5,
-                   lambda x,y,s: blend((77,27,35),(164,70,51), .48+.32*math.cos((y-s)*.17)), optics.VELVET)
+                   lambda x,y,s: blend((77,27,35),(164,70,51), .48+.32*math.cos((y-s)*.17)), optics.VELVET,alpha=.085)
             for h in (8, 34, 43, 112, 125, 151):
-                c.rod((x-side*4,h,z), (x-side*4,h,z+96), 1.4, GILT if h in (43,112) else BRASS)
+                c.rod((x-side*4,h,z), (x-side*4,h,z+96), .74, GILT if h in (43,112) else BRASS)
+                c.rod((x-side*4.5,h+.77,z), (x-side*4.5,h+.77,z+96), .25, BRASS)
             for dz in (11, 85):
-                c.rod((x-side*3, 43, z+dz), (x-side*3, 112, z+dz), 1.6, BRASS)
+                c.rod((x-side*3, 43, z+dz), (x-side*3, 112, z+dz), .76, BRASS)
             staircase_panel(c, side, z+48)
-            lamp(c, x-side*12, 90, z+48, False)
+    for x,h,z in stairwell.side_lamps():
+        if z < 0:
+            hanger(c,x,h,z,False)
+            hurricane(c,x,h,z)
     for z in range(0, -577, -96):
         ribs(c, z, True)
-    def coffer(x, y, z):
-        coff = math.floor(x/45) + math.floor(z/40)
-        return shade((113, 80, 57) if coff%2 else (139, 102, 67), .82+.14*math.cos(x*.18))
-    c.tile((-225,179,-576), (450,0,0), (0,0,576), 10, coffer)
-    for z in (-144, -336, -528):
-        c.rod((0, 176, z), (0, 139, z), 1.5, BRASS)
-        for j in range(8):
-            a = math.tau*j/8
-            x, s = 30*math.sin(a), z+30*math.cos(a)
-            c.rod((0,136,z), (x,126,s), 1.8, BRASS)
-            lamp(c, x, 135, s, False)
+    coffered_barrel(c,True)
+    for z, cluster in stairwell.chandeliers():
+        chandelier(c,z,cluster)
     fanlight(c)
     clock(c)
     c.write("gilt-stair")
 
 
-def panorama(c, rgb, width, height, radius, arc, center_z, horizon, pitch, yaw=0):
-    """Merge sky samples along an edge, never across a high-contrast edge."""
-    angle_step = math.radians(arc) / width
-    def sample(i, j, w, h, color):
-        a = math.remainder(yaw + (i+w/2-width/2)*angle_step, math.tau)
-        c.dot((radius*math.sin(a), horizon + (height*.54-j-h/2)*pitch,
-               center_z + radius*math.cos(a)),
-              (radius*angle_step*.72*w, pitch*.72*h, .55), color,
-              quat=(0, -math.sin(a/2), 0), material=optics.LIGHT)
-
-    def contrast(a, b):
-        return max(abs(u-v) for u,v in zip(a,b))
-
-    for j in range(0, height, 2):
-        for i in range(0, width, 2):
-            if j+1 == height or i+1 == width:
-                for y in range(j,min(height,j+2)):
-                    for x in range(i,min(width,i+2)):
-                        k = 3*(y*width+x)
-                        sample(x,y,1,1,rgb[k:k+3])
-                continue
-            offsets = [3*((j+dy)*width+i+dx) for dy in (0,1) for dx in (0,1)]
-            pixels = [rgb[o:o+3] for o in offsets]
-            if all(max(channel)-min(channel) <= 8 for channel in zip(*pixels)):
-                sample(i,j,2,2,[sum(channel)/4 for channel in zip(*pixels)])
-                continue
-            # A railing can be smooth along a row and sharp across rows.
-            # Pair in the smoother direction and preserve the other axis.
-            a,b,c0,d = pixels
-            across = contrast(a,b)+contrast(c0,d) <= contrast(a,c0)+contrast(b,d)
-            dx,dy = (1,0) if across else (0,1)
-            for n,m in ([(0,1),(2,3)] if across else [(0,2),(1,3)]):
-                x,y = i+n%2,j+n//2
-                if contrast(pixels[n],pixels[m]) <= 8:
-                    sample(x,y,1+dx,1+dy,blend(pixels[n],pixels[m],.5))
-                else:
-                    sample(x,y,1,1,pixels[n])
-                    sample(x+dx,y+dy,1,1,pixels[m])
-
-
-def river_banks(c, rgb, width, height, radius, pitch):
-    """Continue the river on both sides of the open ironwork.
-
-    The forward 178 degrees contain the moon and the packet. Turn the
-    shoreline away from the boat, using the treeline at either end of the
-    source panorama for the distant bank and placing ripples in front.
-    """
-    for side in (-1, 1):
-        for i in range(344):
-            t = (i+.5)/344
-            a = side*math.radians(89+78*t)
-            rotation = (0,-math.sin(a/2),0)
-            x, z = radius*math.sin(a), 150+radius*math.cos(a)
-            # Turn the backdrop along the outside of the last timber
-            # bay. The old arc continued behind the arch and put river
-            # water between the camera and the deck beyond z = -576.
-            if z < -556:
-                z = -556
-                rotation = (0, 1, 0)
-            # Keep the other wheelhouse and a second moon out of the side bays.
-            u = round((220 if side < 0 else 155)*t)
-            if side > 0:
-                u = width-1-u
-            for j in range(0, height, 3):
-                v = j + round(t*7*math.sin(a*16)*math.sin(j*math.pi/height))
-                k = 3*(v*width+u)
-                h = 69.5 + (height*.54-j-1.5)*pitch
-                c.dot((x,h,z), (3.3,2.22*pitch,.75), shade(rgb[k:k+3],1-.38*t),
-                      quat=rotation, material=optics.LIGHT)
-            if i%4 == 0:
-                sky = shade(rgb[3*u:3*u+3],1-.38*t)
-                for row in range(13):
-                    h = 69.5+height*.54*pitch+row*32
-                    c.dot((x,h,z),(8 if z == -556 else 13,26,1.4),blend(sky,(20,28,47),row/13),
-                          quat=rotation,material=optics.LIGHT)
-    # Reflected light falls on separate ripples along each line of sight.
-    # Fade these into the distant water in the panorama so its reflections
-    # continue towards the railing, even when looking along the beam.
-    for x in range(-1032,1033,14):
-        for z in range(-524,1185,7):
-            if abs(x) < 228 and z < 588:
-                continue
-            distance = math.hypot(x, z-150)
-            if distance >= radius or (z < -100 and abs(x) < 248):
-                continue
-            a = math.atan2(x,z-150)
-            weight = max(0, min(1, (radius-distance)/385))
-            weight *= weight*(3-2*weight)
-            if abs(a) < math.radians(89):
-                u = int((a/math.radians(178)+.5)*width)
-            else:
-                t = min(1,(abs(math.degrees(a))-89)/78)
-                u = int(220*t) if x < 0 else width-1-int(155*t)
-            wave = math.sin(z*.37+math.sin(x*.03))+c.rng.uniform(-1,1)
-            u = min(width-1,max(0,u+round(wave*3)))
-            j = min(height-1, round(height*(.675+.27*weight)+wave*5))
-            k = 3*(j*width+u)
-            highlight = shade(rgb[k:k+3],1+wave*.22)
-            deep = blend((15,38,54),(56,125,136),.31+.15*wave)
-            c.dot((x,-27,z),(11,.43,5.6),blend(highlight,deep,.61*weight),
-                  .97*weight,material=optics.WATER)
-            if c.rng.random() < .135:
-                c.dot((x,-26+c.rng.uniform(-.7,.7),z),
-                      (c.rng.uniform(4,21),.32,1.12),shade(highlight,1.32),
-                      .58*weight,material=optics.LIGHT)
-
-
 def moon_landing():
-    c = Cloud(1891)
+    c = stair_cloud(1891)
     stair(c, False)
+    coffered_barrel(c,False)
     # The open ironwork lets a passenger see the approaching packet through the windows.
     for z in range(0, 577, 96):
-        ribs(c, z, False)
+        if z:  # A single frame supports the glass at the common crest.
+            ribs(c, z, False)
         for side in (-1, 1):
             x = side*220
             if z == 576:
                 continue
-            for h in (11, 36, 116):
-                c.tube((x,h,z), (x,h,z+96), 1.59, PEWTER, optics.SILVER)
-            for i in range(6):
-                center = z + i*16+8
-                curve(c, [(x,22+11*math.sin(j*math.tau/16),center+7*math.cos(j*math.tau/16))
-                          for j in range(17)], 1.05, GLASS)
-            if z % 192 == 0:
-                lamp(c, side*211, 70, z+47, True)
-    # Curved cyclorama far off the deck. The iron rail, mist and ripples have independent depth.
-    width, height, radius = 1280, 533, 1040
-    pitch = 684 / height
-    rgb = subprocess.check_output(["magick", str(HERE/"river.webp"), "-depth", "8", "rgb:-"])
-    assert len(rgb) == width*height*3
-    panorama(c, rgb, width, height, radius, 178, 150, 69.5, pitch)
-    river_banks(c,rgb,width,height,radius,pitch)
-    for i in range(0, width, 3):
-        a = (i+.5-width/2) * math.radians(178) / width
-        top = rgb[3*i:3*i+3]
-        for row in range(31):
-            h = 68+height*.54*pitch+row*32
-            c.dot((radius*math.sin(a),h,150+radius*math.cos(a)), (13,26,1.4),
-                  blend(top, (20,28,47), min(1, row/19)), quat=(0,-math.sin(a/2),0),
-                  material=optics.LIGHT)
+            openwork(c,x,z)
+    for x,h,z in stairwell.side_lamps():
+        if z > 0:
+            hanger(c,x,h,z,True)
+            hurricane(c,x,h,z,True)
     c.write("moon-deck")
+    # One rigid hull in the depth sort, free to rock independently of the pier.
+    ship = Cloud(1903, "packet")
+    nightboat.packet(ship)
+    dc, harmonics = ship.write("belle")
+    nightboat.reflection(ship, dc, harmonics)
 
 
 if __name__ == "__main__":

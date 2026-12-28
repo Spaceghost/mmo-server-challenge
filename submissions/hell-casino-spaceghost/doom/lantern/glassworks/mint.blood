@@ -1,0 +1,45 @@
+/// A small piece of the foreground moves with the eye. Integrate the
+/// derivatives of a Gaussian over the very same relief as the engraved
+/// steamer. X points right, Y up and Z out of the face, towards the eye.
+namespace glassworks
+
+priv fn striking(data: [u8], side: u64, x: u64, y: u64) -> Direction {
+    let g = [0.05449f32,0.24420,0.40262,0.24420,0.05449]
+    let dx = 0.0f32
+    let dy = 0.0f32
+    for j in 0..5 {
+        for i in 0..5 {
+            let k = (y+j-2)*side + x+i-2
+            let weight = g[i]*g[j]*data[2*k].to_f32()
+            dx += (i.to_f32()-2.0)*weight
+            dy += (j.to_f32()-2.0)*weight
+        }
+    }
+    // The coin is slightly crowned and tilted away from the thumb.
+    let a = (x.to_f32()+0.5)/side.to_f32()-0.5
+    let b = (y.to_f32()+0.5)/side.to_f32()-0.5
+    unit(Direction { x: 0.56*a-0.12-0.009*dx, y: 0.20-0.61*b+0.009*dy, z: 1.0 })
+}
+
+priv fn mint_metal(data: [u8], side: u64) -> Vec<u8> {
+    let out = Vec.with_capacity<u8>(3*side*side)
+    for y in 0..side {
+        for x in 0..side {
+            let mask = data[2*(y*side+x)+1]
+            if mask == 0 || x < 2 || y < 2 || x+2 >= side || y+2 >= side {
+                out.push(128)
+                out.push(128)
+                out.push(0)
+            } else {
+                let n = striking(data,side,x,y)
+                let brass = materials.eval_recipe(.BrassBrushed,x.to_f32()/320.0,y.to_f32()/320.0,1878)
+                // Store two normal components and the masked reflectance.
+                // The bitmap is opaque so dark edges keep their precision.
+                out.push(byte(128.0+127.0*n.x))
+                out.push(byte(128.0+127.0*n.y))
+                out.push(byte(mask.to_f32()*(1.0-0.63*brass.roughness)))
+            }
+        }
+    }
+    out
+}

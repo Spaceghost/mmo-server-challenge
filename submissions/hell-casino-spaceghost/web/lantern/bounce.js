@@ -49,10 +49,9 @@ export function ambient({ samples, radius }, x, h, y, out) {
 // Both landings occupy one coordinate frame in the stairwell model.
 function room(fields, key, y, h) {
   if (key === "lantern") {
-    const north = y > 0;
-    key = north ? "gilt-stair" : "moon-deck";
-    y -= north ? 3744 : -3744;
-    if (north) h -= 40;
+    key = "stairwell";
+    y -= y > 0 ? 3744 : -3744;
+    h -= 40;
   }
   return [fields?.get(key), y, h];
 }
@@ -82,6 +81,26 @@ const cube = new Float32Array(18);
 function luminance(i) {
   return .2126*cube[i] + .7152*cube[i+1] + .0722*cube[i+2];
 }
+// The opposing Retina faces give the direction of the strongest returning
+// light. Rotate it into the glove's axes. The reflecting normal bisects
+// this direction and the ray back to the eye, along local +Z.
+export function coinLight(fields, key, x, y, h, yaw) {
+  const [field, z, height] = room(fields,key,y,h);
+  if (!field) return;
+  ambient(field,x,height-13,z,cube);
+  const east = luminance(0)-luminance(3), north = luminance(15)-luminance(12);
+  const a = Math.cos(yaw), b = Math.sin(yaw);
+  const right = a*east-b*north, up = luminance(6)-luminance(9);
+  const back = -b*east-a*north;
+  const length = Math.hypot(right,up,back);
+  if (length<.003 || back<-.999*length) return;
+  const view = back+length;
+  const gain = Math.min(1,4*length)*Math.min(1,view/length);
+  const scale = 1024/Math.hypot(right,up,view);
+  return [Math.round(right*scale), Math.round(up*scale),
+    Math.round(view*scale), Math.round(gain*255)];
+}
+
 export function shadowAxis(field, x, y, h, height) {
   if (!field || !(height > 0)) return;
   ambient(field, x, h + height*.5, y, cube);
@@ -95,7 +114,7 @@ export function shadowAxis(field, x, y, h, height) {
 }
 
 // Transform the feet into local probe coordinates, including the 40-unit
-// change in floor height at the north landing.
+// rise at either landing.
 export function deckShadow(camera, q, floor) {
   const [field, z, h] = room(camera.lights, camera.key,
     q.y - (camera.origin?.y ?? 0), floor);

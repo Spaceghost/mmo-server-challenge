@@ -22,47 +22,7 @@ priv fn rgb(mut src: std.bytes.Reader) -> color.Rgb fails { std.Malformed } {
     color.Rgb.new(c.x, c.y, c.z)
 }
 
-priv fn bake(data: [u8]) -> Vec<u8> fails { std.Malformed } {
-    let src = std.bytes.Reader.new(data)
-    let .Some(magic) = src.u32_le() else { fail std.Malformed { at: src.pos() } }
-    if magic == 0x01464348 {
-        let .Some(side) = src.u32_le() else { fail std.Malformed { at: src.pos() } }
-        if src.remaining()!=0 || (side!=512 && side!=1024) { fail std.Malformed { at: src.pos() } }
-        return surface_splats(side.to_u64())
-    }
-    if magic == 0x01475248 {
-        if src.remaining() != 2*2172*724*3 { fail std.Malformed { at: src.pos() } }
-        return river_splats(data[4..], 2048, 724, 124)
-    }
-    if magic == 0x02344748 || magic == 0x02384748 || magic == 0x01344c48 || magic == 0x01504748 {
-        let .Some(w) = src.u32_le() else { fail std.Malformed { at: src.pos() } }
-        let .Some(h) = src.u32_le() else { fail std.Malformed { at: src.pos() } }
-        // The tallest full-length paintings have 807 source rows. Keep
-        // the original face and braid detail for the 8x Doom cutouts.
-        if w == 0 || h == 0 || w > 512 || h > 864 || src.remaining() != w.to_u64()*h.to_u64()*4 {
-            fail std.Malformed { at: src.pos() }
-        }
-        if magic == 0x01504748 { return pane_axes(data[12..], w.to_u64(), h.to_u64()) }
-        if magic == 0x01344c48 { return livery(data[12..]) }
-        if magic == 0x02384748 {
-            if w > 184 || h > 136 { fail std.Malformed { at: src.pos() } }
-            return sample_cloth(data[12..], w.to_u64(), h.to_u64(), 8)
-        }
-        return embroider(data[12..], w.to_u64(), h.to_u64())
-    }
-    let .Some(count) = src.u32_le() else { fail std.Malformed { at: src.pos() } }
-    let .Some(points) = src.u32_le() else { fail std.Malformed { at: src.pos() } }
-    let radius = number(mut src)?
-    if magic != 0x02344348 || count > 512 || points == 0 || points > 512 || radius <= 0.0 {
-        fail std.Malformed { at: src.pos() }
-    }
-    let probes = Vec.with_capacity<Direction>(points.to_u64())
-    let fill = Vec.with_capacity<color.Rgb>(points.to_u64()*6)
-    for _ in 0..points.to_u64() {
-        probes.push(triple(mut src)?)
-        for _ in 0..6 { fill.push(rgb(mut src)?) }
-    }
-    let panels = Vec.with_capacity<Panel>(256)
+priv fn lamps_from(mut src: std.bytes.Reader, mut panels: Vec<Panel>, count: u32) -> Vec<Lamp> fails { std.Malformed } {
     let lamps = Vec.with_capacity<Lamp>(count.to_u64())
     for _ in 0..count.to_u64() {
         let pos = triple(mut src)?
@@ -84,6 +44,68 @@ priv fn bake(data: [u8]) -> Vec<u8> fails { std.Malformed } {
         }
         lamps.push(Lamp { pos, tint, reach, first, end: panels.len() })
     }
+    lamps
+}
+
+priv fn bake(data: [u8]) -> Vec<u8> fails { std.Malformed } {
+    let src = std.bytes.Reader.new(data)
+    let .Some(magic) = src.u32_le() else { fail std.Malformed { at: src.pos() } }
+    if magic == 0x014d4748 {
+        if src.remaining() != 320*320*2 { fail std.Malformed { at: src.pos() } }
+        return mint_metal(data[4..],320)
+    }
+    if magic == 0x01464348 {
+        let .Some(side) = src.u32_le() else { fail std.Malformed { at: src.pos() } }
+        if src.remaining()!=0 || (side!=512 && side!=1024) { fail std.Malformed { at: src.pos() } }
+        return surface_splats(side.to_u64())
+    }
+    if magic == 0x02525748 {
+        return packet_light(mut src,2304,768)?
+    }
+    if magic == 0x01544748 {
+        if src.remaining() != 2172*724*4 { fail std.Malformed { at: src.pos() } }
+        return transom_splats(data[4..], 2172, 724)
+    }
+    if magic == 0x01475248 {
+        if src.remaining() != 2*2172*724*3 { fail std.Malformed { at: src.pos() } }
+        return river_splats(data[4..], 2048, 724, 124)
+    }
+    if magic == 0x02344748 || magic == 0x02384748 || magic == 0x01344c48 || magic == 0x01504748 {
+        let .Some(w) = src.u32_le() else { fail std.Malformed { at: src.pos() } }
+        let .Some(h) = src.u32_le() else { fail std.Malformed { at: src.pos() } }
+        // The tallest full-length paintings have 807 source rows. Keep
+        // the original face and braid detail for the 8x Doom cutouts.
+        let limit = if magic == 0x01504748 { 768 } else { 512 }
+        if w == 0 || h == 0 || w > limit || h > 864 || src.remaining() != w.to_u64()*h.to_u64()*4 {
+            fail std.Malformed { at: src.pos() }
+        }
+        if magic == 0x01504748 { return pane_axes(data[12..], w.to_u64(), h.to_u64()) }
+        if magic == 0x01344c48 { return livery(data[12..]) }
+        if magic == 0x02384748 {
+            if w > 184 || h > 136 { fail std.Malformed { at: src.pos() } }
+            return sample_cloth(data[12..], w.to_u64(), h.to_u64(), 8)
+        }
+        return embroider(data[12..], w.to_u64(), h.to_u64())
+    }
+    let .Some(count) = src.u32_le() else { fail std.Malformed { at: src.pos() } }
+    if count > 512 { fail std.Malformed { at: src.pos() } }
+    let panels = Vec.with_capacity<Panel>(256)
+    if magic == 0x014d4348 {
+        let lights = lamps_from(mut src, mut panels, count)?
+        return floor_shadows(mut src, lights, panels)?
+    }
+    let .Some(points) = src.u32_le() else { fail std.Malformed { at: src.pos() } }
+    let radius = number(mut src)?
+    if magic != 0x02344348 || points == 0 || points > 512 || radius <= 0.0 {
+        fail std.Malformed { at: src.pos() }
+    }
+    let probes = Vec.with_capacity<Direction>(points.to_u64())
+    let fill = Vec.with_capacity<color.Rgb>(points.to_u64()*6)
+    for _ in 0..points.to_u64() {
+        probes.push(triple(mut src)?)
+        for _ in 0..6 { fill.push(rgb(mut src)?) }
+    }
+    let lamps = lamps_from(mut src, mut panels, count)?
     if src.remaining() == 0 || src.remaining() % 28 != 0 { fail std.Malformed { at: src.pos() } }
     let n = src.remaining()/28
     let out = Vec.with_capacity<u8>(n*75)

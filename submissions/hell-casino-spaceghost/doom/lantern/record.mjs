@@ -16,7 +16,8 @@ if (!Number.isInteger(frames) || frames <= 0 || !Number.isInteger(width) ||
 // The two far ends of MAP01 meet at the crest of the stairs.
 const shots = [
   ["promenade", 3.3, [-30, -245, 0.18], [35, -114, -0.14]],
-  ["promenade", 2.6, [117, 206, -0.02], [59, 327, 0.12], "tip"],
+  ["promenade", 2.6, [-24, 178, 0.23], [35, 350, 0.34], "tip"],
+  ["promenade", 2.8, [115, 113, .45], [207, 182, .73]],
   ["crown-keep", 2.8, [-99, -175, 0.35], [-36, -142, 0.11]],
   ["promenade", 2.5, [434, -2308, 1.31], [460, -2418, 1.82], "build"],
   ["boiler-ring", 2.1, [0, -82, 0]],
@@ -27,8 +28,9 @@ const shots = [
   ["moonwake-ring", 2.4, [0, -82, 0], null, "build"],
   ["lantern", 3.7, [14, 3446, -0.05], [-3, 3870, 0.15]],
   ["lantern", 2.8, [0, -3530, 0.58], [20, -3380, -0.18]],
-  ["promenade", 2.5, [2112, 1314, -1.24], [2008, 1303, -1.58], "build"],
-  ["promenade", 2.5, [-39, 1504, -.12], [23, 1664, .09]],
+  ["promenade", 3.0, [-1910, -1322, -2.71], [-1965, -1464, -2.34], "build"],
+  ["promenade", 2.5, [1655, 1334, -2.12], [1562, 1396, -2.47]],
+  ["promenade", 2.5, [-85, 712, .16], [39, 877, -.08]],
   ["promenade", 3.0, [1680, 3028, -1.01], [1592, 3180, -1.39], "build"],
   ["promenade", 3.2, [1740, 3130, 1.1], [1864, 3088, 1.55]],
 ];
@@ -62,7 +64,7 @@ try {
           { resources },
           { deck, mapBytes },
           { landing },
-          { waterline },
+          { pavilionCamera, stairCamera, waterline },
           { groundActors },
           { lightActors, loadLights },
           { installDie, loadGratuity },
@@ -165,7 +167,7 @@ try {
           const xx = Math.round(x + (room?.x ?? 0)),
             yy = Math.round(y + (room?.y ?? 0));
           const eye = doom._casino_pose(xx, yy, 90 - (yaw * 180) / Math.PI);
-          return { pose: [x, y, arena ? 41 : eye, yaw, width, height, 1], xx, yy, eye, yaw };
+          return { pose: [x, y, arena && !arena.wide ? 41 : eye, yaw, width, height, 1], xx, yy, eye, yaw };
         }
         window.place = async ([name, , first, , feature]) => {
           mode = feature;
@@ -223,7 +225,7 @@ try {
           }
           const { pose, eye, yaw } = camera(location);
           const hand = doom._casino_hand();
-          const outside = key === "promenade";
+          const outside = key === "promenade" || arena?.wide;
           const off = doom._casino_frame(6 | (hand ? 8 : 0) | (arena ? 0 : wardrobe.mode) |
             (outside ? 2048 | 4096 : 0));
           const heap = doom.HEAPU8.buffer;
@@ -232,9 +234,14 @@ try {
           const maskPtr = sky || planes;
           const pixels = new Uint32Array(heap, off, bg.length);
           const spans = maskPtr && new Uint8Array(heap, maskPtr, bg.length);
+          const aboard = key === "lantern";
+          if (aboard || (room && !arena)) pose.push(0,undefined,now/1000);
+          const venue = pavilionCamera(key,pose[0],pose[1],pose[2]);
+          const layered = spans || aboard || (venue && !venue.hall.wide);
           const surfaceView = {
-            sky: !!sky,
-            camera: {x:pose[0], y:pose[1], h:eye}, seconds: now/1000,
+            sky: !!sky || aboard || !!venue?.hall?.vista,
+            camera: aboard ? stairCamera(pose[0],pose[1],eye) : venue || {x:pose[0],y:pose[1],h:eye},
+            seconds: now/1000,
             facets: planes && new Uint8Array(heap, doom._casino_facets(), 1024),
             finishes: planes ? doom._casino_finishes() : 0,
           };
@@ -242,8 +249,8 @@ try {
           // simulation still and draw both layers in the same event turn.
           for (let i=0; ; ++i) {
             view.draw(...pose);
-            if (spans) surfaces.draw(canvas,spans,yaw,width,surfaceView);
-            if (view.stats().complete && (!spans || surfaces.ready()) && glassDrawn()) break;
+            if (layered) surfaces.draw(canvas,spans,yaw,width,surfaceView);
+            if (view.stats().complete && (!layered || surfaces.ready()) && glassDrawn()) break;
             if (i >= 240) throw Error("Missing scenery in " + key);
             await new Promise(done => setTimeout(done,65));
           }
@@ -256,13 +263,14 @@ try {
           plate.putImageData(base, 0, 0);
           video.imageSmoothingEnabled = false;
           video.drawImage(plate.canvas, 0, 0, width, height);
-          if (spans) video.drawImage(canvas.previousElementSibling,0,0,width,height);
+          if (layered) video.drawImage(canvas.previousElementSibling,0,0,width,height);
           video.drawImage(canvas, 0, 0, width, height);
           if (duel) {
             paint(duel, now, true, false, null, lights.get(key), width);
             video.drawImage(ink, 0, 0, width, height);
           } else if (!arena) {
-            const cast = wardrobe.draw(clothes, lights, key, room, yaw, width);
+            const cast = wardrobe.draw(clothes, lights, key, room, yaw, width,
+              {x:pose[0],y:pose[1],h:eye});
             plate.putImageData(front, 0, 0);
             groundActors(cast || plate, mask,
               { x: xx, y: yy, h: eye, yaw, horizon: 0, lights, key, origin: room, clothes }, layer, deck);

@@ -294,17 +294,18 @@ def palace():
         wing(1504, 2880, 1920, 3264, veranda)
         wing(-448, 2688, 448, 3456, cabin.alter(wall="CEMENT6", height=224))
         wing(-256, 3328, 256, 3584, stair)
+        # The two ends meet at the same 40-unit crest. A passenger
+        # returning from either salon can climb every eight-unit tread.
         for i in range(6):
-            h = i * 8 if north else (5 - i) * 8
-            wing(-224, 3456 + 32 * i, 224, 3488 + 32 * i, stair.alter(step=h))
+            wing(-224, 3456 + 32 * i, 224, 3488 + 32 * i, stair.alter(step=i * 8))
         wing(
             -224,
             3648,
             224,
             3744,
-            stair.alter(tag=452 if north else 451, step=40 if north else 0),
+            stair.alter(tag=452 if north else 451, step=40),
         )
-        wing(-224, 3744, 224, 3872, stair.alter(step=40 if north else 0, light=184))
+        wing(-224, 3744, 224, 3872, stair.alter(step=40, light=184))
         p.thing(0, sign * 3680, 14, 270 if north else 90)
         p.thing(-160, sign * 3552, 34)
         p.thing(160, sign * 3552, 34)

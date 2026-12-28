@@ -97,7 +97,7 @@ function syncReel() {
   });
 }
 function rows() {
-  return [...pages[page].querySelectorAll("button:enabled,input:enabled")];
+  return [...pages[page].querySelectorAll("button:enabled,input:enabled,a[href]")];
 }
 function select(control, focus = true) {
   if (!control) return;
@@ -223,7 +223,7 @@ $("menuOptions").onclick = () => {
 };
 $("menuGuide").onclick = () => {
   clack("choose");
-  openPage("guide");
+  openPage("guide", pages.guide.querySelector(".menuBack"));
 };
 $("watchDemo").onclick = () => {
   clack("choose");
@@ -261,7 +261,7 @@ title.addEventListener("pointermove", (e) => {
   resetIdle();
   if (e.pointerType !== "mouse" || page === "demo") return;
   const item = e.target.closest(".menuItem");
-  if (item) select(item.matches("button") ? item : item.querySelector("input"));
+  if (item) select(item.matches("button,a") ? item : item.querySelector("input"));
 });
 // Resuming playback after a network stall is not user activity. Leave
 // a running countdown alone, including when the tour loops.

@@ -141,7 +141,7 @@ try {
       return { samples, radius: 128 };
     }
     const sample = k => shadowAxis(lamp(k), 0, 0, 0, 50);
-    const eye = { lights: new Map([["gilt-stair", lamp(1)]]), key: "lantern" };
+    const eye = { lights: new Map([["stairwell", lamp(1)]]), key: "lantern" };
     const stairs = deckShadow(eye, { x: 0, y: 3742 }, 40);
     const original = footprint(320,280,160,200,8);
     const along = footprint(320,280,160,200,8,40,0);
@@ -281,6 +281,48 @@ try {
   assert.equal(result.hidden, 0, "Splats showing through the wall");
   assert(result.open > 25000, "The wall blocked the open half of the deck");
   assert(result.changed > 100 + result.unstable, "Missing degree-four contribution");
+  const ferry = await page.evaluate(async gpu => {
+    const { landing } = await import("/lantern/paint.js");
+    const canvas = document.createElement("canvas");
+    const view = await landing(canvas, gpu, () => { throw Error("Lost graphics context"); },
+      { capture: true });
+    const pose = [0,-3392,81,0,640,400,1];
+    const ctx = new OffscreenCanvas(640,400).getContext("2d", {willReadFrequently:true});
+    async function frame(t) {
+      for (let i=0; i<5; ++i) {
+        view.draw(...pose,0,undefined,t);
+        await new Promise(done => setTimeout(done,55));
+      }
+      view.draw(...pose,0,undefined,t);
+      ctx.clearRect(0,0,640,400);
+      ctx.drawImage(canvas,0,0);
+      return ctx.getImageData(0,0,640,400).data;
+    }
+    try {
+      await view.select("lantern", pose);
+      const start = await frame(null);
+      const moving = await frame(3);
+      const still = await frame(null);
+      let changed=0, pier=0, reset=0;
+      for (let i=0; i<start.length; i+=4) {
+        // Smoke rises to the top of the frame. The posts at either edge
+        // and the woven floor below the packet should stay perfectly still.
+        const x = (i/4)%640, row = Math.floor(i/(640*4));
+        for (let c=0; c<4; ++c) {
+          if (Math.abs(start[i+c]-moving[i+c])>8) {
+            if (x<48 || x>=592 || row>266) ++pier;
+            else ++changed;
+          }
+          if (Math.abs(start[i+c]-still[i+c])>8) ++reset;
+        }
+      }
+      return {changed,pier,reset};
+    } finally { view.dispose(); }
+  }, backend === "webgpu");
+  console.log("Packet motion at anchor",ferry);
+  assert(ferry.changed>5000, "The packet stayed fixed to the landing");
+  assert.equal(ferry.pier, 0, "The mooring moved the gallery");
+  assert.equal(ferry.reset, 0, "Reduced motion did not restore the original hull");
 } finally {
   await browser.close();
 }

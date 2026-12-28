@@ -114,7 +114,7 @@ try {
     }, backend, { timeout: 45000 });
     assert(requests.some(u => u.endsWith("/deck/0_0.spz")));
     await checkBackingSize(".deck-glass");
-    assert(!requests.some(u => u.endsWith("/deck/0_-4.spz")), "unseen aft deck was loaded on boarding");
+    assert(!requests.some(u => /\/deck\/0_-[4-6]\.spz$/.test(u)), "unseen aft deck was loaded on boarding");
     if (pictures) {
       await mkdir(pictures, { recursive: true });
       await page.screenshot({ path: pictures + "/boarding.jpg", quality: 95 });
@@ -126,8 +126,12 @@ try {
     assert.equal(await scene.getAttribute("data-deck-splats"), backend);
   }
   assert(
-    !requests.some((u) => /\/(gilt-stair|moon-deck)\.spz$/.test(u)),
-    "boarding loaded the two distant stair models",
+    !requests.some(u => /\/(gilt-stair|moon-deck|belle|crown-keep|signal-yard|winter-garden)\.spz$/.test(u)),
+    "idle boarding fetched a stair, the passing boat or a table pavilion",
+  );
+  assert(
+    !requests.some(u => /\/(castle|semaphore|orangery)\.webp$/.test(u)),
+    "idle boarding fetched the table scenery",
   );
   const separate = await page.evaluate(async () => (await import("/lobby.js")).separate);
   const initial = await page.evaluate(() => window.landingPose);
@@ -187,7 +191,7 @@ try {
   assert.equal(await scene.getAttribute("data-deck-splats"), north || !hasSplats ? null : backend);
   if (hasSplats) {
     assert.equal(await page.locator(".lantern-glass").getAttribute("data-degree"), "4");
-    for (const file of ["gilt-stair.spz", "moon-deck.spz"])
+    for (const file of ["gilt-stair.spz", "moon-deck.spz", "belle.spz"])
       assert(
         requests.some((u) => u.endsWith(file)),
         file,
@@ -204,7 +208,11 @@ try {
       const ctx = new OffscreenCanvas(32,20).getContext("2d");
       ctx.drawImage(deck, 0,0,32,20);
       const data = ctx.getImageData(14,9,4,2).data;
-      return data.filter((v,i) => i%4 === 3 && v > 150).length >= 5;
+      // A step can move the horizon through the middle samples. Integrate
+      // coverage over the window so its opaque sign and gauzy floor both count.
+      let coverage = 0;
+      for (let i=3; i<data.length; i+=4) coverage += data[i];
+      return coverage >= 8*150;
     }, wheelhouse, { timeout: 45000 });
   }
   async function witness(isNorth) {
@@ -222,15 +230,22 @@ try {
       throw Error("Missed " + name + " at " + JSON.stringify(pose), { cause });
     }
     await checkBackingSize(".lantern-glass");
-    // Read the painted canvas, independently of the renderer label. The runner
-    // underfoot is red damask on the gilt stair and jade on the moon deck.
+    // Check actual pixels from both layers. The 3D splats trace the rails
+    // and the hem. The woven field directly beneath them lives on waterline.
     const color = await page.waitForFunction(
       (warm) => {
         const canvas = document.querySelector(".lantern-glass");
-        if (!canvas || canvas.hidden) return false;
+        const ground = document.querySelector(".waterline");
+        if (!canvas || canvas.hidden || !ground || ground.hidden) return false;
         const meter = new OffscreenCanvas(32, 20);
         const ctx = meter.getContext("2d");
         ctx.drawImage(canvas, 0, 0, 32, 20);
+        // The glass must cover part of the vault even where its more
+        // transparent stitches let the wool of the carpet show through.
+        const vault = ctx.getImageData(4, 1, 24, 5).data;
+        if (vault.filter((v,i) => i%4 === 3 && v > 180).length < 12) return false;
+        ctx.globalCompositeOperation = "destination-over";
+        ctx.drawImage(ground, 0, 0, 32, 20);
         // Damask and gilt alternate underfoot. Sample across the runner so a
         // single glint on a stair nosing cannot stand in for the carpet color.
         const rgba = ctx.getImageData(12, 14, 8, 5).data;
@@ -247,7 +262,7 @@ try {
         return count >= 6 && count > opposite && rgb.map(sum => Math.round(sum/count));
       },
       isNorth,
-      { polling: 150, timeout: 20000 },
+      { polling: "raf", timeout: 20000 },
     );
     console.log(name, "rendered RGB", await color.jsonValue());
     await backing(!north);

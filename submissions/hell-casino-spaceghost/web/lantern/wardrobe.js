@@ -1,3 +1,4 @@
+import { tableClip } from "./pavilions.js";
 import { dyeCache } from "./dye.js";
 import { fabricLight } from "./bounce.js";
 
@@ -63,7 +64,7 @@ export async function loadWardrobe() {
     return dye(sheet, (frame%5)*384, Math.floor(frame/5)*640, 384, 640, levels);
   }
 
-  function actor(rows, i, fields, key, origin, yaw) {
+  function actor(rows, i, fields, key, origin, yaw, clip) {
     const pose = rows[i], first = rows[i+1], last = rows[i+2];
     const east = rows[i+7]/unit - (origin?.x || 0);
     const north = rows[i+8]/unit - (origin?.y || 0);
@@ -80,11 +81,25 @@ export async function loadWardrobe() {
     // Doom's floor and ceiling limits are piecewise constant in screen
     // columns. One path per sprite preserves even single-column railings.
     ctx.beginPath();
+    const pavilion = clip && !coin && Math.abs(east) <= origin.width && north >= -264 && north <= 228;
     for (let x = first; x <= last;) {
       const band = rows[clips+x], a = x++;
       while (x <= last && rows[clips+x] === band) ++x;
       const y = band & 65535, end = band >>> 16;
-      if (end > y) ctx.rect(a, y, x-a, end-y);
+      if (!pavilion) {
+        if (end > y) ctx.rect(a, y, x-a, end-y);
+      } else if (end > y) {
+        // Keep the original ceiling. Follow the low rail at display
+        // resolution without cutting the dealer off at the old sector.
+        ctx.moveTo(a,y);
+        ctx.lineTo(x,y);
+        for (let u=x-1; u>=a; --u) {
+          const edge = Math.max(y,clip(u,320/yScale,end));
+          ctx.lineTo(u+1,edge);
+          ctx.lineTo(u,edge);
+        }
+        ctx.closePath();
+      }
     }
     ctx.clip();
     ctx.translate(left, top);
@@ -129,7 +144,7 @@ export async function loadWardrobe() {
     return { owners, visible, rows, n, actors };
   }
 
-  function draw(clothes, fields, key, origin, yaw, pixels) {
+  function draw(clothes, fields, key, origin, yaw, pixels, eye) {
     if (!clothes || !clothes.visible.includes(1)) { hide(); return null; }
     const { rows, n, visible } = clothes;
     const w = Math.min(4096, Math.max(640, Math.ceil(pixels/16)*16));
@@ -140,8 +155,9 @@ export async function loadWardrobe() {
     const ratio = w/width;
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
     ctx.clearRect(0,0,width,height);
+    const clip = origin?.width && eye ? tableClip(origin,eye,yaw) : null;
     for (let j = 0; j < n; ++j) {
-      if (visible[j+1]) actor(rows, j*stride, fields, key, origin, yaw);
+      if (visible[j+1]) actor(rows, j*stride, fields, key, origin, yaw, clip);
     }
     if (canvas.hidden) canvas.hidden = false;
     return ctx;

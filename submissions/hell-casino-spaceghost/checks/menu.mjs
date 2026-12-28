@@ -111,7 +111,19 @@ try {
   await p.keyboard.press("ArrowDown");
   await p.keyboard.press("Enter");
   await p.locator("#titleGuide").waitFor();
+  await p.keyboard.press("ArrowUp");
+  assert.equal(await focus(p), "compareShip");
   await photo(p, "help");
+  const nextTab = p.waitForEvent("popup");
+  await p.keyboard.press("Enter");
+  const gallery = await nextTab;
+  await gallery.waitForURL(new URL("compare.html", url).href);
+  await gallery.locator('input[type="range"]').waitFor({ state: "attached" });
+  assert(await gallery.evaluate(() => window.opener === null));
+  await gallery.close();
+  await p.bringToFront();
+  await p.keyboard.press("ArrowDown");
+  assert(await p.locator("#titleGuide .menuBack").evaluate(el => el === document.activeElement));
   await p.keyboard.press("Escape");
   await p.keyboard.press("ArrowDown");
   await p.keyboard.press("Enter");
@@ -217,6 +229,19 @@ try {
   await m.locator("#menuOptions").tap();
   assert(await quality.isChecked(), "4K selection should survive a reload");
   await m.locator("#optionsMenu .menuBack").tap();
+  await m.locator("#menuGuide").tap();
+  for (const [width, height] of [[390, 844], [667, 320], [320, 568]]) {
+    await m.setViewportSize({width, height});
+    const links = await m.locator("#titleGuide .menuItem").evaluateAll(items =>
+      items.map(el => {
+        const r = el.getBoundingClientRect();
+        return r.left >= 0 && r.top >= 0 && r.bottom <= innerHeight && r.right <= innerWidth;
+      }),
+    );
+    assert.deepEqual(links, [true,true], "Help actions must fit on a phone");
+  }
+  await m.setViewportSize({width: 390, height: 844});
+  await m.locator("#titleGuide .menuBack").tap();
   assert.equal(media.length, 0);
   const bounds = await m.locator("#mainList button").evaluateAll((bs) =>
     bs.map((b) => {

@@ -1,6 +1,6 @@
 /// Area lights on the packet use the same opaque surfaces as the Retina
 /// trace. Intersect a light cone with a finite panel in its own two axes.
-/// This is an offline operation. The browser only sees the resulting SH.
+/// This is an offline operation. The browser gets SH and the floor maps.
 namespace glassworks
 
 @derive(Copy)
@@ -58,4 +58,33 @@ priv fn visibility(p: Direction, lamp: Lamp, panels: [Panel]) -> f32 {
         if covered >= 1.0 { return 0.0 }
     }
     1.0-covered
+}
+
+/// A polished floor has a glint too narrow for degree four. Retain the
+/// visible fraction of each fixture so its position can be reflected at
+/// run time. The footprint covers a square of side twice the light range.
+priv fn floor_shadows(mut src: std.bytes.Reader, lights: [Lamp], panels: [Panel]) -> Vec<u8> fails { std.Malformed } {
+    if lights.len() == 0 || src.remaining() != lights.len()*4096 {
+        fail std.Malformed { at: src.pos() }
+    }
+    let out = Vec.with_capacity<u8>(src.remaining())
+    for lamp in lights {
+        let step = lamp.reach/32.0
+        for j in 0..64 {
+            let z = lamp.pos.z - (j.to_f32()-31.5)*step
+            for i in 0..64 {
+                let .Some(level) = src.u8() else { fail std.Malformed { at: src.pos() } }
+                let y = level.to_f32()-128.0+0.32
+                let x = lamp.pos.x + (i.to_f32()-31.5)*step
+                let dx = x-lamp.pos.x
+                let dz = z-lamp.pos.z
+                if y >= lamp.pos.y || dx*dx+dz*dz >= lamp.reach*lamp.reach {
+                    out.push(0)
+                } else {
+                    out.push(byte(255.0*visibility(Direction { x, y, z }, lamp, panels)))
+                }
+            }
+        }
+    }
+    out
 }

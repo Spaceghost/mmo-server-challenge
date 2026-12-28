@@ -1026,6 +1026,22 @@ canvas.gratuity {
   margin-top: 9px;
   color: #f2b16d;
 }
+#titleScreen #compareShip {
+  align-self: start;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+#titleScreen #compareShip span[aria-hidden] {
+  font-family: sans-serif;
+}
+@media (max-height: 500px) {
+  #titleScreen[data-page="guide"] #packetTitle {
+    display: none;
+  }
+  #titleGuide .menuBack {
+    margin-top: 0;
+  }
+}
 #titleScreen[data-page="demo"] #attractReel {
   object-fit: contain;
   object-position: center;

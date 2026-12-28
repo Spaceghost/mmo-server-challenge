@@ -3,14 +3,14 @@ from functools import cache
 
 
 @cache
-def _scene(rings):
+def _scene(rings, packet):
     from probes import scene
-    return scene(rings)
+    return scene(rings, packet=packet)
 
 
 @cache
 def _opaque(field):
-    batches, eyes = _scene(field in ("boiler-ring", "moonwake-ring"))
+    batches, eyes = _scene(field in ("boiler-ring", "moonwake-ring"), field == "packet")
     origin, _ = eyes[field]
     panels = []
     for material, faces in batches.items():

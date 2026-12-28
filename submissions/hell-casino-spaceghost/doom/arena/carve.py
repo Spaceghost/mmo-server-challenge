@@ -5,53 +5,28 @@ import subprocess
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lantern"))
 import optics
+import footlights
 from carve import (Cloud, shade, BRASS, GILT, CREAM, IRON, PEWTER, GLASS, HERE,
-                   blend, circlet, curve, lamp, medallion, panorama, pendant)
+                   blend, circlet, curve, lamp, medallion, pendant)
 
 
 def river(c):
-    """The Moonwake ring sits outside. Continue the packet's own river
-    around it, with a darker, uninhabited shoreline on the return side."""
-    width, height, radius = 1280, 533, 800
-    pitch = 860 / height
-    rgb = subprocess.check_output(["magick", str(HERE/"river.webp"), "-depth", "8", "rgb:-"])
+    """Individual reflected flecks remain in 3D below the rail. The
+    moving moon path and distant shore use the ship's cylindrical field."""
+    width, height = 4096, 724
+    path = optics.OUT/"waterline.webp"
+    if not path.exists():
+        path = HERE.parents[1]/"web/lantern/waterline.webp"
+    rgb = subprocess.check_output(["magick", path, "-alpha", "off", "-depth", "8", "rgb:-"])
     assert len(rgb) == width*height*3
-    # Keep an opponent's silhouette distinct against the bright windows.
-    lut = bytes(round(x*.69) for x in range(256))
-    water = rgb.translate(lut)
-    panorama(c,water,width,height,radius,180,0,56,pitch)
-    for i in range(492):
-        t = (i+.5)/492
-        # The front bank covers -π/2 to π/2. Continue from +X through
-        # the stern at -Z to -X without doubling the starboard quarter.
-        a = t*math.pi
-        x,z = radius*math.cos(a), -radius*math.sin(a)
-        u = int(width*(.11+.03*math.sin(t*61))*math.sin(math.pi*t))
-        mix = min(1, max(0, (t-.4)*5))
-        angle = math.remainder(a+math.pi/2,math.tau)
-        rot = (0,-math.sin(angle/2),0)
-        for j in range(0,height,3):
-            v = j + round(5*math.sin(37*t)*math.sin(math.pi*t)*math.sin(math.pi*j/height))
-            left = 3*(v*width+u)
-            right = 3*((v+1)*width-1-u)
-            color = blend(water[right:right+3],water[left:left+3],mix)
-            c.dot((x,56+(height*.54-j-1.5)*pitch,z),(3.93,2.24*pitch,.7),color,
-                  quat=rot,material=optics.LIGHT)
-    # Continue the dark sky when looking up through the ribs.
-    for i in range(336):
-        a = (i-168)*math.tau/336
-        u = min(width-1,max(0,round((.5+a/math.pi)*width)))
-        for j in range(20):
-            h = 56+height*.54*pitch+j*32
-            rgb = blend(water[3*u:3*u+3], (12,16,28), min(1, j/12))
-            c.dot((radius*math.sin(a),h,radius*math.cos(a)),(11,24,1),rgb,
-                  quat=(0,-math.sin(a/2),0),material=optics.LIGHT)
-    # Reflections move relative to the opposite bank and the near rail.
+    water = rgb.translate(bytes(round(x*.69) for x in range(256)))
     for i in range(3900):
         a = c.rng.uniform(-math.pi,math.pi)
         r = c.rng.uniform(239,680)
-        u = min(width-1,max(0,round((.5+a/math.pi)*width)))
-        v = round(height*(.71+.21*(680-r)/441))
+        # Match the 800-unit cylinder seen from the middle of the ring.
+        # Its water is 19 units below the deck, the eye 41 units above.
+        u = math.floor((a-math.pi/20)*width/math.tau) % width
+        v = math.floor(484+(60/r-41/800)*width/math.tau)
         k = (v*width+u)*3
         col = blend(water[k:k+3], (36,93,115),c.rng.uniform(.1,.5))
         c.dot((r*math.sin(a),-19+c.rng.uniform(-1,1),r*math.cos(a)),
@@ -139,15 +114,114 @@ def dial(c, x, h, z, r, face, moon):
             c.dot((x+r*i/15, h+r*j/15, z+face*.45), (r/21, r/21, .16),
                   shade((41, 72, 93) if moon else CREAM, d),
                   material=optics.ENAMEL, normal=edge)
-    for i in range(-12, 13):
-        a = i*math.pi/15
-        dye = GLASS if moon else (172, 31, 24) if i > 6 else IRON
-        c.rod(point(a, .84, .94), point(a, .58 if i%3 == 0 else .7, .94),
-              .21 if i%3 == 0 else .117, dye, normal=edge)
+    # Radial grooves under a cast rim. A close dodge brings the bezel
+    # within a few steps of the eye, so the raised lips need a finer pitch.
+    for radius, d, line, dye in ((1.033,1.07,.09,IRON),(1.008,1.19,.095,rim),
+                                  (.966,1.2,.077,BRASS),(.858,.96,.095,rim),
+                                  (.45,.81,.062,BRASS),(.43,.81,.059,rim)):
+        curve(c,[point(math.pi*i/72,radius,d) for i in range(145)],line,dye,normal=edge)
+    for i in range(120):
+        a = math.pi*i/60
+        c.rod(point(a,.89,1),point(a,.946,1),.086,rim if i%5==0 else BRASS,normal=edge)
+    ink = CREAM if moon else (69,36,23)
+    # Roman lettering follows the turn of the dial. Counter-rotate the
+    # back face's columns so the clock reads correctly from both spawns.
+    labels = ("XII","I","II","III","IV","V","VI","VII","VIII","IX","X","XI")
+    for i,label in enumerate(labels):
+        if not moon and 4<i<8:
+            continue
+        a = -face*math.pi*i/6
+        def numeral(u,v):
+            dx,dy = -face*u*.42,v*.49+5.24
+            return (x+math.cos(a)*dx+math.sin(a)*dy, h+math.cos(a)*dy-math.sin(a)*dx,
+                    z+face*1.08)
+        for j,ch in enumerate(label):
+            mid = (j-(len(label)-1)/2)*1.48
+            if ch=="I":
+                c.rod(numeral(mid,-1),numeral(mid,1),.071,ink,normal=edge,pitch=.36)
+            else:
+                for sign in (-1,1):
+                    stop = 0 if ch=="V" else -sign*.54
+                    c.rod(numeral(mid+sign*.54,1),numeral(mid+stop,-1),.069,ink,
+                          normal=edge,pitch=.36)
+        for sign in (-1,1):
+            wide = (len(label)-1)*.74+.51
+            c.rod(numeral(-wide,sign),numeral(wide,sign),.052,ink,normal=edge,pitch=.38)
+    for k in range(6):
+        t = k*math.pi/3+.19
+        u,v,w = point(t,1.033,1.24)
+        c.dot((u,v,w),(.33,.33,.09),IRON,normal=edge)
+        c.dot((u,v,w+.09*face),(.27,.27,.081),rim,normal=edge)
+        c.rod((u-.21,v-.11,w+.22*face),(u+.21,v+.11,w+.22*face),.057,IRON,normal=edge)
+    for a in range(60):
+        t = a*math.pi/30
+        c.dot(point(t,.368,.88),(.089,.089,.054),ink,normal=edge)
+    for i in (range(-30,30) if moon else range(-21,22)):
+        a = i*math.pi/30
+        dye = GLASS if moon else (172, 31, 24) if i > 13 else IRON
+        c.rod(point(a, .84, .94), point(a, .715 if i%5 == 0 else .782, .94),
+              .117 if i%5 == 0 else .078, dye, normal=edge,pitch=.31)
     angle = x*.013 + z*.003
-    c.rod(point(angle, -.32, 1.16), point(angle, .72, 1.16), .24,
-          CREAM if moon else (155, 26, 24), normal=edge)
-    c.dot(point(0, 0, 1.24), (.7, .7, .3), rim, normal=edge)
+    c.rod(point(angle, -.24, 1.34), point(angle, .78, 1.34), .153,
+          CREAM if moon else (155, 26, 24), normal=edge,pitch=.69)
+    c.dot(point(0, 0, 1.39), (.57,.57,.21), IRON, normal=edge)
+    c.dot(point(0, 0, 1.49), (.39,.39,.13), rim, normal=edge)
+
+
+def fretwork(c, x, face, moon):
+    """Wire inlay across the fluted side and two rows of slotted screws.
+    The marks sit within the relief of the existing cover."""
+    normal = (face,0,0)
+    def point(u,h,d=.7):
+        return x+face*(12+d), h, u
+    rim = PEWTER if moon else GILT
+    inset = (18,46,60) if moon else (51,26,18)
+    for sign in (-1,1):
+        for u in (10.9,12.6,14):
+            for shift,width,dye in ((-.21,.16,inset),(0,.096,rim),(.28,.08,BRASS)):
+                c.rod(point(sign*(u+shift),3,.35),point(sign*(u+shift),62,.35),
+                      width,dye,normal=normal,pitch=1.9)
+        # Two parallel ogees follow the ends of the vertical ribs.
+        for lo, hi in ((10,1),(51,-1)):
+            for edge in (0,.41):
+                for i in range(24):
+                    def end(j):
+                        return point(sign*.45*j,lo+hi*(edge+5.34*(j/24)**1.56))
+                    c.rod(end(i),end(i+1),.10,rim,normal=normal)
+        for u in range(1,11,3):
+            c.rod(point(sign*(u+.61),19,.56),point(sign*(u+.61),43,.56),
+                  .11,inset,normal=normal,pitch=1.24)
+    for h in (5,56):
+        for u in (-10,-5,0,5,10):
+            c.rod(point(u-.38,h-.13),point(u+.38,h+.34),.081,inset,normal=normal)
+            for j in range(18):
+                a = math.tau*j/18
+                c.dot(point(u+.86*math.cos(a),h+.86*math.sin(a),.43),(.11,.105,.105),
+                      rim if j < 9 else BRASS,normal=normal)
+    for h in (29,54):
+        # Narrow light slots set into the embossed band.
+        for j in range(-22,23):
+            u = .635*j
+            c.rod(point(u,h-.4,.64),point(u,h+.4,.64),.12,inset,normal=normal)
+        for dh in (-.94,.94):
+            c.rod(point(-14,h+dh),point(14,h+dh),.11,rim,normal=normal,pitch=1.5)
+    # A mariner's star stands proud of the darker flutes. Facets alternate
+    # platinum and enamel, each with a different normal.
+    def star(a,r,d):
+        return point(r*math.sin(a),38+r*math.cos(a),d)
+    for r,dye,thickness in ((5.68,inset,.32),(5.51,BRASS,.15),(5.21,rim,.09)):
+        curve(c,[star(math.tau*i/76,r,.79) for i in range(77)],thickness,dye,normal=normal)
+    for i in range(8):
+        a = math.pi*i/4
+        length = 3.1 if i%2 else 4.65
+        for sign in (-1,1):
+            base = star(a+sign*math.pi/8,1.64,.85)
+            n = (face*.89,sign*.45*math.sin(a),-sign*.45*math.cos(a))
+            for j in range(10):
+                start = blend(base,star(a,.33,1.),j/9)
+                c.rod(start,star(a,length,.9),.139,BRASS if sign==1 else rim,
+                      optics.GOLD,n,pitch=.75)
+    c.dot(star(0,0,1.2),(.22,.63,.63),rim,normal=normal)
 
 
 def cover(c, x, moon, metal, light):
@@ -161,6 +235,30 @@ def cover(c, x, moon, metal, light):
                lambda xx,h,z: shade(metal,.68+.17*math.cos(z*1.07)+.21*h/64),
                optics.IRON, (face, 0, 0))
         dial(c, x, 41, face*15, 8.42, face, moon)
+        def line(x1,h1,x2,h2,width,dye,d=.74):
+            p = face*(15+d)
+            c.rod((x+x1,h1,p),(x+x2,h2,p),width,dye,normal=(0,0,face),pitch=1.1)
+        for sign in (-1,1):
+            for u in (8.91,9.62,10.25,11.7):
+                line(sign*u,3,sign*u,62,.115,IRON)
+                line(sign*(u-.21),3,sign*(u-.21),62,.078,rim,.84)
+            for h in (10,24,26,28,30,51,53,55,57,61):
+                line(0,h,sign*11,h,.072,IRON)
+                line(0,h+.17,sign*11,h+.17,.082,rim)
+            for j in range(24):
+                for h in (29,54):
+                    u = sign*j*.42
+                    line(u,h-.65,u+.23,h+.65,.082,BRASS,1)
+            for h in (13,16,19,22):
+                line(0,h-.64,sign*7.1,h-.64,.11,IRON,.97)
+                line(0,h+.63,sign*7.1,h+.63,.087,rim,.97)
+                for j in range(10):
+                    u = sign*(j+.5)*.65
+                    line(u,h-.43,u,h+.43,.081,IRON,1.14)
+        for u in range(-8,9,4):
+            for h in (5,25,53,61):
+                line(u-.3,h-.17,u+.3,h+.17,.08,IRON,1.02)
+        fretwork(c,x,face,moon)
         # Fluted escutcheon on the narrow face. Keep the silhouette of
         # the native obstacle while the two highlights turn independently.
         side = (face,0,0)
@@ -350,7 +448,27 @@ def proscenium(c, z, moon, metal, light):
             else:
                 c.dot(point(x,119+h,0), (.43,.43,.17), shade(enamel,1.2-.53*r/19),
                       material=optics.ENAMEL, normal=normal)
-    if not moon:
+    if moon:
+        # Trace the two intersecting circular arcs at the edge of the
+        # crescent. Their hairlines cover the steps in the ivory fill.
+        for x0,y0,r in ((0,0,16.9),(6.6,4.2,15)):
+            for i in range(280):
+                a = i*math.tau/280
+                x = x0+r*math.cos(a)
+                y = y0+r*math.sin(a)
+                if math.hypot(x,y)<=16.91 and math.hypot(x-6.6,y-4.2)>=14.99:
+                    c.dot(point(x,119+y,2.38),(.32,.32,.19),CREAM,material=optics.LIGHT)
+        for u,v,s in ((6,7,3.5),(10,0,1.7),(-2,11,1),(-4,3,1.55),
+                      (5,-5,.84),(1,6,.68),(11,-7,.65)):
+            for i in range(8):
+                a = math.pi*i/4
+                r = s*(.5 if i%2 else 1)
+                c.rod(point(u,119+v,.62),point(u+r*math.sin(a),119+v+r*math.cos(a),.62),
+                      .14 if i%2 else .23,CREAM,optics.LIGHT,normal,pitch=.86)
+        for k in range(60):
+            t = k*math.pi/30
+            c.dot(circle(t,18,.51),(.19,.19,.13),GILT,normal=normal)
+    else:
         for i in range(12):
             a = i*math.tau/12
             tracing([circle(a-.24,4.5,2),circle(a,17.8,2),circle(a+.24,4.5,2)], .51, GILT)
@@ -358,6 +476,33 @@ def proscenium(c, z, moon, metal, light):
         for r, color in ((5.2,GILT),(4,BRASS),(2.8,CREAM)):
             tracing([circle(math.tau*i/32,r,2) for i in range(33)], .73, color)
         c.dot(point(0,119,2), (1.9,1.9,.51), light, material=optics.LIGHT)
+
+
+def rail(c, a, b, moon):
+    """Pierced balustrade below the original handrail."""
+    length = math.dist(a,b)
+    x,z = a
+    dx,dz = (b[0]-x)/length,(b[1]-z)/length
+    def at(s,h,d=0):
+        return x+s*dx+d*dz, h, z+s*dz-d*dx
+    tint = PEWTER if moon else GILT
+    n = (dz,0,-dx)
+    for h in (8.86,12.86,17.39,20.52):
+        c.rod(at(0,h),at(length,h),.164,shade(IRON,1.25),optics.IRON,n,pitch=2.76)
+        c.rod(at(0,h+.29),at(length,h+.29),.13,tint,optics.GOLD,n,pitch=2.76)
+    count = round(length/14)
+    step = length/count
+    for j in range(count):
+        u = j*step
+        c.rod(at(u,1),at(u,19),.56,BRASS,optics.GOLD,n)
+        c.rod(at(u,1,.7),at(u,19,.7),.13,tint,optics.GOLD,n,pitch=1.64)
+        for h in (4,15):
+            c.dot(at(u,h),(.89,1,.89),tint,normal=n)
+        for sign in (-1,1):
+            curve(c,[at(u+.5*step+step*.5*math.cos(i*math.pi/12),
+                        6+sign*3.3*math.sin(i*math.pi/12)) for i in range(13)],.24,
+                  tint,optics.GOLD,n)
+        c.dot(at(u+.5*step,6),(.47,.77,.47),tint,normal=n)
 
 
 def carve(moon):
@@ -375,7 +520,7 @@ def carve(moon):
         lightpool=max(0,(1-abs(abs(x)-78)/60)*(1-abs(z)/93))
         return shade(wood,.85+.21*lightpool+.10*math.sin(.67*z+math.sin(x*.08))+
                      .06*math.cos(x*.055+row)-(.26 if seam else 0))
-    c.tile((-146,.14,-106),(292,0,0),(0,0,212),1.38,deck,optics.PLANK)
+    c.tile((-146,.14,-106),(292,0,0),(0,0,212),1.38,deck,optics.PLANK,alpha=.10)
     for row in range(-8, 9):
         z = row*12
         c.rod((-146,.46,z),(146,.46,z),.35,(42,26,28))
@@ -393,7 +538,14 @@ def carve(moon):
     for z in (-169, 174):
         if moon:
             for x in (-136, -68, 68, 136):
-                c.tube((x,4,z),(x,92,z),2.2,PEWTER,optics.SILVER)
+                c.tube((x,4,z),(x,92,z),2.2,PEWTER,optics.SILVER,20)
+                for h in (15,26,54,57,82,88):
+                    circlet(c,x,h,z,2.71,2.71,.31,BRASS,count=24)
+                    circlet(c,x,h+.63,z,2.71,2.71,.23,GILT,count=24)
+                for side in (-1,1):
+                    for xx in (-1.34,0,1.34):
+                        v = z+side*(2.16 if xx else 2.48)
+                        c.rod((x+xx,4,v),(x+xx,91,v),.16,shade(IRON,1.15),optics.IRON,(0,0,side))
                 c.rod((x,84,z),(x*.75,105,z-12),1.2,PEWTER)
                 c.rod((x*.75,105,z-12),(x*.75,91,z-12),.7,IRON)
                 lamp(c,x*.75,79,z-12,True)
@@ -413,9 +565,11 @@ def carve(moon):
             c.dot((x,h-2,z),(4,5,4),light,.16,material=optics.LIGHT)
     # The illuminated boundary and a marquetry compass surround an open native floor.
     for x in (-146,146):
+        rail(c,(x,-106),(x,106),moon)
         for h,r,col in [(2,.7,light),(11,1.3,BRASS),(19,1.1,GILT)]:
             c.tube((x,h,-106),(x,h,106),r,col,optics.GOLD)
     for z in (-106,106):
+        rail(c,(-146,z),(146,z),moon)
         for h,r,col in [(2,.7,light),(11,1.3,BRASS),(19,1.1,GILT)]:
             c.tube((-146,h,z),(146,h,z),r,col,optics.GOLD)
     medallion(c,0,1.21,0,63,PEWTER if moon else GILT,accent,16)
@@ -449,7 +603,9 @@ def carve(moon):
     for x in (-83.5,0,83.5):
         h = 149 if x == 0 else 124
         c.tube((x,h,-128),(x,h,128),.94,BRASS,optics.GOLD,8)
-    c.write("moonwake-ring" if moon else "boiler-ring")
+    name = "moonwake-ring" if moon else "boiler-ring"
+    c.write(name)
+    footlights.private(name, c.lights, ring=True)
 
 
 if __name__ == "__main__":

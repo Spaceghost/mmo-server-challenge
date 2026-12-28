@@ -1,10 +1,11 @@
 """Fittings for the public rooms of MAP01, in east, height, north order."""
 import math
+import random
 
 import optics
 from carve import (BRASS, GILT, CREAM, CEDAR, VELVET, JADE, IRON, PEWTER, GLASS,
                    circlet, curve, lamp, medallion, pendant, shade)
-from tables import magnolia
+from arboretum import grove
 from stage import door_lamps, stage_lamps
 
 EBONY = (25, 20, 28)
@@ -65,6 +66,36 @@ def boiler(c, x, z, face):
             c.dot((p[0]+face*.45,p[1]+.29,p[2]),(.28,.82,.82),GILT,normal=normal)
             a = point(h,i*math.pi/8,r+3.29,5.85)
             stripe(c,a,point(h,i*math.pi/8,r+4.71,5.85),.13,EBONY,face,optics.IRON)
+    # Embed luminous clinker, embers and narrow flame tips behind the
+    # radial bars. Give each grate its own seed without disturbing the deck.
+    r = random.Random((x<<12)+z)
+    for i in range(560):
+        y = -23+48*r.random()
+        span = math.sqrt(26**2-y**2)
+        u = r.uniform(-span, span)
+        if u > 2:
+            dye = shade((251,125,30),r.uniform(.27,.88))
+            size = r.uniform(.26,.67)
+            c.dot((x+face*2.55,42+u,z+y),(.12,size*2,size),dye,.86,material=optics.LIGHT)
+        else:
+            heat = r.random()**2
+            dye = (165+155*heat,25+231*heat,11+98*heat)
+            c.dot((x+face*2.5,42+u,z+y),(.18,.51,r.uniform(.41,1.33)),
+                  dye,.98,material=optics.LIGHT)
+    for _ in range(39):
+        y = r.uniform(-22,22)
+        base = 42-math.sqrt(25**2-y**2)
+        length = r.uniform(6,30)
+        for j in range(9):
+            h = base+length*j/9
+            tip = z+y+1.73*math.sin(j*.62+y)
+            c.dot((x+face*2.87,h,tip),(.15,length/12,1.42-.14*j),
+                  (255,239-j*12,98-6*j),.81-.045*j,material=optics.LIGHT)
+    for i in range(80):
+        a = math.pi*i/40
+        for h,b in ((42,30),(113,17)):
+            stripe(c,point(h,a,b+5.9,5.2),point(h,a,b+6.56,5.2),.132,
+                   PEWTER if i%5==0 else BRASS,face)
     for i in range(-3,4):
         leg = math.sqrt(30*30-(8*i)**2)
         u = z+8*i
@@ -151,12 +182,83 @@ def throttle(c, x, z, face):
         a = math.tau*i/6
         stripe(c,point(a,3,18.8),point(a+math.pi/3,3,18.8),.57,IRON,face,optics.IRON)
     c.dot(point(0,0,19),(.3,1.61,1.61),GILT,normal=normal)
+    for side in (-1,1):
+        u = z+side*33
+        # Reflected pinstripes on the patinated feed pipes and yokes.
+        for dz,depth,tint in ((-2,6.14,EBONY),(-1.4,6.52,GILT),(.9,6.71,CREAM),(1.52,6.56,COPPER)):
+            p = x+face*depth
+            stripe(c,(p,10,u+dz),(p,145,u+dz),.2,tint,face)
+        for h in (15,36,52,79,98,128):
+            for offset in (-1.27,1.27):
+                circlet(c,x+face*4,h+offset,u,3.91,3.91,.28,EBONY,optics.IRON,count=24)
+                circlet(c,x+face*4,h+offset*.61,u,3.97,3.97,.22,GILT,count=24)
+            for i in range(-3,4):
+                a = i*math.pi/7
+                c.dot((x+face*(4+4*math.cos(a)),h,u+4*math.sin(a)),(.42,.43,.48),
+                      COPPER,normal=normal)
+        for h in (39.86,40.37,47.67,48.27):
+            p = x+face*7.92
+            stripe(c,(p,h,z),(p,h,u),.19,GILT if h%1>.5 else EBONY,face)
+        for h in (100,128):
+            p = x+face*3.45
+            stripe(c,(p,h,z),(p,h,z+side*25),.21,BRASS,face)
+            stripe(c,(p,h+.62,z),(p,h+.62,z+side*25),.19,GILT,face)
+        # Quarter-circle brackets around the exhaust damper.
+        for sign in (-1,1):
+            for r in (3.5,5,8):
+                for j in range(12):
+                    def arc(k):
+                        a = math.pi*k/24
+                        return (x+face*2.7,114+sign*(20-r*math.cos(a)),
+                                z+side*(29-r*math.sin(a)))
+                    stripe(c,arc(j),arc(j+1),.21,COPPER if r==5 else GILT,face)
+    for i in range(6):
+        a = math.tau*i/6+.18
+        for d in (-1,1):
+            stripe(c,point(a+.11*d,5.4,17),point(a+.05*d,19.6,18.2),
+                   .23,COPPER if d==1 else EBONY,face)
+        for j in range(12):
+            t = a+math.pi*j/36
+            stripe(c,point(t,18.4,18),point(t,19.64,18),.13,BRASS,face)
+        c.dot(point(a,20,18.51),(.23,.86,.86),IRON,normal=normal)
+        c.dot(point(a,20,18.86),(.15,.6,.6),GILT,normal=normal)
+    for radius,depth,width,dye in ((4,19,.21,GILT),(5.2,19,.18,COPPER),(21.6,18,.19,GILT)):
+        for j in range(96):
+            stripe(c,point(j*math.pi/48,radius,depth),point((j+1)*math.pi/48,radius,depth),
+                   width,dye,face)
+
+
+def embossed_plates(c, x, face):
+    """Stamped panels between the grates, with hammered edges."""
+    n = (face,0,0)
+    for z in range(-2592,-2208,24):
+        for h in range(5,141,34):
+            def pt(a,b,d):
+                return x+face*d,h+b,z+a
+            for inset,dye in ((.61,EBONY),(.99,shade(COPPER,.56))):
+                p = [pt(inset,inset,.65),pt(24-inset,inset,.65),
+                     pt(24-inset,34-inset,.65),pt(inset,34-inset,.65)]
+                for a,b in zip(p,p[1:]+p[:1]):
+                    stripe(c,a,b,.2,dye,face,optics.IRON)
+            for A in (2.1,21.9):
+                for B in (2,32):
+                    c.dot(pt(A,B,.99),(.15,.76,.76),EBONY,normal=n)
+                    c.dot(pt(A,B+.12,1.23),(.21,.47,.47),BRASS,normal=n)
+    for z in (-2577,-2237):
+        for h in (23,62,112):
+            for i in range(6):
+                d = 6+i*3.2
+                p = (x+face*1.92,h+13-d,z-8)
+                q = (x+face*1.92,h+13-d,z+8)
+                stripe(c,p,q,.81,EBONY,face,optics.IRON)
+                stripe(c,(p[0],p[1]+1,p[2]),(q[0],q[1]+1,q[2]),.18,BRASS,face)
 
 
 def gallery(c):
     # The two housings in palace.py are offset one bay from mirror symmetry.
     for x,face in ((-672,1),(704,-1)):
         c.tile((x,1,-2592),(0,0,384),(0,147,0),4.4,IRON,optics.IRON,(face,0,0))
+        embossed_plates(c,x,face)
         for z in (-2512,-2304):
             boiler(c,x,z,face)
         throttle(c,x,-2408,face)
@@ -355,21 +457,7 @@ def conservatory(c,ship):
             # One original flowerbed has become the Glasshouse entrance.
             if ship.grid[x//32,z//32].walk:
                 continue
-            for j in range(35):
-                u = x+c.rng.uniform(-60,92)
-                v = z+c.rng.uniform(-33,64)
-                radius = c.rng.uniform(12,27)
-                for i in range(7):
-                    t = (i+.21*j)*math.tau/7
-                    dx,dz = radius*math.cos(t),radius*math.sin(t)
-                    leaf = shade(JADE,c.rng.uniform(.67,1.42))
-                    peak = (u+dx*.61,39+radius*.82,v+dz*.61)
-                    c.rod((u,33,v),peak,2.85,leaf,optics.VELVET)
-                    c.rod(peak,(u+dx,36+radius*.49,v+dz),1.92,leaf,optics.VELVET)
-                    c.rod((u,34,v),peak,.4,GLASS)
-                tip = 50+radius
-                c.rod((u,33,v),(u,tip,v),.82,JADE)
-                magnolia(c,u,tip,v,radius*.39)
+            grove(c, x+16, z+16)
 
 
 def guards(c):

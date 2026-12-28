@@ -1,6 +1,6 @@
 # Hell Casino
 
-[Watch the 31-second tour](web/art/menu/riverboat-demo.mp4) · [Compare twelve views](web/compare.html) · [Explore the ship](doom/README.md#gaussian-splats-across-the-packet) · [Read the 28,000-player comparison](research/scaling/README.md#the-28000-player-replay)
+[Watch the 31-second tour](web/art/menu/riverboat-demo.mp4) · [Compare eighteen views](web/compare.html) · [Explore the ship](doom/README.md#gaussian-splats-across-the-packet) · [Read the 28,000-player comparison](research/scaling/README.md#the-28000-player-replay)
 
 ![Boarding the packet beneath a brass chandelier, facing the stained-glass screens](doom/proof/saloon-glass.jpg)
 
@@ -39,7 +39,7 @@ Your browser can reclaim its card case after reconnecting. The server retains up
 
 To play with a friend, open **Passage register → Invite a friend**. The link includes your current salon and annex. Both browsers need access to the game host.
 
-To tour the whole **Build-engine Hellboat**, open the passage register and choose **Walk to the Build-engine Hellboat**. The starboard gauge board in the paddlewheel gallery opens onto all 1,061 sectors of the packet. The chairs, games and splat scenery work there. Choose **Return to the original deck** in the register to switch back in place. [Build map and screenshot](doom/README.md#the-build-engine-hellboat)
+To tour the whole **Build-engine Hellboat**, open the passage register and choose **Walk to the Build-engine Hellboat**. The starboard gauge board in the paddlewheel gallery opens onto all 1,060 sectors of the packet. The chairs, games and splat scenery work there. Choose **Return to the original deck** in the register to switch back in place. [Build map and screenshot](doom/README.md#the-build-engine-hellboat)
 
 ## The fighting rings
 
@@ -122,7 +122,7 @@ Open `http://127.0.0.1:8090` to play. The title and film load before the table, 
 
 For the most detail on a fast GPU, set **Options → Gaussian splats → 4K**. This keeps the high resolution as you move, including through doorways between Doom and JFBuild. **Auto** restores display resolution in motion and sharpens the view when you stop. You can switch during a visit.
 
-Open [the comparison](web/compare.html) directly from disk or visit `http://127.0.0.1:8090/compare.html` on the running bridge. Drag the divider across matched views of the old and new ship. Press **Z** to zoom, **F** to fill the window and **↑** or **↓** to change rooms. The game never downloads the comparison frames.
+Choose **Read This! → Before & after** to open the gallery in a separate tab. You can also open [the comparison](web/compare.html) directly from disk or visit `http://127.0.0.1:8090/compare.html` on the running bridge. Drag the divider across matched views of the old and new ship. Press **Z** to zoom, **F** to fill the window and **↑** or **↓** to change rooms. Boarding never downloads the comparison images.
 
 The chip cart visits sixteen 100 × 100-unit cashier exchanges on one continuous 10,000-unit map. Boarding parties of up to twelve meet at reception desks 1,500 to 4,800 units from the current cart. Each desk receives one party before the next round begins. Open the **Passage register** and choose **Walk to the chip cart** to follow its live HOTSPOT. At any exchange you can step onto its cashier platform and back down. The entire floor is walkable. Nearby guests see one another across platforms, salons and UDP ports. All humans and bots use the same build, rules, extensions and UDP transport. [Frozen challenge rules](https://github.com/arjaythedev/mmo-server-challenge/blob/6df619e9f5155a57cbf3c3f9f25cf39c335bbe8f/docs/CORE.md)
 
@@ -222,6 +222,10 @@ node checks/lantern.mjs http://127.0.0.1:8090/ classic
 node checks/lighting.mjs http://127.0.0.1:8090/ webgl2
 node checks/lighting.mjs http://127.0.0.1:8090/ webgpu
 node checks/waterline.mjs http://127.0.0.1:8090/
+node checks/pavilions.mjs http://127.0.0.1:8090/
+node checks/vistas.mjs http://127.0.0.1:8090/
+node checks/varnish.mjs http://127.0.0.1:8090/
+node checks/relief.mjs http://127.0.0.1:8090/
 node checks/marquetry.mjs http://127.0.0.1:8090/
 node checks/table-worlds.mjs http://127.0.0.1:8090/ webgl2
 node checks/table-worlds.mjs http://127.0.0.1:8090/ webgpu

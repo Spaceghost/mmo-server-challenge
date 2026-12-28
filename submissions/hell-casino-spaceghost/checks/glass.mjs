@@ -27,19 +27,38 @@ for (const [name, w, h] of [
 }
 
 // Lossless WebP stores dimensions and the alpha flag in the VP8L header.
+function lossless(name, w, h, { alpha = true, atlas = false } = {}) {
+  const data = readFileSync(new URL("../web/lantern/" + name + ".webp", import.meta.url));
+  assert.equal(data.toString("ascii", 8, 16), "WEBPVP8L", name);
+  assert.equal(data[20], 0x2f);
+  const header = data.readUInt32LE(21);
+  assert.equal((header & 0x3fff) + 1, w, name);
+  assert.equal(!!(header & (1 << 28)), alpha, name + " alpha");
+  const rows = ((header >>> 14) & 0x3fff) + 1;
+  if (atlas) {
+    assert.equal(rows % h, 0, name + " lighting grid");
+    assert(rows >= 3*h && rows <= 32*h, name + " lighting layers");
+  } else assert.equal(rows, h, name);
+}
 for (const [name, w, h] of [
   ["gratuity", 1472, 2176], ["mint", 2560, 1280], ["second-line", 512, 256], ["waterline", 4096, 724],
-  ["footlights", (eastEdge-westEdge)*5, aisles.length*2*25],
+  ...["transom","castle","semaphore","orangery"].map(name => [name,2172,724]), ["wake", 2304, 4*768],
   ...["HCPLANK","HCPARQ","HCTILE","HCRUNNER","HCDAMASK","HCIRON",
     "MAHOGANY","ROSEWOOD","HCCOFF","HCGLASS"].map(name => [name,1024,1024]),
+]) lossless(name, w, h);
+lossless("relief", 320, 320, {alpha:false});
+
+// Every room has an independent angular field and a shadow atlas. The
+// stairwell's field occupies the last 56 columns of the promenade.
+for (const [name, lights, w, h] of [
+  ["promenade", 169, (eastEdge-westEdge)*5+56, aisles.length*2],
+  ["stairwell", 42],
+  ["crown-keep", 9, 58, 124], ["signal-yard", 12, 58, 124], ["winter-garden", 10, 58, 124],
+  ["boiler-ring", 31, 64, 48], ["moonwake-ring", 23, 64, 48],
+  ["dead-letter-quay", 48, 256, 192], ["bonded-freight", 48, 256, 192],
 ]) {
-  const atlas = readFileSync(new URL("../web/lantern/" + name + ".webp", import.meta.url));
-  assert.equal(atlas.toString("ascii", 8, 16), "WEBPVP8L", name);
-  assert.equal(atlas[20], 0x2f);
-  const poses = atlas.readUInt32LE(21);
-  assert.equal((poses & 0x3fff) + 1, w, name);
-  assert.equal(((poses >>> 14) & 0x3fff) + 1, h, name);
-  assert(poses & (1 << 28), name + " alpha");
+  if (w) lossless(name === "promenade" ? "footlights" : name+"-light", w, h, {atlas:true});
+  lossless(name+"-gleam", 512, 65*Math.ceil(lights/8), {alpha:false});
 }
 assert.equal(readFileSync(new URL("../web/lantern/tip.idx", import.meta.url)).length, 128*128);
 
@@ -72,8 +91,8 @@ for (const nativeMarine of [true, false]) {
 // Unfolded deck coordinates and the screen-space opening agree from
 // either side of the last stair. Looking downriver needs no second view.
 assert.equal(stairExit(0, 3550, 65, 0), null);
-assert.equal(stairExit(0, -3550, 41, 0), null);
-assert.deepEqual(stairExit(0, -3744, 41, Math.PI), stairExit(0, 3744, 81, Math.PI));
+assert.equal(stairExit(0, -3550, 65, 0), null);
+assert.deepEqual(stairExit(0, -3744, 81, Math.PI), stairExit(0, 3744, 81, Math.PI));
 for (const x of [-222, 0, 222]) {
   for (const y of [3376, 3744, -3376, -3744]) {
     for (let i = 0; i < 64; i++) {
@@ -87,7 +106,7 @@ for (const x of [-222, 0, 222]) {
         }));
       if (!view) continue;
       assert(!/NaN|Infinity/.test(view.clip));
-      assert.equal(view.eye, y < 0 ? 81 : 41);
+      assert.equal(view.eye, 41);
     }
   }
 }
@@ -160,6 +179,9 @@ for (const index of [4, 5, 7]) {
   assert.throws(() => readLights(broken), /Invalid light field/);
 }
 const source = JSON.parse(readFileSync(new URL("../doom/lantern/irradiance.json", import.meta.url)));
+// No live foreground can walk to the second vessel.
+assert(source.packet.length > 100 && !fields.has("packet"));
+delete source.packet;
 assert.equal(fields.size, Object.keys(source).length);
 for (const [name, probes] of Object.entries(source)) {
   const { samples } = fields.get(name);
@@ -190,8 +212,15 @@ for (const [name, probes] of Object.entries(source)) {
   assert.equal(copy[639], copy[0]);
   assert.notEqual(copy[0], ink[0]);
   const local = ink.slice();
-  lightActors(local, local, mask, 4, fields, "gilt-stair", 0,-244,40,0);
+  lightActors(local, local, mask, 4, fields, "stairwell", 0,-244,40,0);
   assert.deepEqual(copy, local);
+
+  // Both sides of the repeatable Doom teleport must agree at the crest.
+  for (const yaw of [0, .85, Math.PI]) {
+    lightActors(copy, ink, mask, 4, fields, "lantern", 0,3744,81,yaw);
+    lightActors(local, ink, mask, 4, fields, "lantern", 0,-3744,81,yaw);
+    assert.deepEqual(copy, local);
+  }
 
   // The WASM mask is aligned, but a subview can start anywhere. Compare
   // both paths and exercise the skip over transparent groups in place.
@@ -199,8 +228,8 @@ for (const [name, probes] of Object.entries(source)) {
   mask.fill(0, 12, 613);
   unaligned.set(mask);
   local.set(ink);
-  lightActors(copy, ink, unaligned, 4, fields, "gilt-stair", 0,-244,40,0);
-  lightActors(local, local, mask, 4, fields, "gilt-stair", 0,-244,40,0);
+  lightActors(copy, ink, unaligned, 4, fields, "stairwell", 0,-244,40,0);
+  lightActors(local, local, mask, 4, fields, "stairwell", 0,-244,40,0);
   assert.equal(copy[16], 0);
   assert.deepEqual(copy, local);
 
@@ -215,11 +244,11 @@ for (const [name, probes] of Object.entries(source)) {
       owners[n-1] = 64;
       const source = ink.slice(0, n);
       const expected = source.slice();
-      lightActors(expected, source, tags.subarray(0, n), 4, lighting, "gilt-stair", 0,-244,40,0);
+      lightActors(expected, source, tags.subarray(0, n), 4, lighting, "stairwell", 0,-244,40,0);
       for (let i = 0; i < n; ++i) if (owners[i]) expected[i] = 0;
       for (const buffer of [source.slice(), source]) {
         const visible = new Uint8Array(65);
-        lightActors(buffer, source, tags.subarray(0, n), 4, lighting, "gilt-stair", 0,-244,40,0,
+        lightActors(buffer, source, tags.subarray(0, n), 4, lighting, "stairwell", 0,-244,40,0,
           { owners, visible });
         assert.deepEqual(buffer, expected);
         assert.deepEqual(Array.from(visible.keys()).filter(i => visible[i]), [2, 3, 64]);
@@ -227,7 +256,7 @@ for (const [name, probes] of Object.entries(source)) {
     }
   }
   local.set(ink);
-  lightActors(local, local, new Uint8Array(640), 3, fields, "gilt-stair", 0,-244,40,0);
+  lightActors(local, local, new Uint8Array(640), 3, fields, "stairwell", 0,-244,40,0);
   assert(local.every(x => x === 0));
 }
 {
@@ -312,7 +341,7 @@ for (let i = 0; i < width * height; ++i) {
 const walkable = floors.size;
 assert(walkable > 0);
 const files = new Map([
-  "gilt-stair", "moon-deck", "crown-keep", "winter-garden", "signal-yard",
+  "gilt-stair", "moon-deck", "belle", "crown-keep", "winter-garden", "signal-yard",
   "boiler-ring", "moonwake-ring", "bonded-freight", "dead-letter-quay",
 ].map(key => [key, null]));
 for (const [x, y, count] of tiles) {
@@ -327,6 +356,7 @@ for (const prefix of ["", "deck/"]) {
   const local = readdirSync(new URL(prefix, directory)).filter(name => name.endsWith(".spz"));
   for (const name of local) assert(files.has(prefix + name.slice(0, -4)), "Stale cloud " + name);
 }
+const screens = Array.from({length:4}, () => ({ glass:0, shaped:0, reflected:0, metal:0 }));
 let total = 0, bytes = 0, fourthOrder = 0;
 for (const [name, expected] of files) {
   const packed = readFileSync(new URL(name + ".spz", directory));
@@ -338,25 +368,30 @@ for (const [name, expected] of files) {
   assert.equal(data.length, 16 + 92 * count, name);
   if (expected != null) assert.equal(count, expected, name);
   const origin = origins.get(name);
-  let glossy = 0, glass = 0, shaped = 0, reflected = 0, metal = 0;
+  let glossy = 0, packet = 0, illuminated = 0;
   for (let i = 0; i < count; ++i) {
     const pos = 16 + 9 * i;
-    let pane = false;
+    const remote = name === "belle" && data.readIntLE(pos + 6, 3) < -1400*64;
+    if (remote) packet++;
+    let pane;
     if (expected != null) {
       // Twelve fractional bits and 64 map units per SPZ unit.
       const east = data.readIntLE(pos, 3) / 64, south = data.readIntLE(pos + 6, 3) / 64;
       assert(Math.abs(east) <= size / 2 && Math.abs(south) <= size / 2);
-      if (name === "deck/0_0" && south >= -287.34 && south <= -286.88 &&
-          Math.abs(east) >= 128 && Math.abs(east) % 1 === .5) {
-        // The two 384×128 partitions run along y=287.32. Lead lines
-        // stand up to 0.42 map units proud of the transparent panes.
+      // Each face now spans several tiles. Gather by world coordinates.
+      const x = origin[0]+east, z = origin[1]-south;
+      if (Math.abs(x) >= 128 && Math.abs(x) < 512 && Math.abs(x) % 1 === .5) {
+        // The cames stand up to 0.42 units proud of both faces. Check
+        // each of the four half-unit grids independently, even at the back.
+        const back = z > 304;
+        const relief = back ? z - 320.68 : 287.32 - z;
         const h = data.readIntLE(pos + 3, 3) / 64;
-        if (h > 0 && h < 128 && h % 1 === .5) {
-          pane = true;
-          glass++;
-          if (south > -287.12) metal++;
+        if (relief >= -.02 && relief <= .44 && h > 0 && h < 128 && h % 1 === .5) {
+          pane = screens[2*back + (x > 0)];
+          pane.glass++;
+          if (relief > .2) pane.metal++;
           const scale = 16 + 13*count + 3*i;
-          if (data[scale] !== data[scale+1]) shaped++;
+          if (data[scale] !== data[scale+1]) pane.shaped++;
         }
       }
       const col = Math.floor((origin[0] + east - west) / step);
@@ -378,14 +413,14 @@ for (const [name, expected] of files) {
     for (let j = order4; j < order4 + 27; ++j) {
       if (data[j] !== 128) {
         glossy++;
-        if (pane) reflected++;
+        if (remote) illuminated++;
+        if (pane) pane.reflected++;
         break;
       }
     }
   }
-  if (name === "deck/0_0") {
-    assert.equal(glass, 2*384*128);
-    assert(metal > 0 && metal < glass && shaped > glass/2 && reflected > glass/2);
+  if (name === "belle") {
+    assert(packet === count && packet > 50000 && illuminated > packet*.3, "Missing reflections on the steamer");
   }
   assert(glossy, "No fourth-order coefficients in " + name);
   fourthOrder += glossy;
@@ -393,11 +428,16 @@ for (const [name, expected] of files) {
   bytes += packed.length;
 }
 
+for (const {glass, metal, shaped, reflected} of screens) {
+  assert.equal(glass, 384*128);
+  assert(metal > 0 && metal < glass && shaped > glass/2 && reflected > glass/2);
+}
 assert.equal(floors.size, 0, "Deck cells without a floor splat at the BSP height");
 const boarding = sight(0, -165, 0);
 const lookingAcross = sight(0, -165, Math.PI / 2);
-const forwardStair = tiles.findIndex(([x,y]) => x === 0 && y === 4);
-const aftStair = tiles.findIndex(([x,y]) => x === 0 && y === -4);
+const forwardStair = tiles.findIndex(([x,y]) => x === 0 && y === Math.round(3743/size));
+const aftStair = tiles.findIndex(([x,y]) => x === 0 && y === -Math.round(3743/size));
+assert(tiles.length < 128 && !(size % (2*bay)), "sight cell encoding");
 assert.equal(boarding[forwardStair], 1, "Open north sightline must reach the stair");
 assert.equal(boarding[aftStair], 0);
 assert.equal(lookingAcross[forwardStair], 0);

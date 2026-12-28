@@ -13,11 +13,14 @@ import os
 from pathlib import Path
 import sys
 
-from stage import BAY, fixtures, palace, slabs, walls
+import channel
+import moonlight
+import stairwell
+from stage import BAY, columns, fixtures, palace, salons, slabs, walls
 from tables import ROOMS, NORTH, SOUTH, CEILING
 
 AXES = [(1,0,0), (-1,0,0), (0,1,0), (0,-1,0), (0,0,1), (0,0,-1)]
-RESOLUTION, SAMPLES, BOUNCES = 48, 64, 5
+RESOLUTION, SAMPLES, BOUNCES = 48, 128, 6
 
 
 def vec(values):
@@ -77,8 +80,10 @@ class Retina:
 
     def open(self, size, samples):
         self.size = size
-        self.call("set_sky", vec([.06,.13,.34]), vec([.37,.51,.74]), vec([.06,.12,.16]))
-        self.call("set_sun", vec([-.38,.88,.28]), vec([.66,1.05,1.5]), c.c_float(1.5))
+        sky = moonlight.environment()
+        self.call("set_panorama", moonlight.WIDTH, moonlight.HEIGHT,
+                  (c.c_uint32*len(sky)).from_buffer(sky))
+        self.call("set_sun", vec(moonlight.moon()), vec([1.27,.92,.63]), c.c_float(2.3))
         self.call("configure", size, size, 1, samples, BOUNCES, 0)
         self.call("set_exact", 1)
         self.call("set_tracer", 1)
@@ -113,8 +118,7 @@ FINISH = dict(HCGLASS=GLASS, HCIRON=METAL, METAL2=METAL, HCGILT=BRASS, HCBRASS=B
               HCWATER=(.018,.09,.13,.1,0,0,0,.5))
 
 
-def scene(rings=False):
-    ship = palace()
+def scene(rings=False, *, packet=False):
     faces = defaultdict(list)
 
     def quad(material, a, b, normal):
@@ -124,6 +128,11 @@ def scene(rings=False):
 
     def luminous(x, h, z, r, g, b, size):
         quad((0,0,0,.7, 18*r,18*g,18*b,0), (x-size,h,z-size), (x+size,h,z+size), (0,-1,0))
+
+    if packet:
+        return faces, channel.stage(quad, luminous, WOOD, METAL, BRASS, FINISH["HCWATER"])
+
+    ship = palace()
 
     def box(material, x, z, dx, dz, height):
         quad(material, (x-dx,height,z-dz), (x+dx,height,z+dz), (0,1,0))
@@ -139,6 +148,10 @@ def scene(rings=False):
     for nx, nz, k, low, high, texture, a, b in walls(ship.grid):
         p,q = ((k,low,a),(k,high,b)) if nx else ((a,low,k),(b,high,k))
         quad(FINISH.get(texture,WOOD), p, q, (nx,0,nz))
+    for x,z,_,_ in columns():
+        bay = ship.grid[x//BAY,z//BAY]
+        assert bay.floor == "HCGILT" and bay.step == 20 and not bay.walk
+        box(METAL, x, z, 8, 8, 160)
     for x,h,z,r,g,b,reach in fixtures(ship):
         luminous(x,h,z,r,g,b, reach*.047)
 
@@ -185,15 +198,7 @@ def scene(rings=False):
                     luminous(x+i,93,lip-31*side,1,.63,.27,5)
         return faces, eyes
 
-    for sign, name in ((1,"gilt-stair"), (-1,"moon-deck")):
-        samples = []
-        for x in (-144,0,144):
-            for z in (3272,3472,3640):
-                sector = ship.grid[x//BAY,sign*z//BAY]
-                for lift in (32, 103):
-                    if sector.step + lift < sector.height:
-                        samples.append((x,sector.step+lift,sign*z))
-        eyes[name] = (0,40 if sign == 1 else 0,sign*3744), samples
+    eyes["stairwell"] = stairwell.stage(quad, luminous, WOOD, METAL, BRASS)
     for z in (3216,3408,3600):
         luminous(0,175,z,1.4,.78,.32,17)
     # Select a walkable position close to the middle of each occupied
@@ -221,6 +226,19 @@ def scene(rings=False):
                 s = ship.grid[x//BAY,z//BAY]
                 if abs(x) < 384 and s.height-s.step >= 160:
                     samples.append((x,s.height-38,z))
+            # Trace both the light on the sheltered seats and the spill
+            # through the columns onto the open boards at the rail.
+            for x,z in salons():
+                for dx in (-192,-96,0,96,192):
+                    for h in (42,98):
+                        samples.append((x+dx,h,z))
+                for dx in (-288,288):
+                    for h in (39,94):
+                        samples.append((x+dx,h,z))
+            for x in (-1824,1824):
+                for sign in (-1,1):
+                    for z in (3088,3200):
+                        samples.append((x,32,sign*z))
             for gate in ship.places:
                 if gate.get("portal"):
                     for dz in (-72, 104):
@@ -290,7 +308,8 @@ def checkpoints(folder, device, batches, eyes):
     if not root:
         return None
     key = hashlib.sha256(Path(__file__).read_bytes())
-    key.update(repr((device, list(batches.items()), eyes)).encode())
+    key.update(repr((device, list(batches.items()), eyes, moonlight.moon())).encode())
+    key.update(moonlight.environment())
     for path in [folder / "libretina.so", *sorted((folder / "shaders").glob("*"))]:
         if path.is_file():
             key.update(path.name.encode())
@@ -300,8 +319,8 @@ def checkpoints(folder, device, batches, eyes):
     return cache
 
 
-def trace(folder, rings):
-    batches, eyes = scene(rings)
+def trace(folder, layout):
+    batches, eyes = layout
     engine = Retina(folder)
     result = {}
     try:
@@ -334,8 +353,9 @@ def main():
     if len(sys.argv) != 2:
         raise SystemExit("usage: python3 probes.py PATH/TO/retina/salida/c_api")
     folder = Path(sys.argv[1]).resolve()
-    result = trace(folder, True)
-    result.update(trace(folder, False))
+    result = trace(folder, scene(True))
+    result.update(trace(folder, scene(False)))
+    result.update(trace(folder, scene(packet=True)))
     # One line per physical probe keeps diffs readable.
     rows = [f'  "{name}": [\n    '+",\n    ".join(map(json.dumps,batch))+"\n  ]"
             for name,batch in result.items()]

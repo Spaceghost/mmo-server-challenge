@@ -303,3 +303,93 @@ test "a two-sided pane reflects a lamp behind the supplied normal" {
     }
     assert fourth
 }
+
+test "the deck transom keeps the colour and follows the lead lines" {
+    let pixels: [u8; 12] = [0,0,0,255, 11,24,35,255, 255,245,230,255]
+    let across = transom_splats(pixels, 3, 1)
+    let upright = transom_splats(pixels, 1, 3)
+    assert across.len() == 12 && upright.len() == 12
+    for i in 0..3 {
+        for j in 0..3 {
+            assert across[4*i+j] == pixels[4*i+j] && upright[4*i+j] == pixels[4*i+j]
+        }
+        assert across[4*i+3] != 0 && upright[4*i+3] != 0
+    }
+    assert across[7] > 0x77 && upright[7] < 0x77
+    let flat = transom_splats([42,12,8,255], 1, 1)
+    assert flat[3] == 0x77
+}
+
+test "the side elevation rotates a narrow rod and reconstructs the SPZ dye" {
+    let axial = Direction { x: 0.0, y: 0.0, z: -1.0 }
+    let flat = conic(0xc0000000,160,128,96,axial,1.0)
+    assert std.f32.abs(flat.x-4096.0) < 0.01 && flat.y == 0.0
+    let up = conic(0xc00001ff,160,128,96,axial,1.0)
+    assert std.f32.abs(up.x-flat.z) < 0.01 && std.f32.abs(up.z-flat.x) < 0.01
+    assert dye(60,0.0) == 1 && dye(195,0.0) == 254
+}
+
+test "the reflection respects depth order and empty texels stay clear" {
+    let plate = Vec.with_capacity<LightSample>(49)
+    for _ in 0..49 {
+        plate.push(LightSample { value: color.Rgb.new(0.0,0.0,0.0), opacity: 0.0 })
+    }
+    let shape = Direction { x: 1.0, y: 0.0, z: 0.16 }
+    splat_light(mut plate,7,7,3.5,3.5,shape,color.Rgb.new(1.0,0.0,0.0),1.0)
+    let center = plate[24]
+    assert center.value.r > 0.7 && center.value.r == center.opacity
+    assert plate[0].opacity == 0.0 && plate[23].opacity > plate[17].opacity
+    splat_light(mut plate,7,7,3.5,3.5,shape,color.Rgb.new(0.0,1.0,0.0),1.0)
+    assert plate[24].opacity > center.opacity && plate[24].value.r < 0.25
+    assert plate[24].value.g == center.value.r
+}
+
+test "an off-axis flue has a larger, slanted reflection" {
+    let ray = Direction { x: 0.25, y: 0.125, z: -1.016 }
+    let shape = conic(0xc0000000,80,80,160,ray,1.0)
+    assert shape.x > 256.0 && shape.z > 64.0 && shape.y > 128.0
+    let half = conic(0xc0000000,80,80,160,ray,0.5)
+    assert half.x*4.0 == shape.x && half.z*4.0 == shape.z
+}
+
+test "a degree four coefficient affects the reflected light" {
+    let data = [128u8; 75]
+    // The zonal coefficient Y(4,0) peaks on the Z axis.
+    data[3+3*19] = 192
+    let src = std.bytes.Reader.new(data)
+    let tint = mirror_tint(mut src,Direction { x: 0.0, y: 0.0, z: -2.0 }) catch {
+        std.Malformed => color.Rgb.new(0.0,0.0,0.0)
+    }
+    assert src.remaining()==0 && tint.r > 0.8 && tint.b == tint.g && tint.g < 0.3
+}
+
+test "floor masks use north-positive rows and the real elevation of each sample" {
+    let lamp = Lamp { pos: Direction { x: 0.0, y: 32.0, z: 0.0 },
+                     tint: color.Rgb.new(1.0, 0.5, 0.1), reach: 64.0, first: 0, end: 1 }
+    let wall = Panel { axis: 2, plane: -8.0, u0: -22.0, u1: 22.0, v0: -3.0, v1: 64.0 }
+    let levels = [128u8; 4096]
+    levels[24*64+31] = 160
+    let src = std.bytes.Reader.new(levels)
+    let map = floor_shadows(mut src, [lamp], [wall]) catch {
+        std.Malformed => Vec.with_capacity<u8>(0)
+    }
+    assert map.len() == 4096 && src.remaining() == 0
+    assert map[0] == 0 && map[36*64+32] == 0
+    assert map[24*64+31] == 0 && map[24*64+32] == 255
+}
+
+test "the coin follows both sides of the relief and leaves the thumb dry" {
+    let data = [0u8; 162]
+    data[2*(4*9+4)] = 255
+    data[2*(4*9+3)+1] = 255
+    data[2*(4*9+5)+1] = 255
+    let left = striking(data,9,3,4)
+    let right = striking(data,9,5,4)
+    assert left.x < -0.2 && right.x > 0.1
+    assert left.y > 0.0 && right.y > 0.0
+    assert std.f32.abs(dot(left,left)-1.0) < 0.0001
+    let out = mint_metal(data,9)
+    assert out.len() == 9*9*3
+    assert out[3*(4*9+3)+2] > 0 && out[3*(4*9+5)+2] > 0
+    assert out[3*(4*9+4)+2] == 0
+}

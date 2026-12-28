@@ -18,6 +18,7 @@ BAKER = Path(os.environ.get("GLASSWORKS", HERE.parents[1] / "build" / "glasswork
 WALNUT, OAK, PLANK, VELVET, KILIM, GOLD, SILVER, IRON, MARBLE, ENAMEL, LINEN, LEATHER, TILE, LACQUER, WATER = range(1, 16)
 STAIN, LEAD = 16, 17
 LIGHT = 255
+DECK_SIZE = 640
 WARM = (2.65, 1.60, .82)
 COOL = (.52, 1.52, 2.10)
 
@@ -61,6 +62,8 @@ def probes():
 def support(field):
     if field == "promenade":
         return 576
+    if field == "stairwell":
+        return 192
     if field in ("dead-letter-quay", "bonded-freight"):
         return 504
     return 272
@@ -74,10 +77,19 @@ def illumination(name, cloud):
         # Include neighbors right across a seam. Glassworks uses a smooth
         # kernel which vanishes at the radius regardless of tile origin.
         x, z = cloud.origin
-        cubes = [p for p in cubes if abs(p[0]-x) <= 512+radius and abs(p[2]-z) <= 512+radius]
+        reach = DECK_SIZE/2+radius
+        cubes = [p for p in cubes if abs(p[0]-x) <= reach and abs(p[2]-z) <= reach]
     if not cubes:
         raise ValueError(f"{name}: no nearby Retina sample")
     return cubes, radius
+
+
+def write_lights(f, field, lights):
+    for x, h, z, r, g, b, reach in lights:
+        panels = shutters(field, x, h, z, reach)
+        f.write(struct.pack("<7fI", x, h, -z, r, g, b, reach, len(panels)))
+        for panel in panels:
+            f.write(struct.pack("<I5f", *panel))
 
 
 def bake(name, cloud):
@@ -92,11 +104,7 @@ def bake(name, cloud):
             f.write(struct.pack("<4sIIf", b"HC4\2", len(cloud.lights), len(cubes), radius))
             for x, h, z, *faces in cubes:
                 f.write(struct.pack("<21f", x, h, -z, *(v for rgb in faces for v in rgb)))
-            for x, h, z, r, g, b, reach in cloud.lights:
-                panels = shutters(cloud.probe or name, x, h, z, reach)
-                f.write(struct.pack("<7fI", x, h, -z, r, g, b, reach, len(panels)))
-                for panel in panels:
-                    f.write(struct.pack("<I5f", *panel))
+            write_lights(f, cloud.probe or name, cloud.lights)
             f.write(cloud.surfaces)
         subprocess.run([BAKER, src, dst], check=True)
         packed = dst.read_bytes()
@@ -151,21 +159,25 @@ def pack_cloud(raw):
 
 def write(name, cloud):
     count = len(cloud.alphas)
-    color, sh = bake(name, cloud)
+    colors, harmonics = bake(name, cloud)
     header = struct.pack("<4sIIBBBB", b"NGSP", 3, count, 4, 12, 1, 0)
-    raw = b"".join((header, cloud.positions, cloud.alphas, color, cloud.scales, cloud.rotations, sh))
+    raw = b"".join((header, cloud.positions, cloud.alphas, colors,
+                    cloud.scales, cloud.rotations, harmonics))
     assert len(raw) == 16 + 92 * count
     encoded = pack_cloud(raw)
     dst = OUT / (name + ".spz")
     dst.parent.mkdir(parents=True, exist_ok=True)
     dst.write_bytes(encoded)
     print(f"{name}: {count:,} degree-four splats, {len(encoded):,} bytes", flush=True)
+    return colors, harmonics
 
 
 def stage_light():
     """The live sprite pass samples the same local ambient cubes as Blood."""
     data = bytearray(b"HCL1")
     for name, samples in probes().items():
+        if name == "packet":  # No live actors on the distant steamer.
+            continue
         label = name.encode("ascii")
         data.extend(struct.pack("<BHH", len(label), len(samples), support(name)))
         data.extend(label)

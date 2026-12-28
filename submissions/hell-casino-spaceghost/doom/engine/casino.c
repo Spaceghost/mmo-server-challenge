@@ -34,8 +34,9 @@ static int glass_lights, separate_hand;
 #include "wardrobe.h"
 int casino_draw_fixture(int type) {
     // These exact map things have sculpted counterparts on the deck.
-    // Keep every other actor in Doom's wall-clipped sprite pass.
-    return !glass_lights || (type != 34 && type != 44 && type != 59 && type != 2028);
+    // Type 30 marks the old palm sprites, including the former planter
+    // in the Glasshouse doorway. Keep every other actor in Doom's pass.
+    return !glass_lights || (type != 30 && type != 34 && type != 44 && type != 59 && type != 2028);
 }
 API void casino_ring(int active, int horizon) {
     in_ring = active;
@@ -246,8 +247,9 @@ API uint32_t *casino_frame(int mode) {
     masked_view = (mode & 3) == 1;
     capture_sprites = (mode & 3) != 0;
     // The automap can skip R_ClearPlanes. Neither view mask applies there.
-    capture_sky = (mode & 2048) && !in_map && !in_ring && !seat;
-    capture_surfaces = (mode & 4096) && !in_map && !in_ring && !seat;
+    // The private quays use the same MAP01 planes, including a shifted horizon.
+    capture_sky = (mode & 2048) && !in_map && !seat;
+    capture_surfaces = (mode & 4096) && !in_map && !seat;
     // The compositor can request wider coverage without receiving more poses.
     costume_limit = capture_sprites && (mode & 1024) ? CANDIDATE_ACTORS : CLOSE_ACTORS;
     D_Display();

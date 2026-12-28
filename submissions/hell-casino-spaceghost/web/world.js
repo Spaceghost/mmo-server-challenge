@@ -7,7 +7,8 @@ import { wallDepth } from "./arena/district.js";
 import { clearLine } from "./arena/geometry.js";
 import { ringPainter, loadCast, warmCast } from "./arena/paint.js";
 import { groundActors } from "./lantern/contact.js";
-import { waterline } from "./lantern/waterline.js";
+import { pavilions } from "./lantern/pavilions.js";
+import { pavilionCamera, stairCamera, waterline } from "./lantern/waterline.js";
 import { loadWardrobe } from "./lantern/wardrobe.js";
 import { installDie, loadGratuity, drawSecondLine } from "./lantern/gratuity.js";
 import { loadLights, lightActors } from "./lantern/bounce.js";
@@ -297,6 +298,7 @@ export function createWorld(canvas, interact, revue, arena, [doom, iwad]) {
     if (!useGlass || failedGlass.has(key)) return;
     if (wantedGlass === key) return openingLantern;
     wantedGlass = key;
+    if (key === "lantern" || pavilions.get(key)?.vista) river?.approach(key);
     // Serialize selection so a fast turn can supersede queued loads. A single
     // canvas, graphics device and shader pipeline survive every crossing.
     const task = Promise.resolve(openingLantern).then(async () => {
@@ -735,9 +737,16 @@ export function createWorld(canvas, interact, revue, arena, [doom, iwad]) {
     doom._casino_ring(p.flags & 2 ? 2 : p.flags & 4 ? 3 : 1, p.horizon);
     const floorEye = doom._casino_pose(x, y, 90 - p.yaw/toRad);
     const isBuild = p.engine === "build" && !!build;
-    const bg = isBuild && build.draw(x, y, floorEye-41+eyeHeight, p.yaw, p.horizon);
+    const glass = !!lantern && glassKey === p.ring.key &&
+      (!pavilions.get(p.ring.key)?.vista || river?.approach(p.ring.key));
+    const height = floorEye-41+eyeHeight;
+    const bg = isBuild && build.draw(x, y, height, p.yaw, p.horizon);
+    // The private districts occupy real sectors in MAP01. Both views
+    // read the same material IDs, with the ring's shifted horizon.
+    const capture = glass && p.ring.wide && river && doom._casino_facets ? 2048 | 4096 : 0;
     if (bg) {
       lastRingPose.x = undefined;
+      if (capture) doom._casino_frame(capture);
       if (ringBuildImage?.data.buffer !== bg.buffer)
         ringBuildImage = new ImageData(new Uint8ClampedArray(bg.buffer,bg.byteOffset,bg.byteLength),640,400);
       surface.putImageData(ringBuildImage,0,0);
@@ -746,11 +755,11 @@ export function createWorld(canvas, interact, revue, arena, [doom, iwad]) {
       const animation = Math.floor(now / 110);
       if (p.first || lastRingPose.x !== x || lastRingPose.y !== y || lastRingPose.yaw !== p.yaw ||
           lastRingPose.horizon !== p.horizon || lastRingPose.eye !== eyeHeight || lastRingPose.animation !== animation ||
-          ringImage?.data.buffer !== doom.HEAPU8.buffer) {
-        const address = doom._casino_frame(0), memory = doom.HEAPU8.buffer;
+          lastRingPose.capture !== capture || ringImage?.data.buffer !== doom.HEAPU8.buffer) {
+        const address = doom._casino_frame(capture), memory = doom.HEAPU8.buffer;
         if (ringImage?.data.buffer !== memory)
           ringImage = new ImageData(new Uint8ClampedArray(memory,address,640*400*4),640,400);
-        lastRingPose = {x,y,yaw:p.yaw,horizon:p.horizon,eye:eyeHeight,animation};
+        lastRingPose = {x,y,yaw:p.yaw,horizon:p.horizon,eye:eyeHeight,animation,capture};
       }
       surface.putImageData(ringImage,0,0);
     }
@@ -759,17 +768,29 @@ export function createWorld(canvas, interact, revue, arena, [doom, iwad]) {
       canvas.dataset.renderer = name;
       canvas.dataset.level = bg ? "HELLBOAT.MAP" : "MAP01";
     }
-    const glass = !!lantern && glassKey === p.ring.key;
     if (glass) {
       lantern.canvas.hidden = false;
       lantern.canvas.style.opacity = "1";
-      lantern.draw(p.x,p.y,eyeHeight,p.yaw,viewWidth,viewHeight,pixelRatio,p.horizon);
+      lantern.draw(p.x,p.y,height,p.yaw,viewWidth,viewHeight,pixelRatio,p.horizon);
     }
+    if (glass && river) {
+      const sky = capture && doom._casino_sky();
+      const planes = capture && doom._casino_floor();
+      const mask = sky || planes;
+      const memory = doom.HEAPU8.buffer;
+      const camera = pavilionCamera(p.ring.key,p.x,p.y,height,p.horizon);
+      river.draw(lantern.canvas,mask && new Uint8Array(memory, mask, 640*400),p.yaw,
+        viewWidth*pixelRatio, {
+          camera, sky: !!sky || !!camera?.hall?.vista, seconds: reducedMotion.matches ? null : now/1000,
+          finishes: planes ? doom._casino_finishes() : 0,
+          facets: planes && new Uint8Array(memory, doom._casino_facets(), 1024),
+        });
+    } else river?.hide();
     const backend = glass ? lantern.backend : "classic";
     if (canvas.dataset.ringSplats !== backend) canvas.dataset.ringSplats = backend;
     costumeExit = false;
     drawRing(p,now,glass,reducedMotion.matches,p.portal && p.site!==2 ? paintExit : null,
-      glass && lights?.get(p.ring.key), viewWidth * pixelRatio);
+      glass && lights?.get(p.ring.key), viewWidth * pixelRatio, p.ring.wide ? deck : null);
     projection.finish();
     if (!costumeExit) wardrobe?.hide();
     if (++frames % 5 === 0) {
@@ -791,7 +812,7 @@ export function createWorld(canvas, interact, revue, arena, [doom, iwad]) {
       doom._casino_tick();
       tickTime -= 1000 / 35;
     }
-    if (arena.active()) { river?.hide(); arenaFrame(now); return; }
+    if (arena.active()) { arenaFrame(now); return; }
     if (wasInRing) {
       wasInRing = false; doom._casino_ring(0,0);
       delete canvas.dataset.ringKey; delete canvas.dataset.horizon; delete canvas.dataset.ringSplats;
@@ -823,7 +844,6 @@ export function createWorld(canvas, interact, revue, arena, [doom, iwad]) {
     const passageOpen = floor?.self && hasStair(floor.room.number, north, separate);
     const along = Math.abs(position.y);
     const room = tableRoom;
-    const nearby = room || nearestTable(position);
     const windows = [];
     let nearestWindow;
     const deckCamera = { ...position, h: eye, yaw, horizon: 0 };
@@ -849,13 +869,21 @@ export function createWorld(canvas, interact, revue, arena, [doom, iwad]) {
       else if (gate || nearestWindow) warmLantern(rings[(gate || nearestWindow.gate).ring].key);
       else if (table && tableDepth(table, goal) > 0) warmLantern(table.key);
       else if (goal && Math.abs(goal.x) < 224 && Math.abs(goal.y) > 3328) warmLantern();
-      else if (tableDepth(nearby, position) > -72) warmLantern(nearby.key);
       else if (passageOpen && !seated && Math.abs(position.x) < 560 && along > 2850) warmLantern();
+      else if (vx || vy) {
+        // A new passenger can be standing in the aisle within the preload
+        // radius. Only fetch the pavilion if the next step brings it closer.
+        const nearby = nearestTable(position);
+        const depth = tableDepth(nearby, position);
+        if (depth > -72 && tableDepth(nearby, {x: position.x + .05*vx, y: position.y + .05*vy}) > depth)
+          warmLantern(nearby.key);
+      }
     }
     const visibleLanding = !!(lantern && glassKey === "lantern" && passageOpen && !inMap && !seated &&
-      along > 3328 && Math.abs(position.x) < 223);
-    const insideGlass = !!(lantern && room && glassKey === room.key && !inMap);
+      along > 3328 && Math.abs(position.x) < 223 && river?.approach());
+    const insideGlass = !!(lantern && room && glassKey === room.key && !inMap && river?.approach(room.key));
     const landingName = north ? "gilt-stair" : "moon-deck";
+    const seconds = reducedMotion.matches ? null : now/1000;
     // The dedicated models fade in over the detailed deck. Keep its camera
     // moving through the doorway, then suspend it once the new view is opaque.
     const opacity = visibleLanding ? Math.min(1, (along - 3328) / 48, (223 - Math.abs(position.x)) / 12)
@@ -891,7 +919,8 @@ export function createWorld(canvas, interact, revue, arena, [doom, iwad]) {
       if (lantern.canvas.style.opacity !== String(opacity)) lantern.canvas.style.opacity = String(opacity);
       try {
         lantern.draw(position.x - (room?.x || 0), position.y - (room?.y || 0),
-          tableGlass && seated ? 34 : eye, yaw, viewWidth, viewHeight, pixelRatio);
+          tableGlass && seated ? 34 : eye, yaw, viewWidth, viewHeight, pixelRatio,
+          0, undefined, seconds);
       } catch (error) {
         console.warn("Lantern Glass render:", error.message);
         failedGlass.add(glassKey);
@@ -920,10 +949,14 @@ export function createWorld(canvas, interact, revue, arena, [doom, iwad]) {
     const sky = outside && doom._casino_sky();
     const flats = outside && doom._casino_facets && doom._casino_floor?.();
     const mask = sky || flats;
-    const shore = river?.draw(deckGlass?.canvas, mask && new Uint8Array(memory, mask, 640*400),
+    const shore = river?.draw(deckGlass?.canvas ?? lantern?.canvas, mask && new Uint8Array(memory, mask, 640*400),
       yaw, viewWidth * pixelRatio, {
-        sky: !!sky, camera: deckCamera, seconds: reducedMotion.matches ? null : now/1000,
-        finishes: flats && doom._casino_finishes(),
+        sky: !!sky || onLanding || tableGlass,
+        fade: glass ? opacity : 1,
+        camera: onLanding ? stairCamera(position.x,position.y,eye)
+          : tableGlass ? pavilionCamera(glassKey,east,northing,seated ? 34 : eye) : deckCamera,
+        seconds,
+        finishes: flats ? doom._casino_finishes() : 0,
         facets: flats && new Uint8Array(memory, doom._casino_facets(), 1024),
       });
     if (!image || image.data.buffer !== memory) {
@@ -962,7 +995,8 @@ export function createWorld(canvas, interact, revue, arena, [doom, iwad]) {
         position.x, position.y, eye, yaw, clothes);
     }
     const cast = wardrobe?.draw(clothes, lights,
-      lightKey, tableGlass ? room : null, yaw, viewWidth * pixelRatio);
+      lightKey, tableGlass ? room : null, yaw, viewWidth * pixelRatio,
+      tableGlass ? {x:east,y:northing,h:seated ? 34 : eye,fade:opacity} : null);
     if (cast) showCast(cast);
     const packetVisible =
       withProps &&

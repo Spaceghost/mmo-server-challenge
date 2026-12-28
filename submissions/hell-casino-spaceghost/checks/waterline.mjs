@@ -13,13 +13,14 @@ try {
   const page = await browser.newPage();
   const errors = [];
   page.on("pageerror", e => errors.push(e.message));
-  let images = 0;
-  await page.route("**/waterline.webp", r => ++images === 1 ? r.continue() : r.abort());
+  let images = 0, wakes = 0;
+  await page.route("**/wake.webp", r => [1,3].includes(++wakes) ? r.continue() : r.abort());
+  await page.route("**/waterline.webp", r => ++images <= 2 ? r.continue() : r.abort());
   const url = new URL("/river-test", base);
   await page.route(url.href, r => r.fulfill({ contentType: "text/html", body: "<!doctype html><body>" }));
   await page.goto(url.href);
   const result = await page.evaluate(async () => {
-    const [{ default: createDoom }, { resources }, { mapBytes, deck }, { waterline }] = await Promise.all([
+    const [{ default: createDoom }, { resources }, { mapBytes, deck }, { stairCamera, waterline }] = await Promise.all([
       import("/doom/engine.js"), import("/doom/resources.js"), import("/map.js"), import("/lantern/waterline.js"),
     ]);
     const [d, wad] = await Promise.all([createDoom(), resources(mapBytes)]);
@@ -66,6 +67,8 @@ try {
       await pause();
     }
     const canvas = anchor.previousElementSibling, gl = canvas.getContext("webgl2");
+    const info = gl.getExtension("WEBGL_debug_renderer_info");
+    const adapter = info && gl.getParameter(info.UNMASKED_RENDERER_WEBGL);
     if (!canvas.classList.contains("waterline") || canvas.width !== 640 || canvas.height !== 400)
       throw Error("Expected a 1:1 mask");
     function read(mask, record=true) {
@@ -113,6 +116,71 @@ try {
       if (Math.abs(crest[i]-trough[i]) > 3) ++ripples;
       if (Math.abs(crest[i]-moved[i]) > 3) ++parallax;
     }
+    // Only entering the landings requests the elevation from the SPZ.
+    if (performance.getEntriesByName(new URL("/lantern/wake.webp", location.href).href).length)
+      throw Error("Loaded the reflection on the ordinary deck");
+    const fore = stairCamera(0,3744,81), aft = stairCamera(0,-3744,81);
+    async function waitForLanding(pass) {
+      for (let i=0; i<300; ++i) {
+        if (pass.draw(anchor,null,0,640,{camera:fore}) && pass.ready()) return;
+        await pause();
+      }
+      throw Error("The moon deck never appeared");
+    }
+    if (river.approach()) throw Error("Premature landing on a cold cache");
+    await waitForLanding(river);
+    if (!river.approach()) throw Error("Ready materials did not open the landing");
+    // Inspect a mip level from each layer of the uploaded array. A
+    // flattened upload can still show a bright reflection from the wheel
+    // while losing all the windows, the hull or the far smokestack.
+    const activeUnit = gl.getParameter(gl.ACTIVE_TEXTURE);
+    gl.activeTexture(gl.TEXTURE9);
+    const texture = gl.getParameter(gl.TEXTURE_BINDING_2D_ARRAY);
+    gl.activeTexture(activeUnit);
+    const framebuffer = gl.createFramebuffer(), layers = [];
+    gl.bindFramebuffer(gl.FRAMEBUFFER,framebuffer);
+    for (let i=0; i<4; i++) {
+      gl.framebufferTextureLayer(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,texture,4,i);
+      if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE)
+        throw Error("Missing packet layer " + i);
+      const mip = new Uint8Array(144*48*4);
+      gl.readPixels(0,0,144,48,gl.RGBA,gl.UNSIGNED_BYTE,mip);
+      layers.push(mip.filter((v,j) => (j&3) === 3 && v > 32).length);
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+    gl.deleteFramebuffer(framebuffer);
+
+    const whole = new Uint8Array(640*400).fill(255);
+    function onStair(camera, seconds, yaw=0, mask=whole) {
+      if (!river.draw(anchor,null,yaw,640,{camera,seconds}) || !river.ready())
+        throw Error("Missing water on the stair");
+      return read(mask,false);
+    }
+    river.draw(anchor,null,0,640,{camera:fore,fade:.25});
+    if (canvas.style.opacity !== "0.25") throw Error("Lost the doorway fade");
+    const open = onStair(fore,null);
+    if (canvas.style.opacity !== "1") throw Error("The doorway stayed translucent");
+    const aftOpen = onStair(aft,null);
+    const bright = onStair(fore,1.9);
+    const reset = onStair(fore,null);
+    // Head back into the pilothouse. Leave exactly the projected
+    // doorway between the carved jambs to the native view, even across the teleport.
+    const threshold = whole.slice();
+    for (let x=0; x<640; ++x) for (let y=0; y<400; ++y) {
+      const h = 41+(199.5-y)*576/320;
+      const east = Math.abs((x-319.5)*576/320);
+      const crown = 128+51*Math.sqrt(Math.max(0,1-(east/220)**2));
+      if (east < 223 && h > -40 && h < crown) threshold[x*400+y]=0;
+    }
+    const forward = onStair(fore,null,Math.PI,threshold);
+    const backward = onStair(aft,null,Math.PI,threshold);
+    let wavelets = 0;
+    for (let i=0; i<open.length; ++i) {
+      if (open[i] !== aftOpen[i] || backward[i] !== forward[i]) throw Error("Visible stair seam");
+      if (open[i] !== reset[i]) throw Error("Water kept moving in reduced motion");
+      if (i >= 200*640*4 && open[i] !== bright[i]) throw Error("Moving sky above the packet");
+      if (Math.abs(open[i]-bright[i]) > 3) wavelets++;
+    }
     pose(1880,3104,0);
     const rail = frame(13);
     draw(rail, turn);
@@ -126,21 +194,46 @@ try {
       await pause();
       if (draw(rail,turn) || canvas.isConnected) throw Error("Lost device covered the native engine");
     } else river.hide();
-    // The second painter sees a refused download. Keep the native pixels
+    // A failed mirror download leaves the background visible. Compare
+    // the two stationary views to isolate the hull and window reflections.
+    const quiet = waterline({capture:true});
+    await waitForLanding(quiet);
+    const dry = anchor.previousElementSibling.getContext("webgl2");
+    const bank = new Uint8Array(640*400*4);
+    dry.readPixels(0,0,640,400,dry.RGBA,dry.UNSIGNED_BYTE,bank);
+    let mirror = 0;
+    for (let i=0; i<bank.length; i+=4) {
+      if (bank[i+3] !== 255) throw Error("Missing shore after reflection failure");
+      if (i >= 200*640*4 && open[i] !== bank[i]) throw Error("Reflections above water");
+      if (open[i] - bank[i] > 4) mirror++;
+    }
+    // An interrupted wake must stay optional. On returning from the
+    // main deck the same renderer can recover the full quiet reflection.
+    quiet.draw(anchor,null,0,640);
+    await waitForLanding(quiet);
+    dry.readPixels(0,0,640,400,dry.RGBA,dry.UNSIGNED_BYTE,bank);
+    for (let i=0; i<bank.length; ++i)
+      if (Math.abs(open[i]-bank[i])>1) throw Error("Reflection did not recover");
+    quiet.hide();
+    // The last painter sees a refused shore download. Keep the native pixels
     // and avoid issuing a request every frame.
     const blocked = waterline();
     for (let i=0; i<12; i++) {
+      if (blocked.approach()) throw Error("An unlit landing covered the native view");
       if (blocked.draw(anchor, rail, turn, 640)) throw Error("Accepted missing art");
       await pause();
     }
-    return { counts, changed, worst, ripples, parallax, lost: !!loss };
+    return { adapter, counts, changed, worst, ripples, parallax, wavelets, mirror, layers, lost: !!loss };
   });
-  assert.equal(images, 2);
+  assert.equal(images, 3);
+  assert.equal(wakes, 4);
   assert.deepEqual(errors, []);
   assert.deepEqual(result.counts, [153380,153380,153380,176124]);
   assert(result.changed > 100000, "Banks should differ");
   assert(result.worst <= 1, "Full turn should agree to one byte");
   console.log(result);
+  assert(result.layers.every(n => n > 50) && new Set(result.layers).size === 4);
+  assert(result.mirror > 500 && result.wavelets > 3000, "Expected the reflected paddleboat");
   assert(result.ripples > 1000 && result.parallax > 500, "Expected ripples with time and camera motion");
 } finally {
   await browser.close();

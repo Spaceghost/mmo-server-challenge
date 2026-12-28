@@ -193,7 +193,11 @@ def strike(image, rgba):
         r = 9 if y < 7 else 6
         stroke([(i,y+.33*math.sin(i*1.28+y*2)) for i in range(-r,r+1)],.18)
 
-    def gold(u,v, tilt=None):
+    # Keep just the square of the held pose that contains the coin.
+    # The second byte clips the highlight to the unobstructed metal.
+    stamp = bytearray(2*size*size)
+
+    def gold(u,v, tilt=None, sample=None):
         # Sample the projected relief between texel centres. A fixed
         # quarter-unit step keeps the rim's contrast independent of scale.
         x, y = (20+u)*S-.5, (20+v)*S-.5
@@ -203,6 +207,8 @@ def strike(image, rgba):
             return ((1-a)*relief[k]+a*relief[k+1])*(1-b) + ((1-a)*relief[k+size]+a*relief[k+size+1])*b
         step = S//4
         h = field(at)
+        if sample is not None:
+            stamp[sample] = min(255,round(255*h))
         edge = .49*(field(at+step)-field(at-step))+.71*(field(at+size*step)-field(at-size*step))
         sheen = math.exp(-((u+.46*v+8)/5)**2)
         energy = .42+.17*h+.64*edge+.19*sheen-.005*(u+v)
@@ -245,8 +251,23 @@ def strike(image, rgba):
             if image[p+3] == 0:
                 continue
             amount = min(1,(17.7-r)*2, (11.1+.075*x*x-y)*2)
-            for k,c in enumerate(gold(u,v)):
+            k0 = 2*(size*j+i-23*S)
+            assert 0 <= i-23*S < size and 0 <= j < size
+            stamp[k0+1] = round(image[p+3]*amount)
+            for k,c in enumerate(gold(u,v,sample=k0)):
                 image[p+k] = round(c*amount+image[p+k]*(1-amount))
+
+    with tempfile.TemporaryDirectory() as work:
+        src, dst = Path(work)/"relief", Path(work)/"normals"
+        src.write_bytes(b"HGM\1" + stamp)
+        subprocess.run([BAKER, src, dst], check=True)
+        plate = dst.read_bytes()
+    assert len(plate) == 3*size*size
+    path = OUT/"relief.webp"
+    subprocess.run(["magick", "-size", f"{size}x{size}", "-depth", "8", "rgb:-",
+                    "-define", "webp:lossless=true", "-strip", str(path)], input=plate, check=True)
+    if subprocess.check_output(["magick", path, "-depth", "8", "rgb:-"]) != plate:
+        raise ValueError("The codec changed the normals of the coin")
 
 
 def tailor(image, tossed):

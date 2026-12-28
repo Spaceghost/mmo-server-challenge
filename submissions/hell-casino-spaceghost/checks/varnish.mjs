@@ -1,0 +1,113 @@
+// Reflect one red fixture in a known tile floor. Moving the observer by
+// x must move its mirror image by -320*x/depth at the native resolution.
+import assert from "node:assert/strict";
+import { graphicsArgs } from "./graphics.mjs";
+const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || "playwright-core");
+const [base] = process.argv.slice(2);
+if (!base) throw Error("Pass the game URL on a local bridge");
+const browser = await chromium.launch({
+  executablePath: process.env.CHROME_BIN, args: graphicsArgs("webgl2"),
+});
+try {
+  const page = await browser.newPage();
+  const errors = [], warnings = [];
+  page.on("pageerror", e => errors.push(e.message));
+  page.on("console", msg => { if (msg.text().includes("Keeping the broad reflections")) warnings.push(msg.text()); });
+  const url = new URL("/varnish-test", base);
+  await page.route(url.href, r => r.fulfill({contentType:"text/html", body:"<!doctype html><body>"}));
+  await page.goto(url.href);
+  const {atlas, tile} = await page.evaluate(() => {
+    const page = document.createElement("canvas");
+    page.width = 512;
+    page.height = 65;
+    const ctx = page.getContext("2d");
+    ctx.fillStyle = "black";
+    ctx.fillRect(0,0,512,65);
+    // Lamp (0,280,96), radius 600. Only red radiance. Ground at height 0.
+    for (const [i,p] of [0,280,96,600].entries()) {
+      const k = p*4 + (i === 3 ? 0 : 32768);
+      ctx.fillStyle = "rgb("+[k%256,k>>8,i === 0 ? 120 : 0]+")";
+      ctx.fillRect(i,0,1,1);
+    }
+    ctx.fillStyle = "rgb(255,128,0)";
+    ctx.fillRect(0,1,64,64);
+    const atlas = page.toDataURL().split(",")[1];
+    page.width = page.height = 1024;
+    ctx.fillStyle = "rgb(96,96,96)";
+    ctx.fillRect(0,0,1024,1024);
+    return {atlas, tile:page.toDataURL().split(",")[1]};
+  });
+  await page.route("**/HCTILE.webp", r => r.fulfill({contentType:"image/png", body:Buffer.from(tile,"base64")}));
+  let visits = 0;
+  await page.route("**/promenade-gleam.webp", r => ++visits === 1
+    ? r.fulfill({contentType:"image/png", body:Buffer.from(atlas,"base64")}) : r.abort());
+  const result = await page.evaluate(async () => {
+    const {waterline} = await import("/lantern/waterline.js");
+    const facets = new Uint8Array(1024), mask = new Uint8Array(640*400).fill(1);
+    facets[5] = 2;
+    let stamps = 0;
+    const draw = WebGL2RenderingContext.prototype.drawArraysInstanced;
+    WebGL2RenderingContext.prototype.drawArraysInstanced = function(...args) {
+      stamps++;
+      return draw.apply(this,args);
+    };
+    async function tour() {
+      const anchor = document.createElement("canvas"), plate = waterline({capture:true});
+      document.body.append(anchor);
+      async function take(x, yaw, layer = 3) {
+        facets[4] = layer;
+        for (let i=0;i<250;++i) {
+          plate.draw(anchor,mask,yaw,640,{facets,finishes:1<<(layer-1),camera:{x,y:0,h:48},sky:false});
+          if (plate.ready()) {
+            const gl = anchor.previousElementSibling.getContext("webgl2");
+            const pixels = new Uint8Array(640*200*4);
+            gl.readPixels(0,0,640,200,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
+            if (gl.getError() || !pixels[3]) throw Error("Missing floor");
+            return pixels;
+          }
+          await new Promise(done => setTimeout(done,40));
+        }
+        throw Error("Missing lighting response");
+      }
+      const start = await take(0,0);
+      const n = stamps;
+      await take(0,.25);
+      if (stamps !== n) throw Error("Repainted reflection on turning");
+      const right = await take(64,0);
+      const carpet = await take(64,0,4);
+      plate.hide();
+      return {start,right,carpet,draws:stamps-n};
+    }
+    const lit = await tour(), plain = await tour();
+    if (lit.carpet.some((v,i) => v !== plain.carpet[i])) throw Error("Gloss on carpet");
+    function focus(image, reference) {
+      // Locate the core, excluding the deliberately broader penumbra.
+      let peak = 0, count = 0, x = 0, y = 0;
+      for (let i=0;i<image.length;i+=4) peak = Math.max(peak,image[i]-reference[i]);
+      for (let i=0;i<image.length;i++) {
+        const diff = image[i]-reference[i];
+        if (diff === 0) continue;
+        if (diff < 0 || i%4) throw Error("The red fixture affected another channel");
+        if (diff < .86*peak) continue;
+        x += ((i/4)%640+.5)*diff;
+        y += (Math.floor(i/(640*4))+.5)*diff;
+        count += diff;
+      }
+      return {x:x/count, y:y/count, count,peak};
+    }
+    return {first:focus(lit.start,plain.start), second:focus(lit.right,plain.right),
+      moved:lit.draws, unlit:plain.draws};
+  });
+  console.log(JSON.stringify(result));
+  assert.deepEqual(errors,[]);
+  assert.equal(visits,2);
+  assert.equal(warnings.length,1);
+  assert.equal(result.moved,1);
+  assert.equal(result.unlit,0);
+  for (const [pos,offset] of [[result.first,0],[result.second,64]]) {
+    assert(pos.peak>35 && pos.count>2000 && Math.abs(pos.x-(320-320*offset/280))<6);
+    assert(Math.abs(pos.y-(200-320*(48+96)/280))<7);
+  }
+} finally {
+  await browser.close();
+}

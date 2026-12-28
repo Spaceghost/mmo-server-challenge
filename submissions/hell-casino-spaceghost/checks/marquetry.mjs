@@ -14,7 +14,7 @@ try {
   page.on("pageerror", e => errors.push(e.message));
   page.on("request", req => {
     const name = new URL(req.url()).pathname.split("/").pop();
-    if (/^(HC[A-Z]+|MAHOGANY|ROSEWOOD|footlights|waterline)\.webp$/.test(name)) fetches.push(name);
+    if (/^(HC[A-Z]+|MAHOGANY|ROSEWOOD|transom|footlights|waterline)\.webp$/.test(name)) fetches.push(name);
   });
   // A missing patch must not suppress other surfaces or change the mask.
   await page.route("**/HCPLANK.webp", r =>
@@ -71,7 +71,7 @@ try {
       if (gl.getError() !== gl.NO_ERROR) throw Error("Could not read a frame");
       return data;
     }
-    const counts = new Array(10).fill(0);
+    const counts = new Array(11).fill(0);
     async function coverage(pass, camera, skip = 0) {
       for (let i=0; i<250; ++i) {
         const data = read(pass,camera,camera.x+i*.02);
@@ -87,7 +87,7 @@ try {
             if (alpha) throw Error("Painted outside a loaded surface");
           } else if (!alpha) waiting = true;
           else {
-            const density = axis < 2 ? .76 : (axis === 3 ? .87 : .92);
+            const density = layer === 11 ? 1 : axis < 2 ? .76 : (axis === 3 ? .87 : .92);
             if (Math.abs(alpha-255*density)>1.5) throw Error("Unexpected opacity "+alpha);
           }
         }
@@ -104,7 +104,7 @@ try {
     }
     await coverage(plate,planks);
     const names = ["HCPLANK","HCPARQ","HCTILE","HCRUNNER","HCDAMASK","HCIRON",
-      "MAHOGANY","ROSEWOOD","HCCOFF","HCGLASS"];
+      "MAHOGANY","ROSEWOOD","HCCOFF","HCGLASS","transom"];
     const requests = performance.getEntriesByType("resource").map(e => e.name.split("/").pop());
     for (const [i,name] of names.entries()) {
       if (requests.includes(name+".webp") !== !!(planks.finishes & 1<<i))
@@ -148,6 +148,27 @@ try {
       throw Error("Expected the south wall");
     const intercept = new DataView(panel.facets.buffer).getInt16(code*4+2,true);
     const wall = tracking(panel,154,(intercept-panel.y)/320);
+    // Three WAD patches share one continuous transom. View the same
+    // mullion from either side at equal depth and check the mirror image.
+    const glass = pose(224,208);
+    const back = pose(224,400,270);
+    for (const window of [glass,back]) {
+      await coverage(plate,window);
+      const id = window.mask[320*400+200];
+      if (window.facets[id*4] !== 11 || window.facets[id*4+1] !== 1)
+        throw Error("Expected a transom on both faces");
+    }
+    const picture = tracking(glass,200,80/320,glass.mask[320*400+199]);
+    const left = read(plate,glass,glass.x);
+    const right = read(plate,back,back.x);
+    let reflected = 0, reversed = 0;
+    for (let i=16; i<624; ++i) {
+      const u = 4*(200*640+i), v = 4*(200*640+639-i);
+      reflected += Math.abs(left[u]-right[v]);
+      reversed += Math.abs(left[u]-right[u]);
+    }
+    if (reflected > reversed*.4 || reversed < 5000)
+      throw Error("Transom orientation "+[reflected,reversed]);
     // A lift or a door may move without changing the shape of the mask.
     // Change only the intercept, then put back the original plane.
     const moved = {...panel,facets:panel.facets.slice()};
@@ -162,14 +183,15 @@ try {
     const mixed = pose(-1040,-2448);
     if ((mixed.finishes & 33) !== 33) throw Error("Expected contiguous iron and teak");
     await coverage(fresh,mixed,1);
-    return {counts,deck,wall,ceiling};
+    return {counts,deck,wall,ceiling,picture,reflected,reversed};
   });
   assert.deepEqual(errors, []);
   assert.equal(fetches.filter(name => name === "HCPLANK.webp").length,2);
   assert.equal(fetches.filter(name => name === "waterline.webp").length,0);
+  assert.equal(fetches.filter(name => name === "transom.webp").length,1);
   console.log(JSON.stringify(result));
   assert(result.counts.every(n => n>90000));
-  for (const {n,aligned,fixed} of [result.deck,result.wall,result.ceiling])
+  for (const {n,aligned,fixed} of [result.deck,result.wall,result.ceiling,result.picture])
     assert(n > 1000 && fixed > 2 && aligned < fixed*.2, JSON.stringify(result));
 } finally {
   await browser.close();

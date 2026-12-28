@@ -1,5 +1,5 @@
 import { shade } from "./dye.js";
-import { gloveLight } from "./bounce.js";
+import { gloveLight, coinLight } from "./bounce.js";
 
 // Install once, before the first toss. A missing die keeps PUFF's four
 // native frames independently of whether the hand sheet is available.
@@ -45,21 +45,81 @@ export function drawSecondLine(ctx, sheet, p, elapsed, quiet, clearance = 0) {
   ctx.restore();
 }
 
+// The die and its projected relief are exactly registered to the held
+// pose. Decode the normal once and shade only the small patch of metal.
+async function burnish() {
+  const side = 320, image = new Image();
+  image.src = new URL("./relief.webp", import.meta.url);
+  await image.decode();
+  if (image.naturalWidth !== side || image.naturalHeight !== side) throw Error("Invalid die relief");
+  const plate = new OffscreenCanvas(side,side);
+  const ctx = plate.getContext("2d");
+  ctx.drawImage(image,0,0);
+  const pixels = ctx.getImageData(0,0,side,side);
+  const dye = pixels.data;
+  // Many flecks share a normal. Shade each direction once per turn.
+  // Zero is the unlit background. The two input bytes identify a direction.
+  const ids = new Uint16Array(65536), lookup = new Uint16Array(side*side);
+  const normals = [0,0,0], weight = new Uint8Array(side*side);
+  for (let i = 0; i < weight.length; ++i) {
+    const p = i*4;
+    weight[i] = dye[p+2];
+    if (weight[i]) {
+      const key = (dye[p]<<8) | dye[p+1];
+      if (!ids[key]) {
+        ids[key] = normals.length/3;
+        const nx = (dye[p]-128)/127, ny = (dye[p+1]-128)/127;
+        normals.push(nx, ny, Math.sqrt(Math.max(0,1-nx*nx-ny*ny)));
+      }
+      lookup[i] = ids[key];
+    }
+    dye[p] = 255;
+    dye[p+1] = 244;
+    dye[p+2] = 179;
+    dye[p+3] = 0;
+  }
+  const light = new Float32Array(normals.length/3);
+  const slope = new Float32Array(normals);
+  // Two Gaussian lobes in squared normal distance, one for the polish
+  // and a broader one for the grain. The argument is 1-dot(N,H).
+  const response = new Float32Array(4097);
+  for (let i=0; i<response.length-1; ++i)
+    response[i] = .94*Math.exp(-.119*i/8) + .33*Math.exp(-.017*i/8);
+  return (c,[x,y,z,gain]) => {
+    // Direction is quantized for reuse. Renormalize before evaluating
+    // the narrow lobe to preserve its brightness as the viewer turns.
+    const factor = 8192/Math.hypot(x,y,z);
+    for (let i=1, p=3; i<light.length; ++i, p+=3) {
+      const dot = slope[p]*x+slope[p+1]*y+slope[p+2]*z;
+      const index = Math.max(0, Math.min(4096, Math.round(8192-dot*factor)));
+      light[i] = gain/255*response[index];
+    }
+    for (let i=0; i<weight.length; ++i) dye[4*i+3] = weight[i]*light[lookup[i]];
+    ctx.putImageData(pixels,0,0);
+    c.save();
+    c.globalCompositeOperation = "source-atop";
+    c.drawImage(plate, 92,0,160,160);
+    c.restore();
+  };
+}
+
 // Both native poses, reconstructed at eight samples per axis by Glassworks.
 // Doom keeps the toss clock, seat and automap state. A missing or damaged
 // sheet leaves the original HCHAND patch in the WAD's own sprite pass.
 export async function loadGratuity() {
+  const highlights = burnish().catch(e => console.warn("Keeping the engraved die",e.message));
   const image = new Image();
   image.src = new URL("./gratuity.webp", import.meta.url);
   await image.decode();
   if (image.naturalWidth !== 1472 || image.naturalHeight !== 2176)
     throw Error("Invalid gratuity poses");
+  const shine = await highlights;
   const canvas = document.createElement("canvas");
   canvas.className = "gratuity";
   canvas.setAttribute("aria-hidden", "true");
   canvas.hidden = true;
   const c = canvas.getContext("2d");
-  let previous;
+  let previous, matte;
   function hide() {
     if (!canvas.hidden) canvas.hidden = true;
   }
@@ -77,31 +137,27 @@ export async function loadGratuity() {
       previous = null;
     }
     const levels = gloveLight(fields, key, x, y, h, yaw);
-    const glint = pose === 1 && !quiet ? Math.round(84*Math.sin(2*yaw + x/180 + y/240)) : 0;
-    if (previous && previous.pose === pose && previous.glint === glint &&
-        levels.every((v,i) => v === previous.levels[i])) return;
+    const ray = pose === 1 && shine && !quiet && coinLight(fields,key,x,y,h,yaw);
+    const glint = ray ? ray.join() : "";
+    if (previous && previous.pose === pose && levels.every((v,i) => v === previous.levels[i])) {
+      if (previous.glint === glint) return;
+      // A turn can move the reflection without changing diffuse light.
+      // Restore just this square from the last unpolished impression.
+      c.clearRect(92,0,160,160);
+      c.drawImage(matte,92,0,160,160);
+    } else {
+      const stamp = () => c.drawImage(image, 0,(pose-1)*1088,1472,1088,0,0,736,544);
+      shade(c, stamp, 736, 544, levels);
+      if (pose === 1 && shine) {
+        const edge = 40*scale;
+        if (matte?.width !== edge) matte = new OffscreenCanvas(edge,edge);
+        const m = matte.getContext("2d");
+        m.globalCompositeOperation = "copy";
+        m.drawImage(canvas,23*scale,0,edge,edge,0,0,edge,edge);
+      }
+    }
     previous = { pose, glint, levels };
-    function stamp() {
-      c.drawImage(image, 0, (pose-1)*1088, 1472,1088, 0,0,736,544);
-    }
-    shade(c, stamp, 736, 544, levels);
-    if (pose === 1) {
-      c.save();
-      // The reflection moves across the oblique face above the thumb.
-      c.globalCompositeOperation = "source-atop";
-      c.beginPath();
-      c.rect(90,0,164,128);
-      c.clip();
-      c.beginPath();
-      c.ellipse(171,82,68,75,-.46,0,Math.PI*2);
-      const band = c.createLinearGradient(126+glint,60,216+glint,104);
-      band.addColorStop(0,"#fff1b800");
-      band.addColorStop(.52,"#fff1b83d");
-      band.addColorStop(1,"#fff1b800");
-      c.fillStyle = band;
-      c.fill();
-      c.restore();
-    }
+    if (ray) shine(c,ray);
   }
   return { canvas, draw, hide };
 }
