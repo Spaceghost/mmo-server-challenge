@@ -13,16 +13,21 @@ def main():
                         help="executable to test with the current directory's terrain.txt")
     parser.add_argument("--per-player", action="store_true",
                         help="give every player a separate UDP queue and compare every byte total")
+    parser.add_argument("--verify-ticks", action="store_true",
+                        help="check each player's delivered segments, STATE counts and tick sequence "
+                             "after warmup (implies --per-player, requires stable sessions)")
     args = parser.parse_args()
     cpus = sorted(os.sched_getaffinity(0))
     # Prefer separate CPUs for the drains, but allow a smaller test machine.
     server_cpus = ",".join(map(str, cpus[:2]))
     drains = cpus[2:4] or cpus
     library = (tools / "forward.so").resolve(strict=True)
-    env = dict(os.environ, CROWD_PLAYER_SOCKETS="1" if args.per_player else "0")
+    dedicated = args.per_player or args.verify_ticks
+    env = dict(os.environ, CROWD_PLAYER_SOCKETS="1" if dedicated else "0")
     for key, value in dict(PORT=28400, CROWD=28000, HOTSPOT_SEED=594494449,
                            CHASE_PERCENT=40, WARM_TICKS=1650, SAMPLE_TICKS=180).items():
         env.setdefault(key, str(value))
+    env["CROWD_VERIFY_TICKS"] = env["SAMPLE_TICKS"] if args.verify_ticks else "0"
     readers = []
     try:
         for i in range(2):
@@ -49,7 +54,11 @@ def main():
     result = json.loads(run.stdout)
     queues = [json.loads(out) for out, _ in outputs]
     result["received_payload_bytes"] = sum(q["bytes"] for q in queues)
-    if args.per_player:
+    if args.verify_ticks:
+        for field in ("gro_messages", "bad_streams", "received_tick_ends",
+                      "received_state_records", "received_datagrams"):
+            result[field] = sum(q[field] for q in queues)
+    if dedicated:
         sent = result.pop("sent_by_player")
         received = [0] * int(env["CROWD"])
         for shard, totals in enumerate(queues):
@@ -57,6 +66,13 @@ def main():
         result["player_sockets"] = len(received)
         result["mismatched_players"] = sum(x != y for x, y in zip(sent, received, strict=True))
     print(json.dumps(result))
+    if args.verify_ticks:
+        ticks = result["players"] * result["sample_ticks"]
+        if (result["bad_streams"] or result["errors"] or result["incomplete"] or result["tick_gaps"]
+                or result["received_tick_ends"] != ticks
+                or result["tick_ends"] != ticks
+                or result["received_state_records"] != result["state_records"]):
+            raise SystemExit("UDP snapshots differ after delivery")
     if result.get("mismatched_players"):
         raise SystemExit("Per-player UDP byte totals differ")
     if result["sent_payload_bytes"] != result["received_payload_bytes"]:

@@ -349,6 +349,19 @@ I repeated the original, updated, updated, original order with 28,000 separate s
 
 All 112,000 per-player totals matched, accounting for 139,639,470,942 payload bytes. The simulation produced 5,040,000 tick markers on each run with no gaps or decode errors. The updated build sent 7.7% more STATE records in this window. Mean server CPU including Linux sends fell 1.3%. The largest p99 exceeded two seconds on the shared host. These are throughput and delivery measurements. The checks on individual sockets compare byte counts, so they cannot detect reordering or equal-length substitutions.
 
+#### Checking ticks on the receiving sockets
+
+Use `--verify-ticks` to check a fixed population with one UDP socket per player. Start the measurement after everyone has joined. Each [receiver](udp_drain.c) splits any Linux GRO batches at the reported segment size, including the short tail. It checks the session, tick and segment numbers, STATE frame lengths and final TICK_END. The [runner](forward.py) compares the number of delivered records and ticks to the sender’s decoder. This loopback check requires in-order delivery. The live client can reassemble packets that arrive out of order.
+
+```sh
+CROWD=13500 CROWD_NAMES=1 WARM_TICKS=800 SAMPLE_TICKS=90 HOTSPOT_SEED=718494030 \
+  python3 -B research/scaling/forward.py --verify-ticks
+```
+
+The [receiver test](../../checks/udp-stream.c) changes individual bytes without changing the size of the batch. It also checks a lost tick, a duplicate, a truncated message and a shorter final segment. Run it with `python3 -B checks/udp-forward.py` after building the stock navigation driver.
+
+With the server at `be0d0b6`, these 90 ticks crossed loopback in 2,248,540 datagrams. The receivers recovered 126,488,723 STATE records and 1,215,000 TICK_END frames. Every queue matched its byte total, accounting for 1,806,511,951 bytes. The replay advances the simulation clock directly. Elapsed work reached 319 ms at p99 on the shared host, far above a 50 ms real-time tick.
+
 #### Earlier queue and flush comparisons
 
 The [earlier loopback test](#reproduction) used the fixed waypoint driver with 28,000 clients, 1,100 warmup ticks and 150 measured ticks. Two CPUs ran the server and two drained UDP. With `FANOUT_GATHER` set to 0, 1, 1, 0 in succession, CPU excluding decode was 192.420, 178.255, 176.670 and 182.594 ms per tick. The two receivers accounted for all 17.62 GB in each run. Sharing rows reduced mean CPU time by 5.4% including kernel delivery. This test runs without a 20 Hz clock.

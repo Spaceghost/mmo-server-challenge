@@ -1,4 +1,4 @@
-/* Receive one half of a fixed-input replay over real loopback UDP.
+/* Receive half a fixed-input replay over real loopback UDP.
  * On SIGTERM, finish draining queued data and report the received byte count. */
 #define _GNU_SOURCE
 #include <arpa/inet.h>
@@ -11,6 +11,7 @@
 #include <sys/epoll.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
+#include <stdint.h>
 
 enum { BATCH = 8, SERVER_PORTS = 16, BASE_PORT = 17300 };
 static volatile sig_atomic_t stopping;
@@ -24,6 +25,96 @@ static void stop(int sig) {
 static void fail(const char *operation) {
     perror(operation);
     exit(2);
+}
+
+/* Audit the fixed-population loopback run after the kernel has split GSO
+ * and possibly joined packets again with GRO. One queue belongs to one
+ * session. The guest decoder checks the actual contents before delivery. */
+
+struct stream {
+    uint32_t session, tick, part, parts, ends;
+    unsigned long long rows, packets;
+    int broken;
+};
+
+static inline unsigned read16(const unsigned char *p) {
+    return p[0] | ((unsigned)p[1] << 8);
+}
+
+static inline uint32_t read32(const unsigned char *p) {
+    return read16(p) | ((uint32_t)read16(p + 2) << 16);
+}
+
+/* Order is a property we test on loopback. The live client can tolerate
+ * reordering. The first measured tick follows an unobserved warmup. */
+static int snapshot(struct stream *s, const unsigned char *p, unsigned n) {
+    if (n < 21 || n > 1400 || p[0] != 5 || p[17] != s->part || p[17] >= p[18])
+        return 0;
+    uint32_t session = read32(p + 1), tick = read32(p + 9);
+    if (!s->packets) {
+        s->session = session;
+        s->tick = tick;
+    }
+    if (!s->part) s->parts = p[18];
+    if (s->session != session || s->tick != tick || s->parts != p[18]) return 0;
+    unsigned chunks = read16(p + 19);
+    p += 21;
+    n -= 21;
+    for (unsigned i = 0; i < chunks; ++i) {
+        if (n < 6) return 0;
+        unsigned size = read16(p + 4) + 6;
+        if (size > n) return 0;
+        p += size;
+        n -= size;
+    }
+    int end = 0;
+    while (n >= 2 && read16(p)) {
+        unsigned len = read16(p);
+        if (len + 2 > n || end) return 0;
+        if (p[2] == 0x82) {
+            if (len < 7 || read32(p + 3) != tick || len != 7 + 13 * read16(p + 7))
+                return 0;
+            s->rows += read16(p + 7);
+        } else if (p[2] == 0x87) {
+            if (len != 19 || read32(p + 3) != tick) return 0;
+            end = 1;
+        }
+        p += len + 2;
+        n -= len + 2;
+    }
+    /* GSO may zero-pad nonterminal segments to a common width. */
+    for (unsigned i = 0; i < n; ++i)
+        if (p[i]) return 0;
+    ++s->part;
+    if (end != (s->part == s->parts)) return 0;
+    if (end) {
+        ++s->tick;
+        ++s->ends;
+        s->part = 0;
+    }
+    ++s->packets;
+    return 1;
+}
+
+static int audit_receive(struct stream *s, struct mmsghdr *message, const unsigned char *p) {
+    struct msghdr *h = &message->msg_hdr;
+    unsigned left = message->msg_len, width = left;
+    if (!left || (h->msg_flags & MSG_CTRUNC)) return 0;
+    for (struct cmsghdr *c = CMSG_FIRSTHDR(h); c; c = CMSG_NXTHDR(h, c)) {
+        if (c->cmsg_level != IPPROTO_UDP || c->cmsg_type != UDP_GRO) continue;
+        if (c->cmsg_len < CMSG_LEN(sizeof(int))) return 0;
+        int segment;
+        memcpy(&segment, CMSG_DATA(c), sizeof segment);
+        if (segment <= 0 || segment > 1400) return 0;
+        width = (unsigned)segment;
+    }
+    while (left) {
+        unsigned n = left < width ? left : width;
+        if (!snapshot(s, p, n)) return 0;
+        left -= n;
+        p += n;
+    }
+    return 1;
 }
 
 int main(int argc, char **argv) {
@@ -42,6 +133,8 @@ int main(int argc, char **argv) {
     }
     const char *mode = getenv("CROWD_PLAYER_SOCKETS");
     int separate = mode && atoi(mode);
+    const char *verify = getenv("CROWD_VERIFY_TICKS");
+    unsigned expected = separate && verify ? strtoul(verify, NULL, 10) : 0;
     int first = atoi(argv[1]);
     int groups = separate ? (int)players : (int)(players + SERVER_PORTS - 1) / SERVER_PORTS;
     /* Only the receiver needs extra descriptors. Never change the hard limit. */
@@ -56,7 +149,7 @@ int main(int argc, char **argv) {
         }
         if (setrlimit(RLIMIT_NOFILE, &limit)) fail("setrlimit");
     }
-    struct queue { int fd; unsigned long long bytes; };
+    struct queue { int fd; unsigned long long bytes; struct stream audit; };
     struct queue *queues = calloc(groups, sizeof *queues);
     if (!queues) fail("calloc");
     int poller = epoll_create1(EPOLL_CLOEXEC);
@@ -85,10 +178,15 @@ int main(int argc, char **argv) {
     }
     struct mmsghdr messages[BATCH] = {0};
     struct iovec iov[BATCH];
+    _Alignas(struct cmsghdr) unsigned char control[BATCH][CMSG_SPACE(sizeof(int))];
     for (int i = 0; i < BATCH; ++i) {
         iov[i] = (struct iovec){payload[i], sizeof payload[i]};
         messages[i].msg_hdr.msg_iov = &iov[i];
         messages[i].msg_hdr.msg_iovlen = 1;
+        if (expected) {
+            messages[i].msg_hdr.msg_control = control[i];
+            messages[i].msg_hdr.msg_controllen = sizeof control[i];
+        }
     }
     fputs("ready\n", stderr);
     unsigned long long bytes = 0, messages_read = 0;
@@ -118,11 +216,29 @@ int main(int argc, char **argv) {
                     return 2;
                 }
                 q->bytes += messages[j].msg_len;
+                if (expected) {
+                    if (!audit_receive(&q->audit, &messages[j], payload[j])) q->audit.broken = 1;
+                    /* recvmmsg replaces the capacity with the length received. */
+                    messages[j].msg_hdr.msg_controllen = sizeof control[j];
+                }
             }
         }
     }
     for (int i = first; i < groups; i += 2) bytes += queues[i].bytes;
     printf("{\"bytes\":%llu,\"gro_messages\":%llu", bytes, messages_read);
+    if (expected) {
+        unsigned broken = 0;
+        unsigned long long rows = 0, ends = 0, packets = 0;
+        for (int i = first; i < groups; i += 2) {
+            const struct stream *s = &queues[i].audit;
+            if (s->broken || s->ends != expected || s->part) ++broken;
+            rows += s->rows;
+            ends += s->ends;
+            packets += s->packets;
+        }
+        printf(",\"bad_streams\":%u,\"received_state_records\":%llu,"
+               "\"received_tick_ends\":%llu,\"received_datagrams\":%llu", broken, rows, ends, packets);
+    }
     if (separate) {
         printf(",\"received_by_player\":[");
         for (int i = first; i < groups; i += 2)
@@ -131,4 +247,5 @@ int main(int argc, char **argv) {
     }
     puts("}");
     free(queues);
+    return 0;
 }
