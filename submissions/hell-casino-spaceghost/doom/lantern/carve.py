@@ -1,5 +1,4 @@
 """Carve the Lantern Glass landings in Doom map units and light them with Glassworks."""
-import gzip
 import math
 from pathlib import Path
 import random
@@ -7,6 +6,7 @@ import struct
 import subprocess
 
 import optics
+import panes
 
 HERE = Path(__file__).resolve().parent
 UNIT = 64.0
@@ -357,26 +357,10 @@ def clock(cloud):
     cloud.tube((0, 147, 0), (0, 177, 0), 1.45, GILT, optics.GOLD)
 
 
-def leaded_glass():
-    """Resolve the original triptych through the native view's own palette."""
-    glass = (HERE.parent / "pilot-glass.idx").read_bytes()
-    base = gzip.decompress((HERE.parents[1]/"web"/"doom"/"freedoom-base.gz").read_bytes())
-    _, count, directory = struct.unpack_from("<4sII", base)
-    palette = next(offset for offset, _, name in struct.iter_unpack("<II8s", base[directory:directory+16*count])
-                   if name.rstrip(b"\0") == b"PLAYPAL")
-    return [base[palette+i*3:palette+i*3+3] for i in glass]
-
-
 def fanlight(cloud):
-    glass = leaded_glass()
     def opening(x):
         return math.sqrt(max(0, 1-(x/218)**2))
-    for x in range(-216, 218):
-        bottom, top = 60+63*opening(x), 127+49*opening(x)
-        for h in range(math.ceil(bottom), math.ceil(top)):
-            i = int((x+218)/436*384)
-            j = min(127, int((top-h)/(top-bottom)*128))
-            cloud.dot((x,h,0),(.73,.73,.36),glass[j*384+i],material=optics.LIGHT)
+    panes.panel(cloud, -218, 0, opening)
     for lift, spread in ((60, 63), (127, 49)):
         curve(cloud, [(x, lift+spread*opening(x), 0) for x in range(-218,219,2)], 2, GILT)
     for x in (-72, 72):

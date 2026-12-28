@@ -25,7 +25,7 @@ priv fn rgb(mut src: std.bytes.Reader) -> color.Rgb fails { std.Malformed } {
 priv fn bake(data: [u8]) -> Vec<u8> fails { std.Malformed } {
     let src = std.bytes.Reader.new(data)
     let .Some(magic) = src.u32_le() else { fail std.Malformed { at: src.pos() } }
-    if magic == 0x02344748 || magic == 0x02384748 || magic == 0x01344c48 {
+    if magic == 0x02344748 || magic == 0x02384748 || magic == 0x01344c48 || magic == 0x01504748 {
         let .Some(w) = src.u32_le() else { fail std.Malformed { at: src.pos() } }
         let .Some(h) = src.u32_le() else { fail std.Malformed { at: src.pos() } }
         // The tallest full-length paintings have 807 source rows. Keep
@@ -33,6 +33,7 @@ priv fn bake(data: [u8]) -> Vec<u8> fails { std.Malformed } {
         if w == 0 || h == 0 || w > 512 || h > 864 || src.remaining() != w.to_u64()*h.to_u64()*4 {
             fail std.Malformed { at: src.pos() }
         }
+        if magic == 0x01504748 { return pane_axes(data[12..], w.to_u64(), h.to_u64()) }
         if magic == 0x01344c48 { return livery(data[12..]) }
         if magic == 0x02384748 {
             if w > 184 || h > 136 { fail std.Malformed { at: src.pos() } }
@@ -85,7 +86,7 @@ priv fn bake(data: [u8]) -> Vec<u8> fails { std.Malformed } {
         let .Some(g) = src.u8() else { fail std.Malformed { at: src.pos() } }
         let .Some(b) = src.u8() else { fail std.Malformed { at: src.pos() } }
         let .Some(finish) = src.u8() else { fail std.Malformed { at: src.pos() } }
-        if finish == 0 || (finish > 15 && finish != 255) { fail std.Malformed { at: src.pos() } }
+        if finish == 0 || (finish > 17 && finish != 255) { fail std.Malformed { at: src.pos() } }
         let dye = color.Rgb.from_srgb_u8(r, g, b)
         shade(mut out, 3*i, Surface { pos, normal, dye, finish }, lamps, panels, probes, fill, radius)
     }

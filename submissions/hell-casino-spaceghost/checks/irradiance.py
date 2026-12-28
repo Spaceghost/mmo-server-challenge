@@ -1,5 +1,6 @@
 """Validate the linear-light bake, without requiring a GPU or Retina."""
 from pathlib import Path
+import gzip
 import json
 import math
 import sys
@@ -7,6 +8,8 @@ import sys
 LANTERN = Path(__file__).resolve().parents[1] / "doom" / "lantern"
 sys.path.insert(0, str(LANTERN))
 from carve import panorama
+from optics import pack_cloud
+from panes import ellipse
 from probes import AXES, BAY, RESOLUTION, SAMPLES, irradiance, palace, scene
 
 
@@ -55,6 +58,25 @@ def test_panorama():
     assert field([0,255,255,0,63,65],3) == [0,255,255,0,63,65]
 
 
+def test_windows():
+    # Rebuild each 2D covariance from the two stored radii and the SPZ
+    # quaternion. The arch transform includes a large shear at the ends.
+    for angle in (0, math.pi/4, -math.pi/3, math.pi/2):
+        c, s = math.cos(angle), math.sin(angle)
+        for width, shear, height in ((1, 0, 1), (436/384, 4.9, .51), (436/384, -1.2, .42)):
+            (r, t, _), (qx, qy, qz) = ellipse(c*c-s*s, 2*c*s, width, shear, height)
+            assert qx == qy == 0 and 0 < t <= r
+            a = 2*math.asin(qz)
+            u, v = math.cos(a), math.sin(a)
+            for x, y in ((1, 0), (0, 1), (1, -1)):
+                # Along the edge and across it in the original image.
+                i, j = width*x + shear*y, height*y
+                expected = (.46*(i*c+j*s))**2 + (.92*(j*c-i*s))**2
+                actual = (r*(x*u+y*v))**2 + (t*(y*u-x*v))**2
+                assert abs(expected-actual) < 1.e-9
+    assert ellipse(0, 0, 1, 0, 1)[0] == (.65, .65, .18)
+
+
 def test_shutters():
     from shadows import shutters
     # The private ring's iron cover blocks the overhead lamp. The wall
@@ -97,7 +119,13 @@ def test_probes():
 
 
 if __name__ == "__main__":
+    # The optional compressor must leave the entire SPZ byte stream intact.
+    for raw in (b"", bytes(range(256)), bytes(range(256))*512):
+        encoded = pack_cloud(raw)
+        assert gzip.decompress(encoded) == raw
+        assert len(encoded) <= len(gzip.compress(raw, compresslevel=9, mtime=0))
     test_integral()
     test_panorama()
+    test_windows()
     test_probes()
     test_shutters()

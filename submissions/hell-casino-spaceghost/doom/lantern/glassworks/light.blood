@@ -104,12 +104,17 @@ priv fn shade(mut out: Vec<u8>, offset: u64, face: Surface, lights: [Lamp], pane
     let v = (if std.f32.abs(n.y) > 0.7 { p.z } else { p.y }) * 0.04
     let layer = materials.eval_recipe(recipe(face.finish), u, v, 1931)
     let fleck = noise.Noise { seed: 1875 }.perlin3(p.x*0.09, p.y*0.09, p.z*0.09)
+    let glass = face.finish == 16
+    let lead = face.finish == 17
     let rough = std.f32.clamp(layer.roughness + 0.14*fleck.value, 0.04, 0.96)
     // Authored dyes preserve the identity of each room. The material
     // contributes grain, occlusion, microscopic normal and lobe width.
     let tint = layer.color
     let grain = (0.92 + 0.18*fleck.value + 0.13*std.f32.sqrt(tint.r+tint.g+tint.b))*layer.ao
-    let ripple: f32 = if face.finish == 15 { 0.095 } else { 0.024*rough }
+    // Both windows lie in the XY plane. Flip their relief with the normal
+    // so the two sides have the same microscopic reflecting surface.
+    let ripple: f32 = if glass { 0.08*n.z } else if lead { 0.017*n.z }
+                      else if face.finish == 15 { 0.095 } else { 0.024*rough }
     let normal = unit(Direction {
         x: n.x + ripple*fleck.gradient.x
         y: n.y + ripple*fleck.gradient.y
@@ -127,7 +132,10 @@ priv fn shade(mut out: Vec<u8>, offset: u64, face: Surface, lights: [Lamp], pane
         let visible = visibility(p, light, panels)
         if visible <= 0.0 { continue }
         let dir = unit(to)
-        let cosine = std.f32.clamp(dot(normal, dir), 0.0, 1.0)
+        // A partition has a single sheet of glass that can be viewed and
+        // illuminated from both rooms. Mirror directions are sign invariant.
+        let side = dot(normal, dir)
+        let cosine = std.f32.clamp(if glass || lead { std.f32.abs(side) } else { side }, 0.0, 1.0)
         let falloff = (1.0-r2)*(1.0-r2)/(1.0+3.5*r2)
         let amount = visible*falloff*(0.12 + 0.88*cosine)
         spill.r += light.tint.r*amount
@@ -135,6 +143,14 @@ priv fn shade(mut out: Vec<u8>, offset: u64, face: Surface, lights: [Lamp], pane
         spill.b += light.tint.b*amount
         let strength = amount*(light.tint.r + light.tint.g + light.tint.b)/3.0
         illuminate(mut gloss, normal, dir, light.tint, power, strength)
+    }
+    if glass || lead {
+        // Preserve the transom's own transmitted colour. The raised metal
+        // gets a dimmer finish, even where it borders a very bright pane.
+        let k: f32 = if glass { 0.11 } else { 0.055 }
+        let gain = k*std.f32.min(0.37+gloss.weight, 1.25)/gloss.weight
+        encode(mut out, diffuse, color.Rgb.new(gain, gain, gain), gloss, offset)
+        return
     }
     let lit = color.Rgb.new(diffuse.r*grain*spill.r, diffuse.g*grain*spill.g, diffuse.b*grain*spill.b)
     // Limit total energy under a chandelier, keeping each bulb's colour

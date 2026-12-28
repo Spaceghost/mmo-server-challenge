@@ -3,8 +3,9 @@ import json
 import math
 
 import optics
+import panes
 from carve import (Cloud, BRASS, GILT, CREAM, CEDAR, VELVET, JADE, IRON, PEWTER, GLASS,
-                   circlet, curve, lamp, leaded_glass, medallion, pendant, shade)
+                   circlet, curve, lamp, medallion, pendant, shade)
 from stage import BAY, fixtures, palace, slabs, walls
 from rooms import furnish
 
@@ -304,14 +305,9 @@ def runner(c):
 
 
 def transoms(c):
-    glass = leaded_glass()
     for side,start in [(-1,-512),(1,128)]:
         # One piece of stained glass, visible on both faces of the partition.
-        for row in range(128):
-            for col in range(384):
-                rgb = glass[row*384+col]
-                c.dot((start+col+.5,127.5-row,287.32),(.68,.68,.23),shade(rgb,1.09),
-                      .97,material=optics.LIGHT)
+        panes.panel(c, start, 287.32)
         for z in (286,321):
             for h,dye,r in ((3,INK,1.8),(7,GILT,.56),(124,BRASS,1.9),(128,LEAF,.62)):
                 c.rod((start,h,z),(start+384,h,z),r,dye)

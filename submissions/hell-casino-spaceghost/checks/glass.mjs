@@ -292,13 +292,27 @@ for (const [name, expected] of files) {
   assert.equal(data.length, 16 + 92 * count, name);
   if (expected != null) assert.equal(count, expected, name);
   const origin = origins.get(name);
-  let glossy = 0;
+  let glossy = 0, glass = 0, shaped = 0, reflected = 0, metal = 0;
   for (let i = 0; i < count; ++i) {
     const pos = 16 + 9 * i;
+    let pane = false;
     if (expected != null) {
       // Twelve fractional bits and 64 map units per SPZ unit.
       const east = data.readIntLE(pos, 3) / 64, south = data.readIntLE(pos + 6, 3) / 64;
       assert(Math.abs(east) <= size / 2 && Math.abs(south) <= size / 2);
+      if (name === "deck/0_0" && south >= -287.34 && south <= -286.88 &&
+          Math.abs(east) >= 128 && Math.abs(east) % 1 === .5) {
+        // The two 384×128 partitions run along y=287.32. Lead lines
+        // stand up to 0.42 map units proud of the transparent panes.
+        const h = data.readIntLE(pos + 3, 3) / 64;
+        if (h > 0 && h < 128 && h % 1 === .5) {
+          pane = true;
+          glass++;
+          if (south > -287.12) metal++;
+          const scale = 16 + 13*count + 3*i;
+          if (data[scale] !== data[scale+1]) shaped++;
+        }
+      }
       const col = Math.floor((origin[0] + east - west) / step);
       const row = Math.floor((origin[1] - south - bottom) / step);
       const cell = row * width + col;
@@ -318,9 +332,14 @@ for (const [name, expected] of files) {
     for (let j = order4; j < order4 + 27; ++j) {
       if (data[j] !== 128) {
         glossy++;
+        if (pane) reflected++;
         break;
       }
     }
+  }
+  if (name === "deck/0_0") {
+    assert.equal(glass, 2*384*128);
+    assert(metal > 0 && metal < glass && shaped > glass/2 && reflected > glass/2);
   }
   assert(glossy, "No fourth-order coefficients in " + name);
   fourthOrder += glossy;

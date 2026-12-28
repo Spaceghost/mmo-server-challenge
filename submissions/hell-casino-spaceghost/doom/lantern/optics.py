@@ -16,6 +16,7 @@ OUT = Path(os.environ.get("CLOUD_DIR", HERE.parents[1] / "web" / "lantern"))
 BAKER = Path(os.environ.get("GLASSWORKS", HERE.parents[1] / "build" / "glassworks"))
 # Keep the numbers in light.blood's recipe() in sync.
 WALNUT, OAK, PLANK, VELVET, KILIM, GOLD, SILVER, IRON, MARBLE, ENAMEL, LINEN, LEATHER, TILE, LACQUER, WATER = range(1, 16)
+STAIN, LEAD = 16, 17
 LIGHT = 255
 WARM = (2.65, 1.60, .82)
 COOL = (.52, 1.52, 2.10)
@@ -104,13 +105,57 @@ def bake(name, cloud):
         return packed[:3*count], packed[3*count:]
 
 
+@cache
+def _deflate():
+    """Optional offline compressor. Both paths write ordinary gzip SPZ."""
+    try:
+        import ctypes as c
+        from ctypes.util import find_library
+        name = find_library("deflate")
+        if not name:
+            return None
+        lib = c.CDLL(name)
+        lib.libdeflate_alloc_compressor.argtypes = [c.c_int]
+        lib.libdeflate_alloc_compressor.restype = c.c_void_p
+        lib.libdeflate_gzip_compress.argtypes = [c.c_void_p, c.c_void_p, c.c_size_t, c.c_void_p, c.c_size_t]
+        lib.libdeflate_gzip_compress.restype = c.c_size_t
+        lib.libdeflate_free_compressor.argtypes = [c.c_void_p]
+        lib.libdeflate_free_compressor.restype = None
+        return lib
+    except (ImportError, OSError, AttributeError):
+        return None
+
+
+def pack_cloud(raw):
+    packed = gzip.compress(raw, compresslevel=9, mtime=0)
+    lib = _deflate()
+    if lib is None:
+        return packed
+    import ctypes
+    # Give the compressor room only for a smaller stream. A zero return
+    # means it didn't fit. Keep the standard encoder's stream in that case.
+    out = ctypes.create_string_buffer(len(packed)-1)
+    handle = lib.libdeflate_alloc_compressor(12)
+    if not handle:
+        return packed
+    try:
+        size = lib.libdeflate_gzip_compress(handle, raw, len(raw), out, len(out))
+    finally:
+        lib.libdeflate_free_compressor(handle)
+    if size:
+        packed = out[:size]
+        if gzip.decompress(packed) != raw:
+            raise ValueError("SPZ payload changed during compression")
+    return packed
+
+
 def write(name, cloud):
     count = len(cloud.alphas)
     color, sh = bake(name, cloud)
     header = struct.pack("<4sIIBBBB", b"NGSP", 3, count, 4, 12, 1, 0)
     raw = b"".join((header, cloud.positions, cloud.alphas, color, cloud.scales, cloud.rotations, sh))
     assert len(raw) == 16 + 92 * count
-    encoded = gzip.compress(raw, compresslevel=9, mtime=0)
+    encoded = pack_cloud(raw)
     dst = OUT / (name + ".spz")
     dst.parent.mkdir(parents=True, exist_ok=True)
     dst.write_bytes(encoded)

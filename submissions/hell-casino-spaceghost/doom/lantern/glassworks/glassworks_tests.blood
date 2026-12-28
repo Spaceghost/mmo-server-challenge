@@ -48,7 +48,7 @@ test "the ambient cube chooses the correct side and blends at diagonal normals" 
     assert reverse.r + reverse.g + reverse.b == 0.0
 }
 
-test "emissive glass has a DC colour but no view-dependent light" {
+test "an unlit surface has a DC colour but no view-dependent light" {
     let out = Vec.with_capacity<u8>(75)
     for _ in 0..3 { out.push(0) }
     let black = color.Rgb.new(0.0, 0.0, 0.0)
@@ -221,4 +221,41 @@ test "blocking the same part of a lamp twice preserves the penumbra" {
     assert visibility(p, lamp, posts) == 1.0
     let canopy = Panel { axis: 1, plane: 4.0, u0: -12.0, u1: 1.0, v0: -15.0, v1: -5.0 }
     assert shadow(p, Direction { x: 0.0, y: 6.0, z: -10.0 }, 1.0, canopy) == 1.0
+}
+
+
+test "stained glass axes align to the gradient and are flat on a solid dye" {
+    let pixels: [u8; 12] = [0,0,0,255, 10,10,10,255, 255,245,230,255]
+    let x = pane_axes(pixels, 3, 1)
+    let y = pane_axes(pixels, 1, 3)
+    assert x.len() == 6
+    assert y.len() == 6
+    assert x[2] > 230 && x[3] == 128
+    assert y[2] < 26 && y[3] == 128
+    let flat = pane_axes([42,12,8,255], 1, 1)
+    assert flat[0] == 128 && flat[1] == 128
+}
+
+test "a two-sided pane reflects a lamp behind the supplied normal" {
+    let p = Direction { x: 0.0, y: 0.0, z: 0.0 }
+    let n = Direction { x: 0.0, y: 0.0, z: 1.0 }
+    let lamp = Lamp { pos: Direction { x: 0.0, y: 0.0, z: -1.0 },
+                       tint: color.Rgb.new(1.0, 0.8, 0.2), reach: 50.0, first: 0, end: 0 }
+    let cube = [color.Rgb.new(0.5, 0.5, 0.5); 6]
+    let a = Vec.with_capacity<u8>(75)
+    let b = Vec.with_capacity<u8>(75)
+    for _ in 0..3 {
+        a.push(0)
+        b.push(0)
+    }
+    let face = Surface { pos: p, normal: n, dye: color.Rgb.from_srgb_u8(110, 50, 230), finish: 16 }
+    shade(mut a, 0, face, [lamp], [], [p], cube, 10.0)
+    face.normal.z = -1.0
+    shade(mut b, 0, face, [lamp], [], [p], cube, 10.0)
+    for i in 0..75 { assert a[i] == b[i] }
+    let fourth = false
+    for i in 48..75 {
+        if a[i] != 128 { fourth = true }
+    }
+    assert fourth
 }
