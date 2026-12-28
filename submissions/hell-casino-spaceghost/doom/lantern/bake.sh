@@ -7,6 +7,6 @@ if [ -z "${GLASSWORKS:-}" ]; then
     mkdir -p "$(dirname -- "$GLASSWORKS")"
     (cd "$here/glassworks" && blood build -o "$GLASSWORKS")
 fi
-for scene in optics engrave wardrobe armory carve tables promenade ../arena/carve ../arena/quays; do
+for scene in optics engrave wardrobe armory carve tables promenade waterline ../arena/carve ../arena/quays; do
     python3 -B "$here/$scene.py"
 done

@@ -7,6 +7,7 @@ import { wallDepth } from "./arena/district.js";
 import { clearLine } from "./arena/geometry.js";
 import { ringPainter, loadCast, warmCast } from "./arena/paint.js";
 import { groundActors } from "./lantern/contact.js";
+import { waterline } from "./lantern/waterline.js";
 import { loadWardrobe } from "./lantern/wardrobe.js";
 import { installDie, loadGratuity, drawSecondLine } from "./lantern/gratuity.js";
 import { loadLights, lightActors } from "./lantern/bounce.js";
@@ -52,6 +53,7 @@ export function createWorld(canvas, interact, revue, arena, [doom, iwad]) {
   const traced = document.getElementById("traced");
   let lantern = null, lanternBase, lanternSurface, foreground, foregroundPixels, gratuity, wardrobe;
   let deckGlass = null, deckRequested = false, deckOverlap = false;
+  const river = useGlass && doom._casino_sky ? waterline() : null;
   let openingLantern, glassKey, wantedGlass, onLanding = false, tableGlass = false;
   const failedGlass = new Set();
   let build, loadingBuild, aboardBuild = false, leftGallery = true, requestedBuild = false;
@@ -122,6 +124,7 @@ export function createWorld(canvas, interact, revue, arena, [doom, iwad]) {
   function rendererName() {
     if (arena.active() || seated || inMap) gratuity?.hide();
     if (arena.active() || inMap) wardrobe?.hide();
+    if (arena.active() || inMap || !deckGlass) river?.hide();
     if (arena.active()) {
       traced.hidden = true;
       if (lanternBase) lanternBase.hidden = true;
@@ -788,7 +791,7 @@ export function createWorld(canvas, interact, revue, arena, [doom, iwad]) {
       doom._casino_tick();
       tickTime -= 1000 / 35;
     }
-    if (arena.active()) { arenaFrame(now); return; }
+    if (arena.active()) { river?.hide(); arenaFrame(now); return; }
     if (wasInRing) {
       wasInRing = false; doom._casino_ring(0,0);
       delete canvas.dataset.ringKey; delete canvas.dataset.horizon; delete canvas.dataset.ringSplats;
@@ -910,9 +913,13 @@ export function createWorld(canvas, interact, revue, arena, [doom, iwad]) {
     const northing = position.y - (tableGlass ? room.y : 0);
     gratuity?.draw(pose, lights, lightKey, east, northing, eye, yaw, reducedMotion.matches,
       viewWidth * pixelRatio);
-    const off = doom._casino_frame((masked ? 1 : capture ? 2 : 0) |
+    const outside = river && litDeck && !glass && !inMap;
+    const off = doom._casino_frame((masked ? 1 : capture ? 2 : 0) | (outside ? 2048 : 0) |
       (litDeck || glass ? 4 : 0) | (pose ? 8 : 0) | (wardrobe && (litDeck || glass) ? wardrobe.mode : 0));
     const memory = doom.HEAPU8.buffer;
+    const sky = outside && doom._casino_sky();
+    const shore = river?.draw(deckGlass?.canvas, sky && new Uint8Array(memory, sky, 640*400),
+      yaw, viewWidth * pixelRatio);
     if (!image || image.data.buffer !== memory) {
       image = new ImageData(
         new Uint8ClampedArray(memory, off, 640 * 400 * 4),
@@ -944,8 +951,8 @@ export function createWorld(canvas, interact, revue, arena, [doom, iwad]) {
       lightActors(foregroundPixels, pixels, spriteMask, layer, lights,
         lightKey, east, northing, eye, yaw, clothes);
     } else if (masked && litDeck) {
-      // Bit 2 preserves the native sky over the path tracer.
-      lightActors(pixels, pixels, spriteMask, 3, lights, "promenade",
+      // Retain the native sky above the tracer until the river has rendered.
+      lightActors(pixels, pixels, spriteMask, shore ? 1 : 3, lights, "promenade",
         position.x, position.y, eye, yaw, clothes);
     }
     const cast = wardrobe?.draw(clothes, lights,

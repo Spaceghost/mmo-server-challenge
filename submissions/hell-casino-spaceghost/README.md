@@ -79,7 +79,7 @@ Twenty hosts work the boat. Press **H** or tap **Talk** near a host to hear thei
 | V or **Automap** | Open or close Doom’s automap. |
 | Brass bell | Ring for a play-chip comp. Tipping and the bell share the v1 USE cooldown. |
 
-Walk the moonlight promenade for a view over the gunwale. Taking the same stair brings friends to the same landing, and walking it in reverse brings them back. The four invitations in a Midnight Passage vary each run. Find the purser by the bell, visit the hosts on your card and spend lamp oil for three seals. Their other offers range from a sure dance for two seals to a double-or-nothing encore. Carry the key to Cabin Zero. Its trunk offers a silver palisade for two center defenses or a signet for one rank of guards in the next game against the house.
+Walk the moonlight promenade for [a view over the gunwale](doom/README.md#moonrise-on-the-open-promenade). Face east for the harvest moon or west for the lights of the French Quarter. Taking the same stair brings friends to the same landing, and walking it in reverse brings them back. The four invitations in a Midnight Passage vary each run. Find the purser by the bell, visit the hosts on your card and spend lamp oil for three seals. Their other offers range from a sure dance for two seals to a double-or-nothing encore. Carry the key to Cabin Zero. Its trunk offers a silver palisade for two center defenses or a signet for one rank of guards in the next game against the house.
 
 **The Midnight Revue** has four walk-up acts. Answer the pianist’s melody at the Orpheum. Catch three ghost lights as they rise through the reeds in the Heron Conservatory. Throw the Paddlewheel Gallery’s steam lever on both strokes. Steer between the pilothouse lanterns before the sandbars reach your bow. A returned tip within eight seconds lets both passengers sign a duet at the same act. Four stamps let you call the **Belle of Yesterday** alongside the moonlight promenade. She stays in sight after you put down the playbill. Two passengers can also exchange tips at the rail to bring her alongside them for a minute, on any playbill. A fresh bill deals another tune and river channel. This browser keeps your playbill between visits. The four painted instruments load as they come into view. Calling the Belle loads her portrait. The duet uses the same witnessed tip as the rest of the promenade.
 
@@ -213,6 +213,7 @@ node checks/lantern.mjs http://127.0.0.1:8090/ webgpu
 node checks/lantern.mjs http://127.0.0.1:8090/ classic
 node checks/lighting.mjs http://127.0.0.1:8090/ webgl2
 node checks/lighting.mjs http://127.0.0.1:8090/ webgpu
+node checks/waterline.mjs http://127.0.0.1:8090/
 node checks/table-worlds.mjs http://127.0.0.1:8090/ webgl2
 node checks/table-worlds.mjs http://127.0.0.1:8090/ webgpu
 node checks/build-deck.mjs http://127.0.0.1:8090/

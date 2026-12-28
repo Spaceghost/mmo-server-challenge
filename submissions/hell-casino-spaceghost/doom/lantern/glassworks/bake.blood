@@ -25,6 +25,10 @@ priv fn rgb(mut src: std.bytes.Reader) -> color.Rgb fails { std.Malformed } {
 priv fn bake(data: [u8]) -> Vec<u8> fails { std.Malformed } {
     let src = std.bytes.Reader.new(data)
     let .Some(magic) = src.u32_le() else { fail std.Malformed { at: src.pos() } }
+    if magic == 0x01475248 {
+        if src.remaining() != 2*2172*724*3 { fail std.Malformed { at: src.pos() } }
+        return river_splats(data[4..], 2048, 724, 124)
+    }
     if magic == 0x02344748 || magic == 0x02384748 || magic == 0x01344c48 || magic == 0x01504748 {
         let .Some(w) = src.u32_le() else { fail std.Malformed { at: src.pos() } }
         let .Some(h) = src.u32_le() else { fail std.Malformed { at: src.pos() } }

@@ -68,6 +68,9 @@ replace('r_things.c','    R_DrawSprite (spr);','    R_DrawSprite (spr); --casino
 replace('r_things.c','    colfunc = basecolfunc;\n}', '    colfunc = basecolfunc;\n    casino_peer_column = 0;\n}')
 replace('r_main.c','    R_ClearPlanes ();','    extern void casino_begin_view(void);\n    casino_begin_view();\n    R_ClearPlanes ();')
 replace('r_plane.c','    colfunc ();','    extern void casino_column(int,int,int,int);\n                    casino_column(dc_x,dc_yl,dc_yh,-1);\n                    colfunc ();')
+replace('r_plane.c','    spanfunc ();', '''    extern void casino_plane(int,int,int);
+    casino_plane(ds_y,ds_x1,ds_x2);
+    spanfunc ();''')
 
 
 # The view renders four times as many native pixels. Visplane columns must hold y=399.

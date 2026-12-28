@@ -1,5 +1,24 @@
 namespace glassworks
 
+test "both riverbanks wrap through the adjacent painting with an isotropic flat sky" {
+    let fields = Vec.with_capacity<u8>(384)
+    for side in 0..2 {
+        for _ in 0..192 { fields.push(if side == 0 { 30 } else { 210 }) }
+    }
+    let cloud = river_splats(fields, 14, 4, 2)
+    assert cloud.len() == 28*4*4
+    for i in 0..28 {
+        let k = 4*(28+i)
+        assert cloud[k+3] > 0
+        assert cloud[k] == cloud[k+1] && cloud[k+1] == cloud[k+2]
+        if i == 0 { assert cloud[k] == 182 }
+        if i == 1 { assert cloud[k] == 58 }
+        if i == 14 { assert cloud[k] == 58 }
+        if i == 15 { assert cloud[k] == 182 }
+        if i == 7 || i == 21 { assert cloud[k+3] == 0x77 }
+    }
+}
+
 test "degree four reconstructs a fourth power lobe in any direction" {
     let pole = unit(Direction { x: 0.24, y: -0.65, z: 0.1 })
     let fit = lobe(pole, 4.0)
