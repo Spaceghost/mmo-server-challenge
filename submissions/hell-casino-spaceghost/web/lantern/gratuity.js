@@ -1,3 +1,4 @@
+import { shade } from "./dye.js";
 import { gloveLight } from "./bounce.js";
 
 // Install once, before the first toss. A missing die keeps PUFF's four
@@ -49,23 +50,9 @@ export async function loadGratuity() {
     function stamp() {
       c.drawImage(image, 0, (pose-1)*1088, 1472,1088, 0,0,736,544);
     }
-    // Modulate the RGB channels on the canvas without a per-frame readback.
-    const high = Math.max(64, ...levels);
-    c.save();
-    c.globalCompositeOperation = "copy";
-    stamp();
-    if (high > 64) {
-      c.globalCompositeOperation = "lighter";
-      c.globalAlpha = high/64 - 1;
-      stamp();
-      c.globalAlpha = 1;
-    }
-    c.globalCompositeOperation = "multiply";
-    c.fillStyle = "rgb(" + levels.map(v => Math.round(255*v/high)).join(" ") + ")";
-    c.fillRect(0,0,736,544);
-    c.globalCompositeOperation = "destination-in";
-    stamp();
+    shade(c, stamp, 736, 544, levels);
     if (pose === 1) {
+      c.save();
       // The reflection moves across the oblique face above the thumb.
       c.globalCompositeOperation = "source-atop";
       c.beginPath();
@@ -79,8 +66,8 @@ export async function loadGratuity() {
       band.addColorStop(1,"#fff1b800");
       c.fillStyle = band;
       c.fill();
+      c.restore();
     }
-    c.restore();
   }
   return { canvas, draw, hide };
 }

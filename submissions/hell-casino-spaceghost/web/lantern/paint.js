@@ -87,15 +87,13 @@ export async function landing(canvas, gpu, lost, { capture = false } = {}) {
       const still = Math.abs(x - oldX) < 0.1 && Math.abs(y - oldY) < 0.1 &&
         eye === oldEye && yaw === oldYaw && horizon === oldHorizon && doorY === oldDoor;
       // Give hairlines and distant metalwork a denser grid when the
-      // camera rests. One refinement per stance. Software adapters keep
-      // their budget and high-DPI screens retain their native resolution
-      // up to the backing-store limit.
+      // camera rests. Double the physical grid once per stance, including
+      // on high-DPI screens. Capture and software use their own budgets.
       const now = performance.now();
       if (!still) refineAfter = now + 350;
       const extent = Math.max(width, 1.6 * height);
-      const target = !capture && !software && now >= refineAfter
-        ? Math.max(pixelRatio, Math.min(2, 3072 / extent))
-        : pixelRatio;
+      const refine = !capture && !software && now >= refineAfter;
+      const target = refine ? 2 * pixelRatio : pixelRatio;
       const ratio = Math.min(target, (software ? 960 : 4096) / extent);
       const w = Math.max(1, Math.round(width * ratio)),
         h = Math.max(1, Math.round(height * ratio));

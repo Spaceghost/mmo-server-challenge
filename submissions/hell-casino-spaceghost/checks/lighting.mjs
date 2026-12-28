@@ -58,6 +58,40 @@ try {
   assert.deepEqual(reverse, [32,96,255,255, 0,0,0,0, 128,96,64,255, 128,96,64,255]);
   assert.deepEqual(original.slice(0, 4), [64,96,128,255]);
   assert.deepEqual(restored, first);
+  // Sweep coverage on dark and light texels. Compare premultiplied
+  // channels since unpremultiplying a faint edge magnifies rounding.
+  const edges = await page.evaluate(async () => {
+    const { dyeCache } = await import("/lantern/dye.js");
+    const atlas = new OffscreenCanvas(256, 2);
+    const c = atlas.getContext("2d");
+    const swatch = c.createImageData(256, 2);
+    for (let i = 0; i < 512; ++i)
+      swatch.data.set([34, 102, 180, i % 256], 4*i);
+    c.putImageData(swatch, 0, 0);
+    const source = c.getImageData(0,0,256,2).data;
+    const dye = dyeCache(1);
+    const trials = [];
+    for (const levels of [[64,64,64,64,64,64], [128,64,32,32,64,128], [48,74,70], [42,31,52]]) {
+      const dst = dye(atlas, 0,0,256,2, levels).getContext("2d");
+      const pix = dst.getImageData(0,0,256,2).data;
+      let coverage = 0, worst = 0;
+      for (let i = 0; i < 512; ++i) {
+        const alpha = source[4*i+3];
+        if (pix[4*i+3] !== alpha) ++coverage;
+        for (let k = 0; k < 3; ++k) {
+          const gain = levels[(i >= 256 && levels.length === 6 ? 3 : 0) + k];
+          const lit = Math.min(255, source[4*i+k]*gain/64);
+          worst = Math.max(worst, alpha/255*Math.abs(lit - pix[4*i+k]));
+        }
+      }
+      trials.push({coverage, worst});
+    }
+    return trials;
+  });
+  for (const { coverage, worst } of edges) {
+    assert.equal(coverage, 0);
+    assert(worst <= 3, "Fringe error in shaded pose " + worst);
+  }
   const shadows = await page.evaluate(async () => {
     const { groundActors } = await import("/lantern/contact.js");
     const ctx = new OffscreenCanvas(640, 400).getContext("2d", { willReadFrequently: true });
@@ -135,7 +169,17 @@ try {
         if (different(repeat)) unstable++;
         else if (different(reduced)) changed++;
       }
-      return { backend: view.backend, ...view.stats(), visible, changed, unstable, resting, moving, burst };
+      // At 2× device density a stationary view should still refine.
+      // Render an actual turn first so the idle timer starts afresh.
+      const dense = [0, -82, 41, .02, w, h, 2];
+      await new Promise(done => setTimeout(done, 80));
+      view.draw(...dense);
+      const turning = [canvas.width, canvas.height];
+      await new Promise(done => setTimeout(done, 420));
+      view.draw(...dense);
+      const settled = [canvas.width, canvas.height];
+      return { backend: view.backend, ...view.stats(), visible, changed, unstable,
+        resting, moving, turning, settled, burst };
     } finally {
       view.dispose();
     }
@@ -146,7 +190,11 @@ try {
   assert.equal(result.splats, splats);
   assert.equal(result.degree, 4);
   assert.deepEqual(result.moving, [640, 400]);
-  if (process.env.CASINO_VULKAN === "1") assert.deepEqual(result.resting, [1280, 800]);
+  if (process.env.CASINO_VULKAN === "1") {
+    assert.deepEqual(result.resting, [1280, 800]);
+    assert.deepEqual(result.turning, [1280, 800]);
+    assert.deepEqual(result.settled, [2560, 1600]);
+  }
   assert(result.visible > 50000);
   assert(result.changed > 100 + result.unstable, "Missing degree-four contribution");
 } finally {
