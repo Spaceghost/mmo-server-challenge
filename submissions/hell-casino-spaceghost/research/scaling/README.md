@@ -367,6 +367,15 @@ We restarted the server and the stock referee four times, alternating which buil
 
 Mean bytes per player per second during scoring fell **7.1%**, from 19,439 to 18,058. All four holds passed every visibility and movement check, with zero late USE replies, missed ticks or dropped connections. Jitter varied even on the same revision. Two runs per build on a shared machine cannot establish a consistent latency gain. [All four reports in `comparison`](referee.json)
 
+A second comparison at **5,100** used the same settings and order, in the same interactive session as the [confirmation](#five-minute-confirmation-at-5000). Both runs on the new server passed. The original passed once, matching the best p99 of 61 ms. Average traffic during scoring fell **6.0%**, from 20,491 to 19,266 bytes per player per second. All four held every tick and passed every visibility and movement check. [Raw reports and file digests](confirmation.json)
+
+| Run | Server | Jitter p95 / p99 ms | Input p95 / p99 ms | B/player/s | Late USEs | Verdict |
+| ---: | --- | ---: | ---: | ---: | ---: | --- |
+| 1 | `f71818a` | 48 / 103 | 75 / 93 | 19,692 | 1 | Fail |
+| 2 | `f6f85a5` | 36 / 80 | 73 / 86 | 18,640 | 0 | Pass |
+| 3 | `f6f85a5` | 33 / 61 | 73 / 89 | 19,892 | 0 | Pass |
+| 4 | `f71818a` | 32 / 61 | 76 / 92 | 21,290 | 0 | Pass |
+
 #### What happened above 5,000
 
 A 110-second test at 5,250 passed with 28 / 47 ms jitter. The same three server workers and three referee threads recorded **80 / 286 ms** over five minutes. The other six short trials either failed or overloaded the referee. Two 120-second controls with one server worker missed over 15% of tick slots.

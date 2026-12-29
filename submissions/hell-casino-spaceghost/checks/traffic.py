@@ -258,6 +258,13 @@ def check_referee():
     assert original.startswith("f71818a") and updated.startswith("f6f85a5")
     assert comparison["cpus"] == [0, 1, 2, 3] and comparison["warmup"] == "instant"
     assert comparison["workers"] == data["bot_threads"] == 3 and not comparison["sender_threads"]
+    check_pairs(data, 5000, 19439, 18058, late=0)
+
+
+def check_pairs(data, count, old_rate, new_rate, late):
+    comparison = data["comparison"]
+    original, updated = comparison["baseline"], data["server"]
+    assert comparison["warmup"] == "instant" and original.startswith("f71818a")
     trials = comparison["trials"]
     assert [t["server"] for t in trials] == [original, updated, updated, original]
     rates = {original: [], updated: []}
@@ -266,14 +273,15 @@ def check_referee():
         assert report["mode"] == "hold" and report["valid"] and not report["void"]
         assert report["odds_pass"] and report["odds_conclusive"]
         step, = report["steps"]
-        assert step["players"] == 5000 and step["missed"] == 0
+        assert step["players"] == count and step["missed"] == 0
         c = step["counters"]
         rates[trial["server"]].append(step["bytes_per_player_s"])
-        assert c["move_ack_fail"] == c["use_late"] == c["pos_fail"] == c["terrain_fail"] == 0
-        assert report["score"] == (5000 if check_step(step) == "pass" else 0)
-    assert sum(rates[original]) == 2 * 19439 and sum(rates[updated]) == 2 * 18058
-    assert [t["report"]["score"] for t in trials] == [0, 5000, 5000, 5000]
-    print("Verified four five-minute holds in both build orders.")
+        assert c["move_ack_fail"] == c["use_noreply"] == c["pos_fail"] == c["terrain_fail"] == 0
+        assert c["use_late"] == (late if trial is trials[0] else 0)
+        assert report["score"] == (count if check_step(step) == "pass" else 0)
+    assert sum(rates[original]) == 2 * old_rate and sum(rates[updated]) == 2 * new_rate
+    assert [t["report"]["score"] for t in trials] == [0, count, count, count]
+    print(f"Verified four five-minute holds at {count:,} in both build orders.")
 
 
 def check_confirmation():
@@ -314,6 +322,7 @@ def check_confirmation():
     assert (step["tick_p95"], step["tick_p99"]) == (34, 66)
     assert step["counters"]["vis_near"] + step["counters"]["vis_far"] == 26067805
     print("Verified the local ramp, five-minute confirmation and two instant holds.")
+    check_pairs(data, 5100, 20491, 19266, late=1)
 
 
 def check_census(program):
