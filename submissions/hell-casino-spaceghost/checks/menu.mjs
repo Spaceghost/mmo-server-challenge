@@ -134,7 +134,7 @@ try {
     v.currentTime = d - 0.25;
     return d;
   });
-  assert(Math.abs(length - 31) < .1);
+  assert(Math.abs(length - 48) < .1);
   await p.waitForFunction(
     () =>
       document.querySelector("video").currentTime < 1 &&

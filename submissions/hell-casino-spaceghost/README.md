@@ -1,6 +1,6 @@
 # Hell Casino
 
-[Watch the 31-second tour](web/art/menu/riverboat-demo.mp4) · [Compare eighteen views](web/compare.html) · [Explore the ship](doom/README.md#gaussian-splats-across-the-packet) · [Read the 28,000-player comparison](research/scaling/README.md#the-28000-player-replay)
+[Watch the 48-second tour](web/art/menu/riverboat-demo.mp4) · [Compare eighteen views](web/compare.html) · [Explore the ship](doom/README.md#gaussian-splats-across-the-packet) · [Read the 28,000-player comparison](research/scaling/README.md#the-28000-player-replay)
 
 ![Boarding the packet beneath a brass chandelier, facing the stained-glass screens](doom/proof/saloon-glass.jpg)
 

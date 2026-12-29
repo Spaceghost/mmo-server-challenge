@@ -286,29 +286,33 @@ To compare automatic selection across builds, run the same scripted forward walk
 
 ## The Doom menu and demo loop
 
-The skull cursor, red lettering and switch sounds come from Freedoom Phase 2 v0.13.0. The brass Hell Casino wordmark also replaces the native M_DOOM patch. The [browser camera tour](lantern/record.mjs) uses the same WAD, Doom and JFBuild renderers and WebGPU splats as the game. The camera track visits the saloons, tables, boiler gallery, fighting rings, freight docks and clock arch before it follows the veranda out to the moonlit river. The static bridge serves the film. The title loads no splat models and opens no connection. Choosing **New Game** starts the base archive, map, engine and first deck tile in parallel. It attaches the game stylesheets once, then joins the game after the engine starts. A failed map leaves the player at the menu without occupying a seat. The [menu check](../checks/menu.mjs) stalls the map, verifies the other downloads and tests recovery on desktop and mobile. **Watch Demo** and twenty seconds of inactivity reveal the full view. Any key or a tap brings the menu back. Options can pause the background demo, mute sound effects or set the splat resolution. Reduced-motion and data-saving preferences start with a still frame. [Watch the recorded demo](../web/art/menu/riverboat-demo.mp4) · [Rebuild the patches and sounds](menu_art.py) · [Freedoom asset license](../web/doom/freedoom-LICENSE.txt)
+The skull cursor, red lettering and switch sounds come from Freedoom Phase 2 v0.13.0. The brass Hell Casino wordmark also replaces the native M_DOOM patch. The [browser camera tour](lantern/record.mjs) uses the same WAD, Doom and JFBuild renderers and WebGPU splats as the game. The 48-second tour visits the saloons, tables, boiler gallery, fighting rings, freight docks and clock arch before it follows the veranda out to the moonlit river. The static bridge serves the film. The title loads no splat models and opens no connection. Choosing **New Game** starts the base archive, map, engine and first deck tile in parallel. It attaches the game stylesheets once, then joins the game after the engine starts. A failed map leaves the player at the menu without occupying a seat. The [menu check](../checks/menu.mjs) stalls the map, verifies the other downloads and tests recovery on desktop and mobile. **Watch Demo** and twenty seconds of inactivity reveal the full view. Any key or a tap brings the menu back. Options can pause the background demo, mute sound effects or set the splat resolution. Reduced-motion and data-saving preferences start with a still frame. [Watch the recorded demo](../web/art/menu/riverboat-demo.mp4) · [Rebuild the patches and sounds](menu_art.py) · [Freedoom asset license](../web/doom/freedoom-LICENSE.txt)
 
 ### Recording the browser tour
 
-Serve `web/` at the root of a local origin. From the submission directory, use Node with Playwright Core and a WebGPU-capable Chromium. `PLAYWRIGHT_MODULE` and `CHROME_BIN` can specify installations outside the project. On Linux, set `CASINO_VULKAN=1` with a working Vulkan driver to use the [same ANGLE settings](../checks/graphics.mjs) as the hardware WebGPU checks. The camera track samples the original engine clock at 60 frames per second. The [two scripted duels](lantern/duel.c) send footwork, aim and fire through the [20 Hz combat simulation](../arena.h). Each seat’s 48-byte snapshot supplies the other player’s facing direction. The recorder interpolates positions between ticks and draws the poses, shots and lighting through the same [ring painter](../web/arena/paint.js) as a live match. The recorder renders each frame at 3,840 × 2,400, checks the splat coverage and saves the original PNGs. FFmpeg downsamples the in-game copies to 1,920 × 1,200 at 30 frames per second. The encodes are silent.
+Serve `web/` at the root of a local origin. From the submission directory, use Node with Playwright Core and a WebGPU-capable Chromium. `PLAYWRIGHT_MODULE` and `CHROME_BIN` can specify installations outside the project. On Linux, set `CASINO_VULKAN=1` with a working Vulkan driver to use the [same ANGLE settings](../checks/graphics.mjs) as the hardware WebGPU checks. The camera track samples the original engine clock at 60 frames per second. The [two scripted duels](lantern/duel.c) send footwork, aim and fire through the [20 Hz combat simulation](../arena.h). Each seat’s 48-byte snapshot supplies the other player’s facing direction. The recorder interpolates positions between ticks and draws the poses, shots and lighting through the same [ring painter](../web/arena/paint.js) as a live match. The recorder checks both scenery layers before emitting each frame. A 60 fps take has 2,880 frames at 3,840 × 2,400. Pass `-` to stream the PNGs to FFmpeg. The recorder waits for the encoder to drain its input, and sends progress to standard error. The menu serves silent 1,920 × 1,200 copies at 30 fps.
 
-```sh
-frames=$(mktemp -d)
+```bash
+set -eo pipefail
 mkdir -p build
 cc -O2 -ffp-contract=off doom/lantern/duel.c -lm -o build/duel
-FPS=60 node doom/lantern/record.mjs http://127.0.0.1:8080/ "$frames"
-out=web/art/menu
-ffmpeg -y -framerate 60 -i "$frames/%05d.png" -vf fps=30,scale=1920:1200:flags=lanczos \
-  -an -pix_fmt yuv420p -c:v libvpx-vp9 -row-mt 1 -threads 3 -crf 28 -b:v 0 "$out/riverboat-demo.webm"
-ffmpeg -y -framerate 60 -i "$frames/%05d.png" -vf fps=30,scale=1920:1200:flags=lanczos \
-  -an -pix_fmt yuv420p -c:v libx264 -threads 3 -crf 20 -movflags +faststart "$out/riverboat-demo.mp4"
-ffmpeg -y -i "$frames/00000.png" -vf scale=1920:1200:flags=lanczos \
-  -frames:v 1 -c:v libwebp -quality 92 "$out/attract-poster.webp"
+master=build/riverboat-4k.mp4
+FPS=60 node doom/lantern/record.mjs http://127.0.0.1:8080/ - | \
+  ffmpeg -nostdin -y -f image2pipe -framerate 60 -c:v png -i pipe:0 \
+    -vf format=yuv420p -sws_flags lanczos+accurate_rnd -an -c:v libx264 \
+    -threads 3 -preset veryfast -rc-lookahead 8 -crf 13 -movflags +faststart "$master"
 
-# Optional full-resolution master for local playback
-ffmpeg -y -framerate 60 -i "$frames/%05d.png" -an -pix_fmt yuv420p \
-  -c:v libx264 -threads 3 -preset veryfast -crf 16 -movflags +faststart build/riverboat-4k.mp4
+out=web/art/menu
+filter='fps=30,scale=1920:1200:flags=lanczos,format=yuv420p'
+ffmpeg -y -i "$master" -vf "$filter" -an -c:v libvpx-vp9 -row-mt 1 \
+  -threads 3 -cpu-used 2 -crf 28 -b:v 0 "$out/riverboat-demo.webm"
+ffmpeg -y -i "$master" -vf "$filter" -an -c:v libx264 \
+  -threads 3 -crf 20 -movflags +faststart "$out/riverboat-demo.mp4"
+ffmpeg -y -i "$master" -vf scale=1920:1200:flags=lanczos \
+  -frames:v 1 -c:v libwebp -quality 92 "$out/attract-poster.webp"
 ```
+
+For individual stills, use an empty output directory in place of `-`. Set `PICK=0,1,2` to record only the saloon, the tip and the stained glass. The [shot list](lantern/record.mjs) starts at zero. To record in smaller batches, use `0,1,2`, `3,4,5`, `6,7,8,9,10`, `11,12`, `13,14` and `15,16,17` for six separate masters, then join them in order with FFmpeg’s concat demuxer and `-c:v copy`.
 
 ### Native demo loop
 

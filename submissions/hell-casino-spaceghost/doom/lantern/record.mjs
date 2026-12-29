@@ -1,11 +1,14 @@
 // Record a silent, deterministic camera tour with the same WAD, engines and SPZ clouds as the game.
-// Serve web/ locally, then pass its base URL and an empty output directory.
+// Serve web/ locally, then pass its base URL and an empty output directory, or - to pipe PNGs.
+import { once } from "node:events";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { mkdir, writeFile } from "node:fs/promises";
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || "playwright-core");
 const [base, output] = process.argv.slice(2);
-if (!base || !output) throw Error("Supply the web root URL and an output directory.");
+if (!base || !output) throw Error("Supply the web root URL and an output directory or -.");
+const pipe = output === "-";
+const log = pipe ? console.error : console.log;
 const frames = Number(process.env.FPS || 30);
 const width = Number(process.env.WIDTH || 3840);
 const height = (width * 5) / 8;
@@ -46,7 +49,7 @@ const browser = await chromium.launch({
 try {
   const p = await browser.newPage({ viewport: { width, height } });
   p.on("console", (m) => {
-    if (["warning", "error"].includes(m.type())) console.log(m.text().slice(0, 156));
+    if (["warning", "error"].includes(m.type())) log(m.text().slice(0, 156));
   });
   p.on("pageerror", (e) => console.error(e.message));
   await p.route(new URL("screening", base).href, (r) =>
@@ -56,7 +59,7 @@ try {
     }),
   );
   await p.goto(new URL("screening", base).href);
-  console.log(
+  log(
     await p.evaluate(
       async ({ width, height, duels }) => {
         const [
@@ -114,9 +117,12 @@ try {
           meter.clearRect(0, 0, 32, 20);
           meter.drawImage(canvas, 0, 0, 32, 20);
           const data = meter.getImageData(0, 0, 32, 20).data;
+          // A clear GPU canvas has zero alpha. The window and sky passes
+          // can fill most of a valid shot on their own, so sample for
+          // visible splats without requiring them to dominate the picture.
           let covered = 0;
           for (let i = 3; i < data.length; i += 4) if (data[i] > 150) covered++;
-          return covered >= 100;
+          return covered >= 16;
         }
         const plate = new OffscreenCanvas(640, 400).getContext("2d");
         const base = plate.createImageData(640, 400),
@@ -251,7 +257,11 @@ try {
             view.draw(...pose);
             if (layered) surfaces.draw(canvas,spans,yaw,width,surfaceView);
             if (view.stats().complete && (!layered || surfaces.ready()) && glassDrawn()) break;
-            if (i >= 240) throw Error("Missing scenery in " + key);
+            if (i >= 240) {
+              throw Error("Missing scenery " + JSON.stringify({
+                key, t, view: view.stats(), surfaces: !layered || surfaces.ready(), glass: glassDrawn(),
+              }));
+            }
             await new Promise(done => setTimeout(done,65));
           }
           const mask = new Uint8Array(heap, doom._casino_sprite_mask(), bg.length);
@@ -298,22 +308,26 @@ try {
       { width, height, duels },
     ),
   );
-  await mkdir(output, { recursive: true });
+  if (!pipe) await mkdir(output, { recursive: true });
   let frame = 0;
   for (let i = 0; i < shots.length; i++) {
     const shot = shots[i];
     if (process.env.PICK && !process.env.PICK.split(",").includes(String(i))) continue;
     const length = Math.round(shot[1] * frames);
-    console.log(i, shot[0], frame, await p.evaluate((shot) => window.place((window.shot = shot)), shot));
+    log(i, shot[0], frame, await p.evaluate((shot) => window.place((window.shot = shot)), shot));
     for (let j = 0; j < length; ++j) {
       const png = await p.evaluate((t) => window.expose(t), (j + 0.5) / length);
-      await writeFile(
-        output + "/" + String(frame++).padStart(5, "0") + ".png",
-        Buffer.from(png, "base64"),
-      );
+      const bytes = Buffer.from(png, "base64");
+      if (pipe) {
+        // Wait for the encoder before requesting the next high-resolution frame.
+        if (!process.stdout.write(bytes)) await once(process.stdout, "drain");
+      } else {
+        await writeFile(output + "/" + String(frame).padStart(5, "0") + ".png", bytes);
+      }
+      frame++;
     }
   }
-  console.log(frame + " frames");
+  log(frame + " frames");
 } finally {
   await browser.close();
 }
