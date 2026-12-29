@@ -314,6 +314,25 @@ Changing the count above to 5,500 crossed both jitter limits in four trials. All
 
 The fourth trial used `FANOUT_WORKERS=1 FANOUT_SENDERS=3` with three referee threads. The last repeated the first trial with `--threads 2`. The referee voided that run because more than 1% of its own loops were slow. Across the four [non-void runs](local-holds.json), all 113,699,664 visibility checks and 132,297,904 movement checks passed with zero missed ticks or dropped connections. The server reported no receive budget hits, retries or unsent datagrams. The longest delays starting a tick were 294, 469, 582 and 235 ms respectively. Individual runs on a shared desktop cannot establish the best worker placement on a dedicated machine.
 
+#### Confirmation on a shared host
+
+The server from [f6f85a5](https://github.com/Spaceghost/mmo-server-challenge/commit/f6f85a5cd9121759fc1ae67e6ad73edc059d4547) held **5,000 with instant admission**. A separate run following the [ramp and confirmation procedure](../../../../docs/CORE.md#scoring) confirmed **3,500**. Both programs shared CPUs 0–3 on an i7-9700K. These are loopback measurements on a busy desktop. The official benchmark runs the referee on a separate machine.
+
+| Admission | Players | Workers | Jitter p95 / p99 ms | Input p95 / p99 ms | Visibility checks | Verdict |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| Instant hold | 5,500 | 3 | 380 / 898 | 98 / 156 | 26,962,248 | Fail |
+| Instant hold | 5,500 | 2 | 184 / 364 | 87 / 122 | 27,081,697 | Fail |
+| Instant hold, split CPUs | 5,250 | 2 | 85 / 272 | 82 / 108 | 27,112,844 | Fail |
+| Instant hold | 5,000 | 3 | 40 / 81 | 73 / 96 | 26,019,339 | Pass |
+| Ramp step | 5,000 | 3 | 61 / 115 | 78 / 115 | 2,957,824 | Fail |
+| Ramp half step | 4,500 | 3 | 37 / 61 | 69 / 86 | 3,394,551 | Pass |
+| Gradual hold | 4,500 | 3 | 48 / 191 | 70 / 97 | 23,437,294 | Fail |
+| Gradual hold | 3,500 | 3 | 16 / 28 | 60 / 70 | 18,662,969 | Pass |
+
+Each hold used a fresh server and 300 measured seconds. The ramp passed its first four steps from 1,000 through 4,000. Each ramp verdict covers 45 seconds. All visibility checks passed and there were no dropped connections or unsent datagrams. The first trial had 0.293% missed ticks and seven failed MOVE acknowledgements. Every other trial had zero of both. A tick started 457 ms late in the failed confirmation. The longest such delay in the passing confirmation was 172 ms.
+
+Use the [5,000-client commands](#five-minutes-with-5000-live-clients) above with three referee threads. For the split trial, give the server CPUs 0–1 and the referee CPUs 1–3. To reproduce the climb, replace the arguments starting at `--mode` with `--mode ramp --max 10000 --out build/ramp.json`. Start fresh for each confirmation and use `--mode hold --count 4500 --secs 300 --out build/hold-4500.json`, then 3,500 after a failure. Omitting `--warmup instant` lets the referee admit 1,000 players per minute. [Raw referee reports, CPU sets and server counters](referee.json) · [Counter checks](../../checks/traffic.py)
+
 ### Bandwidth at 30,000 and 32,000
 
 Repeating the two-worker fixed-load replay with `HOTSPOT_SEED=718494030` exercised a different path. The driver found no tick gaps, incomplete snapshots or decode errors in either run. Every chaser was in range at all five checks.

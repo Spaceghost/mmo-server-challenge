@@ -171,9 +171,29 @@ def check_cpu():
     print("Matched CPU costs and caught timing, payload and packet count mismatches.")
 
 
+def check_step(step):
+    c = step["counters"]
+    assert c["vis_near"] and c["vis_far"] and step["visibility"] == 1
+    assert c["vis_near_fail"] == c["vis_far_fail"] == step["drops"] == 0
+    assert c["move_checks"] == c["move_acks"] == c["ticks"] - c["logins"]
+    assert c["move_fail"] == c["proto_violations"] == 0
+    slots = c["tick_slots"]
+    missed = max(c["missed_ticks"], slots - c["ticks"]) / slots
+    assert abs(step["missed"] - missed) < 1e-12
+    assert step["bytes_per_player_s"] == round(c["bytes_in"] * 20 / slots)
+    assert step["bytes_per_player_s"] < 100_000 and c["dgrams_in"] * 20 < slots * 100
+    # The referee voids a slow generator while the servers are under budget.
+    void = 100 * c["loop_slow"] > c["loop_iters"]
+    timing = (step["tick_p95"] < 50 and step["tick_p99"] < 100 and
+              step["input_p95"] < 100 and step["input_p99"] < 150)
+    # Timing and missed ticks are the only failing thresholds in this archive.
+    passed = not void and timing and missed < 0.005
+    verdict = "void" if void else "pass" if passed else "fail"
+    assert step["verdict"] == verdict and bool(step["failures"]) != passed
+    return verdict
+
+
 def check_holds():
-    # The stock referee counts overloaded, under-budget runs as void even
-    # when jitter would pass. Keep these and the failures in the archive.
     data = json.loads((scaling / "local-holds.json").read_text())
     assert data["warmup"] == "instant" and data["seconds"] == 300
     outcomes = set()
@@ -182,26 +202,54 @@ def check_holds():
         assert report["mode"] == "hold" and report["valid"]
         assert report["odds_conclusive"] and report["odds_pass"]
         step, = report["steps"]
-        c = step["counters"]
-        assert c["vis_near"] and c["vis_far"] and step["visibility"] == 1
-        assert c["vis_near_fail"] == c["vis_far_fail"] == step["drops"] == 0
-        assert c["move_checks"] == c["move_acks"] == c["ticks"] - c["logins"]
-        assert c["move_fail"] == c["move_ack_fail"] == c["proto_violations"] == 0
-        slots = c["tick_slots"]
-        missed = max(c["missed_ticks"], slots - c["ticks"]) / slots
-        assert abs(step["missed"] - missed) < 1e-12
-        assert step["bytes_per_player_s"] < 100_000 and c["dgrams_in"] * 20 < slots * 100
-        assert report["void"] == (100 * c["loop_slow"] > c["loop_iters"])
-        timing = (step["tick_p95"] < 50 and step["tick_p99"] < 100 and
-                  step["input_p95"] < 100 and step["input_p99"] < 150)
-        # Timing and missed ticks are the only server failures in this set.
-        passed = not report["void"] and timing and missed < 0.005
-        verdict = "void" if report["void"] else "pass" if passed else "fail"
-        assert step["verdict"] == verdict and bool(step["failures"]) != passed
-        assert report["score"] == (step["players"] if passed else 0)
+        verdict = check_step(step)
+        assert step["counters"]["move_ack_fail"] == 0
+        assert report["void"] == (verdict == "void")
+        assert report["score"] == (step["players"] if verdict == "pass" else 0)
         outcomes.add((step["players"], verdict))
     assert {(5000, "pass"), (5000, "fail"), (5000, "void"), (5500, "fail")} <= outcomes
     print(f"Verified {len(data['trials'])} live holds including failures and void runs.")
+
+
+def check_referee():
+    data = json.loads((scaling / "referee.json").read_text())
+    assert data["hotspot_seed"] == 42 and data["bot_seed"] == 713921
+    assert data["hold_seconds"] == 300 and data["receiver_threads"] == 0
+    outcomes = set()
+    ack_errors = 0
+    for trial in data["trials"]:
+        report = trial["report"]
+        assert report["valid"] and report["odds_conclusive"] and report["odds_pass"]
+        steps = report["steps"]
+        if report["mode"] == "ramp":
+            assert [s["players"] for s in steps] == [1000, 2000, 3000, 4000, 5000, 4500]
+            assert report["score"] == 4500
+        else:
+            assert report["mode"] == "hold" and len(steps) == 1
+            assert trial["warmup"] in ("instant", "ramp")
+        best = 0
+        for step in steps:
+            verdict = check_step(step)
+            outcomes.add((report["mode"], trial.get("warmup"), step["players"], verdict))
+            c = step["counters"]
+            ack_errors += c["move_ack_fail"]
+            assert c["move_ack_fail"] <= c["move_acks"] * 0.002
+            if c["move_ack_fail"]:
+                assert step["players"] == 5500 and verdict == "fail"
+            assert c["use_late"] <= c["uses"] * 0.002
+            assert c["over_fail"] == c["pos_fail"] == c["terrain_fail"] == 0
+            assert c["hotspot_fail"] == c["hotspot_missing"] == c["layer_fail"] == 0
+            if verdict == "pass":
+                best = max(best, step["players"])
+        assert report["score"] == best
+        assert report["void"] == any(s["verdict"] == "void" for s in steps)
+        assert trial["tx_unsent"] == 0
+    assert ack_errors == 7
+    assert {("hold", "instant", 5000, "pass"), ("hold", "instant", 5250, "fail"),
+            ("hold", "instant", 5500, "fail"), ("ramp", None, 4500, "pass"),
+            ("ramp", None, 5000, "fail")} <= outcomes
+    assert {("hold", "ramp", 3500, "pass"), ("hold", "ramp", 4500, "fail")} <= outcomes
+    print(f"Verified {len(data['trials'])} live runs with ramp and instant admission.")
 
 
 def check_census(program):
@@ -248,6 +296,7 @@ if __name__ == "__main__":
     check_openwater()
     check_admission()
     check_holds()
+    check_referee()
     check_cpu()
     if len(sys.argv) > 1:
         check_census(sys.argv[1])
