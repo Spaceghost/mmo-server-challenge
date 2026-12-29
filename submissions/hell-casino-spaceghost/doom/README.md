@@ -126,7 +126,7 @@ CASINO_VULKAN=1 node research/scaling/turns.mjs http://127.0.0.1:8090/ build/pri
 
 </details>
 
-The shipping SPZ set has 10,695,872 Gaussians in 209 clouds (80,516,285 bytes including the card archive). The original PR had 437,150 across nine files, with a single colour per Gaussian. The [saloon carvings](lantern/saloon.py) include a raised compass rose on each of the six returns over the pilot glass. On the two counters, each leather cushion has a darker hollow under the brass stud and two raised seams. The browser streams the current view and the rooms the player visits. The [deck check](../checks/glass.mjs) decodes the tiles and verifies floor splats at the BSP floor height in each of MAP01’s 28,785 walkable cells, including the four brass destination inlays. 6,363,806 Gaussians have nonzero fourth-order coefficients. The [lighting check](../checks/lighting.mjs) renders the same scene three times, zeroing just the fourth band for the middle frame. It checks the pixel changes against the two matching renders.
+The shipping SPZ set has 11,265,984 Gaussians in 229 clouds (84,335,632 bytes including the card and Revue archives). The original PR had 437,150 across nine files, with a single colour per Gaussian. The [saloon carvings](lantern/saloon.py) include a raised compass rose on each of the six returns over the pilot glass. On the two counters, each leather cushion has a darker hollow under the brass stud and two raised seams. The browser streams the current view and the rooms the player visits. The [deck check](../checks/glass.mjs) decodes the tiles and verifies floor splats at the BSP floor height in each of MAP01’s 28,785 walkable cells, including the four brass destination inlays. 6,594,256 Gaussians have nonzero fourth-order coefficients. The [lighting check](../checks/lighting.mjs) renders the same scene three times, zeroing just the fourth band for the middle frame. It checks the pixel changes against the two matching renders.
 
 ### Playing in the parlors
 
@@ -527,6 +527,10 @@ Inside MAP01, animated gas flames flank two stained-glass transoms depicting the
 The original salon illustration depicts an 1878 Creole vampire hostess in black-cherry velvet reaching across green felt, a ghost supper party and a moonlit cypress landing. The transom was generated as a leaded-glass triptych of egrets, a Mississippi packet, paddlewheel and magnolia in teal, ruby and amber, then indexed to the Doom palette. [Salon artwork](../web/art/widows-table.webp) · [Indexed triptych](pilot-glass.idx) · [Earlier blackjack playthrough](proof/celestes-invitation.webm)
 
 ## The Midnight Revue
+
+[Five miniature stages](proof/miniatures.webp) share the table renderer on WebGPU and WebGL2. [The stage builder](lantern/revue.py) packs 570,112 Gaussians into 20 SPZ lumps across five WADs (3,819,347 bytes). Open one act to fetch just its WAD. The finale reuses the moon deck’s Belle and projects her moving reflection onto the water.
+
+[The moving parts](../web/lantern/instruments.js) pivot in the same 320 × 108 space as the pointer targets. Each ivory key, wing, dial and sandbar moves on a separate layer. The renderer presents the labels with the completed frame. Classic uses the same timing, positions and hit tests. [The browser test](../checks/instruments.mjs) checks both graphics backends, reduced motion, slow loads, interrupted visits and missing sets.
 
 The organ stands on the raised Orpheum stage. A glass heron marks the conservatory, a steam lever marks the paddlewheel gallery and a brass wheel marks the pilothouse. At the moonlight promenade, the silhouette of the Belle follows the river beyond MAP01’s gunwale. Doom’s clipped foreground covers the instruments and the packet when a passenger, waiter or tipping hand passes in front of them. Each instrument loads when it comes into view.
 

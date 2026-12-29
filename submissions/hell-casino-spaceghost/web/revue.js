@@ -1,7 +1,8 @@
 import { deck } from "./layout.js";
 import { tryTip, walkOnDeck } from "./lobby.js";
 import { cue } from "./saloon-sound.js";
-import { drawInstrument, firefly, leverReady } from "./revue-art.js";
+import { instrument } from "./revue-display.js";
+import { firefly, leverReady } from "./revue-art.js";
 
 const acts = [
   {
@@ -94,6 +95,7 @@ export function midnightRevue(openRegister) {
     main = $("voyage"),
     panel = $("revueStage"),
     scene = $("revueScene"),
+    display = instrument(scene),
     play = $("revuePlay");
   let floor = null,
     here = null,
@@ -161,6 +163,7 @@ export function midnightRevue(openRegister) {
         "G · " + (here.kind === "finale" ? "Hail the Belle" : here.title);
   }
   function close() {
+    display.close();
     show = null;
     panel.hidden = true;
     keys.length = 0;
@@ -337,7 +340,7 @@ export function midnightRevue(openRegister) {
       if (a.kind === "river")
         line("Steer between the lanterns. " + pilotCall(show));
     }
-    drawInstrument(scene, show, reduceMotion.matches);
+    display.start(show, reduceMotion.matches);
   }
   function pilotCall(s) {
     return (
@@ -450,7 +453,7 @@ export function midnightRevue(openRegister) {
       }
     }
     if (s.time - s.painted >= 33 || s.time < s.painted) {
-      drawInstrument(scene, s, reduceMotion.matches);
+      display.draw(s, reduceMotion.matches);
       if (s.kind === "engine" && s.mode === "play") {
         const ready = leverReady(s.time, s.progress);
         if (ready) s.lastAligned = s.time;

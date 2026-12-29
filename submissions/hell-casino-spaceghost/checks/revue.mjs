@@ -1,5 +1,8 @@
 // Exercise the instruments through their public controls and trade real coins between browsers.
 import assert from "node:assert/strict";
+import { boardPacket, graphicsArgs } from "./graphics.mjs";
+const graphics = process.env.REVUE_GRAPHICS || "classic";
+assert(["webgpu", "webgl2", "classic"].includes(graphics));
 const { chromium } = await import(
   process.env.PLAYWRIGHT_MODULE || "playwright-core"
 );
@@ -11,8 +14,10 @@ if (!base || !["all", "duet", "solo"].includes(mode))
 const browser = await chromium.launch({
   executablePath: process.env.CHROME_BIN || undefined,
   headless: true,
+  timeout: 90000,
   args: [
     "--no-sandbox",
+    ...graphicsArgs(graphics),
     "--disable-background-timer-throttling",
     "--disable-renderer-backgrounding",
     "--disable-backgrounding-occluded-windows",
@@ -20,7 +25,7 @@ const browser = await chromium.launch({
 });
 const url = new URL(base);
 url.searchParams.set("room", "salon-" + (100000 + (Date.now() % 800000)));
-url.searchParams.set("renderer", "classic");
+url.searchParams.set("renderer", graphics === "classic" ? "classic" : "splat");
 const faults = [];
 async function board(ctx, name) {
   const p = await ctx.newPage();
@@ -40,25 +45,29 @@ async function board(ctx, name) {
   p.on("pageerror", (e) => faults.push(e.message));
   const address = new URL(url);
   address.searchParams.set("name", name);
-  await p.goto(address.href);
-  await embark(p);
-  return p;
-}
-async function embark(p) {
-  await p.locator("#boardPacket").click();
+  await boardPacket(p, address.href);
+
   await p.locator("#scene[data-renderer]").waitFor({ timeout: 45000 });
   await p.locator("#pop:enabled").waitFor({ timeout: 30000 });
+  return p;
 }
 async function checkPrompts(p) {
   // Beau can stand beside the garden. Both buttons must work in that case.
-  const blocked = await p.locator(".nearby-actions button:visible").evaluateAll(
-    (buttons) => buttons.filter((b) => {
-      const box = b.getBoundingClientRect();
-      return document.elementFromPoint(
-        box.left + box.width / 2, box.top + box.height / 2,
-      ) !== b;
-    }).map((b) => b.id),
-  );
+  const blocked = await p
+    .locator(".nearby-actions button:visible")
+    .evaluateAll((buttons) =>
+      buttons
+        .filter((b) => {
+          const box = b.getBoundingClientRect();
+          return (
+            document.elementFromPoint(
+              box.left + box.width / 2,
+              box.top + box.height / 2,
+            ) !== b
+          );
+        })
+        .map((b) => b.id),
+    );
   assert.deepEqual(blocked, [], "another prompt covered a deck action");
 }
 async function walk(p, title) {
@@ -90,7 +99,11 @@ async function walk(p, title) {
     assert.equal(await p.evaluate(() => window.lastDeck.walking), false);
     if (title === "Ghost-Light Garden") {
       const size = p.viewportSize();
-      for (const viewport of [{ width: 390, height: 760 }, { width: 667, height: 375 }, size]) {
+      for (const viewport of [
+        { width: 390, height: 760 },
+        { width: 667, height: 375 },
+        size,
+      ]) {
         await p.setViewportSize(viewport);
         await checkPrompts(p);
       }
@@ -104,6 +117,21 @@ async function walk(p, title) {
   }
   await p.locator("#revueStage:visible").waitFor();
   assert.equal(await p.locator("#revueName").innerText(), title);
+  const effect = p.locator("#revueWindow canvas.instrument[data-degree='4']");
+  if (graphics === "classic") assert.equal(await effect.count(), 0);
+  else {
+    await effect.waitFor({ timeout: 60000 });
+    assert.equal(
+      await p.locator("#scene").getAttribute("data-deck-splats"),
+      graphics,
+    );
+    if (photo && !(await p.evaluate(() => navigator.maxTouchPoints)))
+      await p.screenshot({
+        path: photo.replace(/\.jpg$/i, "-" + title.split(" ").at(-1) + ".jpg"),
+        type: "jpeg",
+        quality: 92,
+      });
+  }
 }
 async function stamps(p, n) {
   await p.waitForFunction(
@@ -201,7 +229,16 @@ async function solo(p) {
   await p.keyboard.press(String((pitches[0] % 3) + 1));
   await p.locator("#revueLine").filter({ hasText: "Your turn" }).waitFor();
   await stamps(p, 0);
-  for (const k of pitches) await p.keyboard.press(String(k));
+  for (const k of pitches) {
+    if (graphics === "classic") await p.keyboard.press(String(k));
+    else {
+      const bounds = await p.locator("#revueScene").boundingBox();
+      await p.mouse.click(
+        bounds.x + (bounds.width * (69 + (k - 1) * 91)) / 320,
+        bounds.y + (bounds.height * 89) / 108,
+      );
+    }
+  }
   await stamps(p, 1);
   await p.keyboard.press("Escape");
   assert.equal(await p.locator("#voyage").isVisible(), true);

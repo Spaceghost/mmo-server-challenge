@@ -85,6 +85,8 @@ Walk the moonlight promenade for [a view over the gunwale](doom/README.md#moonri
 
 **The Midnight Revue** has four walk-up acts. Answer the pianist’s melody at the Orpheum. Catch three ghost lights as they rise through the reeds in the Heron Conservatory. Throw the Paddlewheel Gallery’s steam lever on both strokes. Steer between the pilothouse lanterns before the sandbars reach your bow. A returned tip within eight seconds lets both passengers sign a duet at the same act. Four stamps let you call the **Belle of Yesterday** alongside the moonlight promenade. She stays in sight after you put down the playbill. Two passengers can also exchange tips at the rail to bring her alongside them for a minute, on any playbill. A fresh bill deals another tune and river channel. This browser keeps your playbill between visits. The four painted instruments load as they come into view. Calling the Belle loads her portrait. The duet uses the same witnessed tip as the rest of the promenade.
 
+Open an act in Lantern Glass to see its [miniature stage](doom/proof/miniatures.webp). Press the ivory keys, watch the fireflies fold their wings and follow the needle on the steam dial. The Belle carries her own reflection as she passes the lights on the river. Each act loads separately when you open it. The painted controls remain playable in Classic, during loading and if a stage fails to load.
+
 The playbill saves cosmetic stamps in this browser across reloads and tabs. The Doom and WebGPU views project the animated instruments onto the WAD landmarks and the packet onto its river sector. The duet uses the two real passenger tip events already validated by the challenge server or the WebRTC lobby gateway. [Solo and two-passenger browser check](checks/revue.mjs)
 
 **The Widow’s Twenty-One** is a private three-hand blackjack run. Each passenger starts with 100 play chips. Five go on the felt. Before drawing, choose one of two keepsakes. The Borrowed Eye shows the next card, the Pearl Shears snip the last one, the Silver Mirror lets you choose between two actual draws, and Funeral Lace burns the first bust card and forces a stand. Each win doubles the stake. Bank ten or twenty chips, or add a keepsake and risk the lot at the next bell. Celeste stands on 17 at the first bell, 18 at the second, and 17 with ties in her favor at the last. The first two bells return the stake on a tie. Three wins pay forty. Other guests can play in parallel. Madame keeps a public tally of occupied chairs and remembers the last passenger to take the whole purse. [House rules](widow.nelua) · [Two-passenger table check](checks/widow.mjs)
@@ -257,6 +259,10 @@ RTC_TIPS=reliable REQUIRE_SPLATS=webgl2 node checks/doom-multiplayer.mjs http://
 RTC_TIPS=mixed node checks/doom-multiplayer.mjs http://127.0.0.1:8090/
 node checks/passage.mjs http://127.0.0.1:8090/
 node checks/revue.mjs http://127.0.0.1:8090/ all
+REVUE_GRAPHICS=webgl2 node checks/revue.mjs http://127.0.0.1:8090/ all
+REVUE_GRAPHICS=webgpu node checks/revue.mjs http://127.0.0.1:8090/ all
+node checks/instruments.mjs http://127.0.0.1:8090/ webgl2
+node checks/instruments.mjs http://127.0.0.1:8090/ webgpu
 node checks/widow.mjs http://127.0.0.1:8090/
 node checks/parlors.mjs http://127.0.0.1:8090/
 node checks/parlors.mjs http://127.0.0.1:8090/ webgl2

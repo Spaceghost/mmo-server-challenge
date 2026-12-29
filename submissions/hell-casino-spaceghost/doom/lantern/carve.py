@@ -33,6 +33,7 @@ def yaw(angle):
 
 class Cloud:
     position_bits = 12
+    base_height = 0
 
     def __init__(self, seed, probe=None, origin=(0, 0)):
         self.probe, self.origin = probe, origin
@@ -44,7 +45,7 @@ class Cloud:
 
     def dot(self, xyz, radii, color, alpha=0.98, quat=(0, 0, 0), material=None, normal=None):
         x, h, along = xyz
-        for component in (x-self.origin[0], h, self.origin[1]-along):  # SPZ is right, up, back.
+        for component in (x-self.origin[0], h-self.base_height, self.origin[1]-along):  # SPZ is right, up, back.
             self.positions.extend(round(component * (1 << self.position_bits) / UNIT).to_bytes(3, "little", signed=True))
         self.alphas.append(round(alpha * 255))
         rgb = tuple(max(0, min(255, round(c))) for c in color)

@@ -1,8 +1,8 @@
 // Full cylinders, cubes, cards and a single-zero wheel. A wager only supplies
 // the stopping positions. No random game state is generated here.
 import { WadParser } from "../vendor/wad-parser.js";
-import { Scene, PerspectiveCamera, SplatMesh } from "./library.js";
-import { ellipses, openBackend } from "./paint.js";
+import { PerspectiveCamera } from "./library.js";
+import { borrow, get, lumpBytes, checkLighting, miniature } from "./miniature.js";
 
 const tau = 2 * Math.PI;
 const assets = {
@@ -10,12 +10,6 @@ const assets = {
   roulette: ["wheel", "pearl"],
   dice: ["ivory", "ruby"],
 };
-
-async function get(name, signal) {
-  const response = await fetch(new URL(name, import.meta.url), { signal });
-  if (!response.ok) throw Error("Missing " + name);
-  return response.arrayBuffer();
-}
 
 // Share the pending request too. A guest can win a card and stand up
 // while the first hand is still loading. Only the GPU work belongs to
@@ -28,15 +22,6 @@ function deck() {
       houseDeck = undefined;
       throw error;
     }));
-}
-
-// Read the same PWAD directory as MAP01. Each lump is an independent
-// gzip SPZ. Decode only the stock and the two faces the house dealt.
-function ink(wad, key) {
-  const lump = wad.getLumpByName(key);
-  if (!lump) throw Error("Missing " + key);
-  const view = wad.getLumpData(lump);
-  return new Uint8Array(view.buffer, view.byteOffset, view.byteLength).slice();
 }
 
 // The small, self-contained WAD is enough to play a complete hand.
@@ -59,7 +44,7 @@ function printing(card, wad, make, release, signal) {
     if (printed?.id === id && printed.plate === plate) return;
     let mesh;
     try {
-      mesh = make(plate ? plate.slice() : ink(wad, "FACE" + id));
+      mesh = make(plate ? plate.slice() : lumpBytes(wad, "FACE" + id));
       await mesh.initialized;
       signal.throwIfAborted();
       checkLighting([mesh]);
@@ -95,18 +80,6 @@ async function highCard(stock, wad, make, release, signal) {
       cards[i].rotation.set(-0.065 * lift, side * turn * Math.PI, side * 0.028, "ZXY");
     }
   };
-}
-
-function checkLighting(meshes) {
-  if (meshes.some((mesh) => !mesh.numSplats || mesh.splats.getNumSh() !== 4))
-    throw Error("Unlit parlor model");
-}
-
-async function borrow(original) {
-  const copy = new SplatMesh({ splats: original.splats, editable: false, raycastable: false, maxSh: 4 });
-  await copy.initialized;
-  original.parent.add(copy);
-  return copy;
 }
 
 // turntable.py paints 3, 1 and 5 on +X, +Y and map north (-Z).
@@ -164,171 +137,58 @@ async function assemble(game, camera, source, wad, make, release, signal) {
 }
 
 export async function openPieces(game, backend, signal, lost) {
-  const canvas = document.createElement("canvas");
-  canvas.className = "pieces";
-  const scene = new Scene();
   // The portrait leaves one sixteenth of the paper height around each
   // edge for rotation. The print sheet crops that margin back to 19 × 27.
   const portrait = game === "album";
   const height = { slots: 35.6, roulette: 64, dice: 26, war: 36, album: (27 * 9) / 8 }[game];
   const aspect = portrait ? 19 / 27 : 640 / 236;
   const camera = new PerspectiveCamera((360 / Math.PI) * Math.atan(height / 192), aspect, 0.02, 8);
-  const owned = new Set();
-  function make(fileBytes) {
-    const mesh = new SplatMesh({
-      fileBytes,
-      fileName: "play.spz",
-      maxSh: 4,
-      editable: false,
-      raycastable: false,
-    });
-    owned.add(mesh);
-    return mesh;
-  }
-  function release(mesh) {
-    mesh.removeFromParent();
-    if (owned.delete(mesh)) mesh.dispose();
-  }
-  let device,
-    painter,
-    closed = false;
-  function dispose() {
-    if (closed) return;
-    closed = true;
-    canvas.remove();
-    painter?.dispose();
-    // The three axles and the two hands share their backing stores.
-    for (const mesh of owned) release(mesh);
-    scene.clear();
-    // Standing up releases this table's GL context, including on mobile
-    // browsers with low limits. Leave the deck and other tables alone.
-    device?.dispose();
-    device?.renderer.forceContextLoss?.();
-  }
-  function fail(error) {
-    if (closed || signal.aborted) return;
-    dispose();
-    lost(error);
-  }
 
-  try {
-    signal.throwIfAborted();
-    const wad = game === "war" || portrait ? await deck() : null;
-    signal.throwIfAborted();
-    const bytes = wad
-      ? [ink(wad, "STOCK")]
-      : await Promise.all(
-          assets[game].map(async (name) => new Uint8Array(await get("play-" + name + ".spz", signal))),
-        );
-    signal.throwIfAborted();
-    const source = bytes.map(make);
-    scene.add(...source);
-    await Promise.all(source.map((mesh) => mesh.initialized));
-    checkLighting(source);
-    signal.throwIfAborted();
-    const pose = await assemble(game, camera, source, wad, make, release, signal);
-    signal.throwIfAborted();
-    device = await openBackend(canvas, backend === "webgpu", fail);
-    signal.throwIfAborted();
-    const { renderer, software } = device;
-    // Match the maximum width of the live deck even mid-roll.
-    const ratio = document.getElementById("splatSetting")?.checked ? 6.4 : 2 * devicePixelRatio;
-    const scale = Math.min(software ? 1.5 : 6.4, ratio);
-    const edge = portrait ? 640 : 236;
-    renderer.setSize(Math.round(edge * aspect * scale), Math.round(edge * scale), false);
-    painter = ellipses(renderer);
-    painter.autoUpdate = false;
-    scene.add(painter);
-
-    // WebGL sorts asynchronously. Keep just the newest pending pose and
-    // always finish the last one, even when the user stops moving.
-    async function paint(state) {
-      await pose(state);
-      if (closed) return;
-      await painter.update({ scene, camera });
-      if (closed) return;
-      renderer.render(scene, camera);
-      if (!canvas.dataset.degree) {
-        // A lost device may successfully initialize yet submit no pixels.
-        // Keep the flat, fully usable table in that case.
-        const probe = document.createElement("canvas");
-        probe.width = 18;
-        probe.height = 8;
-        const sample = probe.getContext("2d");
-        sample.drawImage(canvas, 0, 0, 18, 8);
-        const rgba = sample.getImageData(0, 0, 18, 8).data;
-        if (!rgba.some((alpha, i) => i % 4 === 3 && alpha > 155)) throw Error("Empty parlor instrument");
-      }
-      if (wad) {
-        let rows = 0;
-        scene.traverse((mesh) => {
-          if (mesh instanceof SplatMesh) rows += mesh.numSplats;
-        });
-        if (+canvas.dataset.splats !== rows) canvas.dataset.splats = String(rows);
-      }
-      device.submitted();
-    }
-    await paint(
-      portrait
-        ? { id: 255 }
-        : game === "war"
-          ? { t: 1 }
-          : { reels: [0, 1, 2], turn: 0, before: [3, 4], values: [3, 4], t: 1, hop: 0 },
-    );
-    signal.throwIfAborted();
-    if (closed) throw Error("Lost the table");
-    canvas.dataset.degree = "4";
-    if (!wad) canvas.dataset.splats = String(scene.children.reduce((n, m) => n + (m.numSplats || 0), 0));
-    signal.addEventListener("abort", dispose, { once: true });
-    let busy = false,
-      pending;
-    // Never wait for a portrait before playing. A late plate may refine
-    // the current pose but must never put an old card back on the table.
-    const requested = new Set();
-    let current;
-    function refine(id) {
-      if (!isCourt(id) || requested.has(id) || plates.has(id)) return;
-      requested.add(id);
-      loadPlate(id, signal)
-        .then(() => {
-          if (!closed && (current.id === id || current.values?.[0] === id || current.values?.[1] === id))
-            draw(current);
-        })
-        .catch((error) => {
-          if (!closed) console.warn("Keeping the compact portrait", error.message);
-        });
-    }
-    async function draw(next) {
-      if (closed) return;
-      current = pending = next;
-      if (busy) return;
-      busy = true;
-      try {
-        while (pending && !closed) {
-          // Keep only the last pose while the GPU catches up. A settled
-          // result must survive even when the animation has ended.
-          while (!closed && device.busy()) await new Promise(requestAnimationFrame);
-          if (closed) return;
-          const state = pending;
-          pending = null;
-          await paint(state);
-          if (!closed && current === state && wad && !software) {
-            if (portrait) refine(state.id);
-            else if (state.values) {
-              refine(state.values[0]);
-              refine(state.values[1]);
-            }
-          }
-        }
-      } catch (error) {
-        fail(error);
-      } finally {
-        busy = false;
-      }
-    }
-    return { canvas, draw };
-  } catch (error) {
-    dispose();
-    throw error;
+  const cards = game === "war" || portrait;
+  const requested = new Set();
+  // Never wait for a portrait before playing. A late plate may refine
+  // the current pose but must never put an old card back on the table.
+  function refine(id, redraw) {
+    if (!isCourt(id) || requested.has(id) || plates.has(id)) return;
+    requested.add(id);
+    loadPlate(id, signal)
+      .then(() =>
+        redraw(
+          (current) => current.id === id || current.values?.[0] === id || current.values?.[1] === id,
+        ),
+      )
+      .catch((error) => {
+        if (!signal.aborted) console.warn("Keeping the compact portrait", error.message);
+      });
   }
+  function settled(state, redraw) {
+    if (portrait) refine(state.id, redraw);
+    else if (state.values) {
+      refine(state.values[0], redraw);
+      refine(state.values[1], redraw);
+    }
+  }
+  const heightPx = portrait ? 640 : 236;
+  return miniature(backend, signal, lost, {
+    camera,
+    width: heightPx * aspect,
+    height: heightPx,
+    first: portrait
+      ? { id: 255 }
+      : game === "war"
+        ? { t: 1 }
+        : { reels: [0, 1, 2], turn: 0, before: [3, 4], values: [3, 4], t: 1, hop: 0 },
+    settled: cards ? settled : null,
+    async prepare({ load, make, release }) {
+      const wad = cards ? await deck() : null;
+      signal.throwIfAborted();
+      const bytes = wad
+        ? [lumpBytes(wad, "STOCK")]
+        : await Promise.all(
+            assets[game].map(async (name) => new Uint8Array(await get("play-" + name + ".spz", signal))),
+          );
+
+      return assemble(game, camera, await load(bytes), wad, make, release, signal);
+    },
+  });
 }

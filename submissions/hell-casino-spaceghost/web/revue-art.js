@@ -216,7 +216,13 @@ function engine(c, s) {
   label(c, "AHEAD", 160, 88, ivory);
   label(c, "STEAM", 160, 102, brass);
 }
-const laneX = (i) => 63 + i * 97;
+export const laneX = (i) => 63 + i * 97;
+export function riverGate(s) {
+  const good = s.sequence[Math.min(s.progress, s.sequence.length - 1)];
+  const depth = Math.min(1, (s.time - s.gateStart) / s.gateLength),
+    y = 24 + depth * 59;
+  return { good, y };
+}
 function channel(c, s) {
   rect(c, 0, 0, 320, 108, "#26454d");
   rect(c, 0, 0, 320, 18, "#313848");
@@ -253,9 +259,7 @@ function channel(c, s) {
     ],
     "#292c31",
   );
-  const good = s.sequence[Math.min(s.progress, s.sequence.length - 1)];
-  const depth = Math.min(1, (s.time - s.gateStart) / s.gateLength),
-    y = 24 + depth * 59;
+  const { good, y } = riverGate(s);
   for (let i = 0; i < 3; i++) {
     const x = laneX(i);
     if (i === good) {
@@ -401,6 +405,9 @@ export function drawInstrument(canvas, s, reduceMotion) {
   else if (s.kind === "engine") engine(c, s);
   else if (s.kind === "river") channel(c, s);
   else crossing(c, reduceMotion ? 1800 : s.time, s.afloat);
+  celebrate(c, s, reduceMotion);
+}
+function celebrate(c, s, reduceMotion) {
   if (s.mode === "won" || s.duetUntil > s.time)
     for (let i = 0; i < 11; i++)
       star(
@@ -410,4 +417,36 @@ export function drawInstrument(canvas, s, reduceMotion) {
         2,
         "#ffe0a1",
       );
+}
+
+// The same logical coordinates serve the moving Gaussians and the
+// pointer. Leave the directions legible over lamplight on the brightest key.
+export function lettering(canvas, s) {
+  const c = canvas.getContext("2d");
+  c.setTransform(canvas.width / 320, 0, 0, canvas.height / 108, 0, 0);
+  c.clearRect(0, 0, 320, 108);
+  c.shadowBlur = 9;
+  c.shadowColor = "#0b141e";
+  c.shadowOffsetY = 2;
+  if (s.kind === "music") {
+    c.shadowBlur = c.shadowOffsetY = 0;
+    ["LOW", "MIDDLE", "HIGH"].forEach((word, i) =>
+      label(c, word, 69 + 91 * i, 92 + (s.light === i ? 2 : 0), "#371d18"),
+    );
+  } else if (s.kind === "lights") {
+    for (let i = 0; i < 3; i++) {
+      if (s.caught & (1 << i)) continue;
+      const p = firefly(i, s.time);
+      circle(c, p.x, p.y - 12, 6, "#0a252fe8");
+      label(c, String(i + 1), p.x, p.y - 9, p.y < 63 ? "#f6ffba" : blue);
+    }
+  } else if (s.kind === "engine") {
+    label(c, "AHEAD", 160, 88);
+    label(c, "STEAM", 160, 101, brass);
+  } else if (s.kind === "river") {
+    const x = laneX(s.lane);
+    rect(c, x - 18, 98, 36, 10, "#132836ef");
+    label(c, ["PORT", "MID", "STBD"][s.lane], x, 106);
+  }
+  celebrate(c, s, s.still);
 }

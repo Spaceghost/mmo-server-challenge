@@ -456,6 +456,31 @@ assert(cards.length < 2500000, "Keep the opening deck small");
 for (let i = 0; i < 52; ++i) {
   if (i % 13 >= 9 && i % 13 < 12) files.set("court/face-" + i, null);
 }
+// Each Revue downloads one complete instrument. The repeated keys,
+// signal lamps and fireflies share the same model on the GPU.
+const scenery = new Map();
+let directories = 0;
+for (const [stage, parts] of Object.entries({
+  music: ["STAGE","IVORY","PRESSED","CHIME"],
+  lights: ["STAGE","BEETLE","WING","GLOW"],
+  engine: ["STAGE","BAND","LEVER","SIGNAL"],
+  river: ["STAGE","GATE","SHOAL","BOW","GLINTS"],
+  finale: ["STAGE","WAKE","WASH"]
+})) {
+  const wad = readFileSync(new URL("revue/"+stage+".wad", directory));
+  assert.equal(wad.toString("ascii",0,4),"PWAD");
+  assert.equal(wad.readUInt32LE(4), parts.length, stage);
+  const pack = new WadParser(wad.buffer.slice(wad.byteOffset,wad.byteOffset+wad.byteLength));
+  directories += 12+parts.length*16;
+  for (const part of parts) {
+    const key = "revue/"+stage+"/"+part;
+    const lump = pack.getLumpByName(part);
+    assert(lump,key);
+    const view = pack.getLumpData(lump);
+    scenery.set(key, Buffer.from(view.buffer,view.byteOffset,view.byteLength));
+    files.set(key,null);
+  }
+}
 const courtPrints = new Set();
 for (const prefix of ["", "deck/", "court/"]) {
   const local = readdirSync(new URL(prefix, directory)).filter(name => name.endsWith(".spz"));
@@ -468,15 +493,15 @@ const cushions = [0, 0];
 const screens = Array.from({length:4}, () => ({ glass:0, shaped:0, reflected:0, metal:0 }));
 // Each card contributes its SPZ length below. Count the archive
 // header and directory here, exactly once.
-let total = 0, bytes = 12 + inks.size*16, fourthOrder = 0;
+let total = 0, bytes = directories + 12 + inks.size*16, fourthOrder = 0;
 for (const [name, expected] of files) {
-  const packed = inks.get(name) ?? readFileSync(new URL(name + ".spz", directory));
+  const packed = inks.get(name) ?? scenery.get(name) ?? readFileSync(new URL(name + ".spz", directory));
   const data = gunzipSync(packed);
   const count = data.readUInt32LE(8);
   assert.equal(data.toString("ascii", 0, 4), "NGSP", name);
   assert.equal(data.readUInt32LE(4), 3);
   const plate = name.startsWith("court/");
-  const bits = inks.has(name) || plate ? 16 : 12;
+  const bits = inks.has(name) || scenery.has(name) || plate ? 16 : 12;
   assert.deepEqual([...data.subarray(12, 16)], [4, bits, 1, 0]);
   assert.equal(data.length, 16 + 92 * count, name);
   if (expected != null) assert.equal(count, expected, name);
@@ -590,6 +615,10 @@ for (const [name, expected] of files) {
     } else {
       assert(count > 12000 && count < 35000, name + " needs a compact portrait");
     }
+  }
+  if (scenery.has(name)) {
+    if (name.endsWith("/STAGE")) assert(count > 45000,name);
+    else assert(count > 20,name);
   }
   if (plate) {
     // The full engraving keeps the exact rank and corner pips of its

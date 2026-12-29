@@ -87,7 +87,7 @@
   left: 50%;
   bottom: max(70px, 11%);
   transform: translateX(-50%);
-  width: min(365px, 86vw);
+  width: min(596px, 88vw, 78vh);
   box-sizing: border-box;
   padding: 7px 10px 9px;
   color: #ffefd0;
@@ -129,15 +129,28 @@
     serif;
   white-space: nowrap;
 }
+#revueWindow {
+  position: relative;
+  margin: 6px 0;
+  border: 1px solid #9a794b;
+  overflow: hidden;
+  background: #1a1923;
+}
+#revueWindow .instrument {
+  pointer-events: none;
+}
 #revueScene {
-  position: static;
+  position: relative;
   display: block;
   width: 100%;
   height: auto;
-  margin: 5px 0;
-  border: 1px solid #9a794b;
-  image-rendering: pixelated;
   touch-action: manipulation;
+}
+#revueScene:only-child {
+  image-rendering: pixelated;
+}
+#revueWindow:has(.instrument) #revueScene {
+  image-rendering: auto;
 }
 #revueLine {
   margin: 3px 0 6px;
@@ -185,9 +198,6 @@
   }
   #revueName {
     font-size: 17px;
-  }
-  #revueScene {
-    max-height: 87px;
   }
   #revueLine {
     font-size: 12px;
