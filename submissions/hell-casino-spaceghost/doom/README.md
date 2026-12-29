@@ -103,7 +103,7 @@ Choose **Options → Gaussian splats → 4K** to hold the full 4,096 × 2,560 gr
 
 On New Game the [deck loader](../web/lantern/boarding.js) prepares the first tile while the native engines start. An unsuccessful boarding releases that view. A dedicated worker handles rendering on browsers with transferable canvases. The live WebGPU painter keeps at most two draws in flight per canvas. If both are occupied, the next frame samples the current camera. The recorder waits for every pose. The browser checks for a painted frame before revealing the layer. Append `?renderer=splat` for Doom with splats, `?renderer=build` for JFBuild or `?renderer=classic` for the native Doom view. [Renderer notices](../web/lantern/splat-NOTICE.txt)
 
-The shipping SPZ set has 5,512,422 Gaussians in 107 files (51,827,186 bytes compressed). The previous set had 437,150 across nine files, with a single colour per Gaussian. The browser streams the current view and the rooms the player visits. The [deck check](../checks/glass.mjs) decodes the tiles and verifies floor splats at the BSP floor height in each of MAP01’s 28,785 walkable cells, including the four brass destination inlays. 2,617,082 Gaussians have nonzero fourth-order coefficients. The [lighting check](../checks/lighting.mjs) renders the same scene three times, zeroing just the fourth band for the middle frame. It checks the pixel changes against the two matching renders.
+The shipping SPZ set has 5,532,994 Gaussians in 107 files (51,997,546 bytes compressed). The previous set had 437,150 across nine files, with a single colour per Gaussian. The [saloon carvings](lantern/saloon.py) include a raised compass rose on each of the six returns over the pilot glass. On the two counters, each leather cushion has a darker hollow under the brass stud and two raised seams. The browser streams the current view and the rooms the player visits. The [deck check](../checks/glass.mjs) decodes the tiles and verifies floor splats at the BSP floor height in each of MAP01’s 28,785 walkable cells, including the four brass destination inlays. 2,625,557 Gaussians have nonzero fourth-order coefficients. The [lighting check](../checks/lighting.mjs) renders the same scene three times, zeroing just the fourth band for the middle frame. It checks the pixel changes against the two matching renders.
 
 ### Moonrise on the open promenade
 
@@ -312,7 +312,7 @@ ffmpeg -y -i "$master" -vf scale=1920:1200:flags=lanczos \
   -frames:v 1 -c:v libwebp -quality 92 "$out/attract-poster.webp"
 ```
 
-For individual stills, use an empty output directory in place of `-`. Set `PICK=0,1,2` to record only the saloon, the tip and the stained glass. The [shot list](lantern/record.mjs) starts at zero. To record in smaller batches, use `0,1,2`, `3,4,5`, `6,7,8,9,10`, `11,12`, `13,14` and `15,16,17` for six separate masters, then join them in order with FFmpeg’s concat demuxer and `-c:v copy`.
+To reproduce all eighteen [gallery](../web/compare.html) views as numbered PNGs, set `GALLERY=1` and pass an empty output directory in place of `-`. This samples one exact frame in each shot at 60 fps regardless of the `FPS` setting. Omit `GALLERY` to save every frame. In either mode, set `PICK=0,1,2` to record only the saloon, the tip and the stained glass. The [shot list](lantern/record.mjs) starts at zero. To record in smaller batches, use `0,1,2`, `3,4,5`, `6,7,8,9,10`, `11,12`, `13,14` and `15,16,17` for six separate masters, then join them in order with FFmpeg’s concat demuxer and `-c:v copy`.
 
 ### Native demo loop
 

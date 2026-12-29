@@ -8,7 +8,7 @@ from carve import (Cloud, BRASS, GILT, CREAM, CEDAR, VELVET, JADE, IRON, PEWTER,
                    circlet, curve, lamp, medallion, pendant, shade)
 from stage import BAY, fixtures, palace, slabs, walls
 from rooms import furnish
-from saloon import nave
+from saloon import nave, millwork
 from portraits import gallery
 from veranda import veranda
 
@@ -278,6 +278,8 @@ def panels(c, grid):
     for nx,nz,k,foot,head,wood,a,b in walls(grid):
         if head <= foot or wood.startswith(("MARBLE","MODWALL")):
             continue
+        if foot == 0 and wood in ("CEMENT2", "CEMENT3"):
+            continue  # Upholstered in saloon.millwork.
         def pos(u,h,relief=0):
             return (k+nx*relief,h,u) if nx else (u,h,k+nz*relief)
         normal = (nx,0,nz)
@@ -675,6 +677,7 @@ def carve():
     veranda(c,grid)
     nave(c,ship)
     gallery(c,ship)
+    millwork(c, walls(grid))
     c.publish(grid)
 
 

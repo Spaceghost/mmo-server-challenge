@@ -356,6 +356,10 @@ for (const prefix of ["", "deck/"]) {
   const local = readdirSync(new URL(prefix, directory)).filter(name => name.endsWith(".spz"));
   for (const name of local) assert(files.has(prefix + name.slice(0, -4)), "Stale cloud " + name);
 }
+// Each upper return has a rose facing into the aisle and one on either
+// side. The front and back carvings straddle the z=320 tile boundary.
+const crowns = Array.from({ length: 6 }, () => ({ count: 0, reflected: 0 }));
+const cushions = [0, 0];
 const screens = Array.from({length:4}, () => ({ glass:0, shaped:0, reflected:0, metal:0 }));
 let total = 0, bytes = 0, fourthOrder = 0;
 for (const [name, expected] of files) {
@@ -373,13 +377,26 @@ for (const [name, expected] of files) {
     const pos = 16 + 9 * i;
     const remote = name === "belle" && data.readIntLE(pos + 6, 3) < -1400*64;
     if (remote) packet++;
-    let pane;
+    let pane, crown;
     if (expected != null) {
       // Twelve fractional bits and 64 map units per SPZ unit.
       const east = data.readIntLE(pos, 3) / 64, south = data.readIntLE(pos + 6, 3) / 64;
       assert(Math.abs(east) <= size / 2 && Math.abs(south) <= size / 2);
       // Each face now spans several tiles. Gather by world coordinates.
       const x = origin[0]+east, z = origin[1]-south;
+      const height = data.readIntLE(pos + 3, 3) / 64;
+      const side = x > 0 ? 1 : 0;
+      if (height > 225 && height < 271) {
+        if (Math.abs(Math.abs(x)-144) < 15 && z > 284 && z < 288)
+          crown = crowns[3*side];
+        if (Math.abs(Math.abs(x)-144) < 15 && z > 320 && z < 324)
+          crown = crowns[3*side+1];
+        if (Math.abs(z-304) < 15 && Math.abs(x) > 124 && Math.abs(x) < 128)
+          crown = crowns[3*side+2];
+        if (crown) crown.count++;
+      }
+      if (Math.abs(z) < 64 && Math.abs(x) > 155 && Math.abs(x) < 160 &&
+          height > 7 && height < 30) cushions[side]++;
       if (Math.abs(x) >= 128 && Math.abs(x) < 512 && Math.abs(x) % 1 === .5) {
         // The cames stand up to 0.42 units proud of both faces. Check
         // each of the four half-unit grids independently, even at the back.
@@ -415,6 +432,7 @@ for (const [name, expected] of files) {
         glossy++;
         if (remote) illuminated++;
         if (pane) pane.reflected++;
+        if (crown) crown.reflected++;
         break;
       }
     }
@@ -428,6 +446,10 @@ for (const [name, expected] of files) {
   bytes += packed.length;
 }
 
+for (const { count, reflected } of crowns) {
+  assert(count > 350 && reflected > 100, "Missing enamel or gold on a beam end");
+}
+for (const count of cushions) assert(count > 300, "Incomplete upholstered counter");
 for (const {glass, metal, shaped, reflected} of screens) {
   assert.equal(glass, 384*128);
   assert(metal > 0 && metal < glass && shaped > glass/2 && reflected > glass/2);

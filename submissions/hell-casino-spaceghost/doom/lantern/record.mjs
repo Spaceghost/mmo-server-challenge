@@ -9,7 +9,8 @@ const [base, output] = process.argv.slice(2);
 if (!base || !output) throw Error("Supply the web root URL and an output directory or -.");
 const pipe = output === "-";
 const log = pipe ? console.error : console.log;
-const frames = Number(process.env.FPS || 30);
+const gallery = process.env.GALLERY === "1";
+const frames = gallery ? 60 : Number(process.env.FPS || 30);
 const width = Number(process.env.WIDTH || 3840);
 const height = (width * 5) / 8;
 if (!Number.isInteger(frames) || frames <= 0 || !Number.isInteger(width) ||
@@ -37,6 +38,12 @@ const shots = [
   ["promenade", 3.0, [1680, 3028, -1.01], [1592, 3180, -1.39], "build"],
   ["promenade", 3.2, [1740, 3130, 1.1], [1864, 3088, 1.55]],
 ];
+// Sample the same shutter centres as the before/after gallery. These are
+// local, zero-based offsets on the 60 fps camera track, independent of PICK.
+const plates = [85, 118, 72, 72, 64, 54, 56, 54, 54, 109, 61, 35, 127, 77, 64, 64, 77, 82];
+if (gallery && (plates.length !== shots.length ||
+    plates.some((p, i) => p < 0 || p >= Math.round(shots[i][1] * frames))))
+  throw Error("A gallery pose no longer fits its shot.");
 const driver = fileURLToPath(new URL("../../build/duel", import.meta.url));
 const duels = [0, 1].map(site => [...execFileSync(driver, [String(site)])]);
 const browser = await chromium.launch({
@@ -315,7 +322,9 @@ try {
     if (process.env.PICK && !process.env.PICK.split(",").includes(String(i))) continue;
     const length = Math.round(shot[1] * frames);
     log(i, shot[0], frame, await p.evaluate((shot) => window.place((window.shot = shot)), shot));
-    for (let j = 0; j < length; ++j) {
+    const start = gallery ? plates[i] : 0;
+    const end = gallery ? start + 1 : length;
+    for (let j = start; j < end; ++j) {
       const png = await p.evaluate((t) => window.expose(t), (j + 0.5) / length);
       const bytes = Buffer.from(png, "base64");
       if (pipe) {
