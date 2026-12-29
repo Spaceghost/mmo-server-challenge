@@ -276,6 +276,46 @@ def check_referee():
     print("Verified four five-minute holds in both build orders.")
 
 
+def check_confirmation():
+    data = json.loads((scaling / "confirmation.json").read_text())
+    prior = json.loads((scaling / "scheduling.json").read_text())
+    for name in ("server", "server_sha256", "hotspot_seed", "bot_seed", "tick_end_skip"):
+        assert data[name] == prior[name]
+    assert data["workers"] == data["bot_threads"] == 3
+    assert data["receiver_threads"] == data["sender_threads"] == 0 and data["gather"]
+    assert data["hold_seconds"] == 300 and data["cpus"] == [0, 1, 2, 3]
+    instant, higher, ramp, hold = data["trials"]
+    assert instant["warmup"] == higher["warmup"] == "instant"
+    assert hold["warmup"] == "ramp"
+    for trial in data["trials"]:
+        report = trial["report"]
+        assert report["valid"] and not report["void"] and trial["tx_unsent"] == 0
+        assert report["odds_conclusive"] and report["odds_pass"]
+        steps = report["steps"]
+        if trial is ramp:
+            assert report["mode"] == "ramp"
+            assert [s["players"] for s in steps] == [1000, 2000, 3000, 4000, 5000, 6000, 5500]
+        else:
+            assert report["mode"] == "hold" and len(steps) == 1
+        best = 0
+        for step in steps:
+            c = step["counters"]
+            assert step["missed"] == c["move_ack_fail"] == c["use_noreply"] == 0
+            assert c["over_fail"] == c["pos_fail"] == c["terrain_fail"] == c["layer_fail"] == 0
+            assert c["hotspot_missing"] == c["hotspot_fail"] == c["ledger_fail"] == 0
+            if check_step(step) == "pass":
+                best = max(step["players"], best)
+                assert c["use_late"] == 0
+        assert report["score"] == best
+    assert instant["report"]["score"] == 5100
+    assert higher["report"]["steps"][0]["players"] == 5250 and higher["report"]["score"] == 0
+    assert ramp["report"]["score"] == hold["report"]["score"] == 5000
+    step, = hold["report"]["steps"]
+    assert (step["tick_p95"], step["tick_p99"]) == (34, 66)
+    assert step["counters"]["vis_near"] + step["counters"]["vis_far"] == 26067805
+    print("Verified the local ramp, five-minute confirmation and two instant holds.")
+
+
 def check_census(program):
     # Exhaust every ordered pair. Include the exact radii, map corners, a
     # stationary crowd and a far pair that ends outside the 150-unit circle.
@@ -321,6 +361,7 @@ if __name__ == "__main__":
     check_admission()
     check_holds()
     check_referee()
+    check_confirmation()
     check_cpu()
     if len(sys.argv) > 1:
         check_census(sys.argv[1])

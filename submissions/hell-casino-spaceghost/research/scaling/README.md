@@ -335,6 +335,25 @@ Use the [5,000-client commands](#five-minutes-with-5000-live-clients) above with
 
 Two further five-minute holds on the same four cores tested the limits of that result. An independent gradual hold at 5,000 produced 45 / 119 ms of jitter and 75 / 101 ms of input latency. An instant hold at 5,250 with all three workers produced 66 / 117 ms and 78 / 104 ms respectively. Both failed on jitter. The two runs passed all 51,901,043 visibility checks and 61,567,508 movement checks with no missed ticks or dropped connections. Four of 210,628 USE replies were late at 5,000 and 15 of 230,584 at 5,250.
 
+#### Five-minute confirmation at 5,000
+
+The [stock ramp](../../../../docs/CORE.md#scoring) passed 1,000 through 5,000, failed at 6,000 and failed again at 5,500. A fresh process admitted 1,000 players per minute up to **5,000** and then passed all five measured minutes. The referee counted 29,998,220 movement checks and 216,623 USEs during confirmation, with zero failed acknowledgements, late replies, dropped connections or missed ticks.
+
+| Admission | Players | Jitter p95 / p99 ms | Input p95 / p99 ms | Visibility checks | Verdict |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Instant hold | 5,100 | 42 / 74 | 75 / 95 | 26,083,418 | Pass |
+| Instant hold | 5,250 | 61 / 82 | 76 / 96 | 27,726,430 | Fail |
+| Ramp step | 5,000 | 39 / 60 | 75 / 95 | 3,100,266 | Pass |
+| Ramp step | 6,000 | 50 / 69 | 83 / 104 | 3,868,751 | Fail |
+| Ramp half step | 5,500 | 98 / 227 | 83 / 124 | 4,475,525 | Fail |
+| Gradual hold | 5,000 | 34 / 66 | 73 / 88 | 26,067,805 | Pass |
+
+All visibility checks passed. A p95 of exactly 50 ms fails. The 5,100 run used instant admission for an independent five-minute test. The confirmed count comes from the gradual hold. During that hold the referee measured 19,099 bytes per player per second and reported 16,100 for the run including warmup.
+
+We used the same release binary as in the [thread trials](#does-moving-work-between-threads-help), with three server workers, inline receive and send, three referee threads, CPU affinity 0–3 for both programs and seeds 42 and 713921. These runs started in the interactive shell while the earlier tests ran as background services. Scheduling and competing load varied on this desktop. The [earlier confirmation](#confirmation-on-a-shared-host) reached 3,500 on the same code.
+
+For a repeat, use the commands above with `--mode ramp --max 10000`, restart both programs and pass the ramp score as `--mode hold --count 5000 --secs 300`. Add `--warmup instant` only for the two independent holds. [All four reports, binary digest and counters](confirmation.json) · [Checks](../../checks/traffic.py)
+
 #### Two runs per build at 5,000
 
 We restarted the server and the stock referee four times, alternating which build ran first in each pair. Every hold used instant admission, seed 42, bot seed 713921 and 300 measured seconds. Both programs shared CPUs 0–3. Each server used its own terrain and three workers, with inline receive and send. The referee used three threads.
