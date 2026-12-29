@@ -12,6 +12,21 @@ entry = Path(__file__).resolve().parents[1]
 driver = (entry / "build/stock-nav/ramp.so").resolve(strict=True)
 
 
+def check_journeys():
+    # All chasers can arrive even if the cart stays on the same platform.
+    # Check the distance the cart actually moved on the sixteen-stop map.
+    result = subprocess.run(
+        [driver.with_name("routes"), "8", "4", "7719395517820", "terrain.txt"],
+        cwd=entry, stdout=subprocess.PIPE, text=True, check=True,
+    )
+    legs = list(csv.DictReader(result.stdout.splitlines()))
+    assert len(legs) == 32
+    assert all(int(r["arrived"]) == int(r["sampled"]) == 256 for r in legs)
+    distances = [float(r["travel"]) for r in legs]
+    assert 2900 <= min(distances) < max(distances) == 3000
+    print(f"All chasers arrived on {len(legs)} legs. Shortest jump {min(distances):.2f}.")
+
+
 def trial(directory, count, ticks, workers, single_port=None):
     trace = directory / "ticks.csv"
     viewers = count if count <= 512 else 32
@@ -86,6 +101,7 @@ def trial(directory, count, ticks, workers, single_port=None):
 
 
 if __name__ == "__main__":
+    check_journeys()
     with tempfile.TemporaryDirectory() as tmp:
         for n, duration in [(1, 20), (241, 1500), (1000, 75), (1001, 125), (2678, 1260)]:
             serial = trial(Path(tmp), n, duration, 1)

@@ -21,6 +21,45 @@ A third comparison tested 39 layouts on 24 further seeds (stream 278015811232250
 
 In a separate test I used a flow field for each map to compare 152 approaches with railings, forks and offset piers against the open floor. A screen of 16 legs per map put the best peak on a route that left 20 of 256 chasers outside the target on one leg. On a fresh 192 legs each (seed stream 15383429312559), the open floor had a 95th-percentile peak of 19,118. The best of four alternatives with all chasers arriving had a peak of 19,137 and 0.7% more total weight. The final floor keeps every walkway open. The reproduction driver below compares **open** floors only.
 
+### Checking the distance between exchanges
+
+All chasers can arrive even when the cart barely moves. I tested a cross of five exchanges, one in the center and four 3,000 units away along the axes. On 480 jumps per map with 256 chasers, both layouts had perfect arrivals. The cross reduced mean pair weight from 674,788 to 640,963. But on **156 of 480 jumps** the cart returned to the same exchange as its path reflected off a world boundary. Its shortest move was 5.73 units. The sixteen exchanges averaged 2,982.75 units and never fell below 2,902.63.
+
+At 28,000 players the cross lowered mean traffic on all four routes and raised the busiest second on two, including [Subota’s route](https://github.com/arjaythedev/mmo-server-challenge/pull/18#issuecomment-8000132092). I kept the sixteen exchanges. The route test in [checks/replay.py](../../checks/replay.py) now checks displacement as well as arrivals.
+
+| Seed | Mean Gbit/s, sixteen → five | Busiest second Gbit/s, sixteen → five |
+| --- | ---: | ---: |
+| 321857849 | 24.851 → 22.453 | 42.702 → 39.560 |
+| 718494030 | 23.807 → 23.736 | 39.084 → 41.986 |
+| 627183023 | 24.483 → 23.420 | 40.897 → 39.269 |
+| 390247388 | 23.937 → 23.074 | 38.937 → 39.688 |
+
+Each [gradual replay](README.md#gradual-admission) delivered all 168 million tick markers during the final 6,000 ticks. All 11,162 chasers arrived at each of five checks. Rates include IPv4 and UDP headers at a simulated 20 Hz.
+
+<details>
+<summary>Repeat the distance comparison</summary>
+
+From the submission directory, build the [route driver](build_nav.py) with the [reproduction commands](#reproduction). Run the following comparison.
+
+```sh
+python3 -B - <<'PY'
+from pathlib import Path
+cross = Path("build/stock-nav/cross")
+cross.mkdir(exist_ok=True)
+cells = [["1"] * 400 for _ in range(400)]
+for x, y in [(200,200), (80,200), (320,200), (200,80), (200,320)]:
+    for row in cells[y-2:y+2]:
+        row[x-2:x+2] = "3333"
+rows = ["free 3", "hotspot 2", *map("".join, cells)]
+(cross / "terrain.txt").write_text("\n".join(rows) + "\n")
+PY
+build/stock-nav/routes 120 4 7719395517820 terrain.txt build/stock-nav/cross/terrain.txt > build/stock-nav/check.csv
+```
+
+The last column is distance in world units between consecutive cart positions. For the full replays set `CROWD_NAMES=1` and repeat the gradual run with each seed. For the cross, use absolute paths to the server, driver and tick trace, change directory to `build/stock-nav/cross` and set `CASINO_REFERENCE_MAP="$PWD/terrain.txt"` there so both sides use the same map.
+
+</details>
+
 ### Short piers at full population
 
 The open floor also won a second test against four layouts with short piers between exchanges. The route model predicted a 6–11% reduction in the **mean** of the per-leg peaks. In the 28,000-player replay every candidate raised the **busiest second**. One also missed two arrivals. Only six of the 256 terrain cells in a salon are completely clear of walkable Doom sectors. Adding these barriers would have blocked playable space.

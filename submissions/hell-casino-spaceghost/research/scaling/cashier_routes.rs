@@ -138,13 +138,16 @@ fn main() {
     assert!(!maps.is_empty(), "supply at least one terrain file");
     // No layer switch can shorten a route when every cell is open on foot.
     let nav = Nav::new(TerrainMap::open(), 1, 1);
-    println!("map,seed,jump,near,far,peak_weight,arrived,sampled");
+    println!("map,seed,jump,near,far,peak_weight,arrived,sampled,travel");
     for i in 0..cases {
         let seed = seeds.next_u64();
         for (name, map) in &maps {
             let mut path = HotspotPath::new(seed, map);
             for jump in 0..jumps {
-                let start = (path.x as f32, path.y as f32);
+                // Measure displacement after reflections and map snapping at f64
+                // precision. The walking simulation still uses wire coordinates.
+                let (x0, y0) = (path.x, path.y);
+                let start = (x0 as f32, y0 as f32);
                 path.advance(map);
                 let leg = simulate(
                     &nav,
@@ -153,8 +156,12 @@ fn main() {
                     1234 + (i * jumps + jump) as u64,
                 );
                 println!(
-                    "{name},{seed},{jump},{},{},{},{},{CHASERS}",
-                    leg.near, leg.far, leg.peak, leg.arrivals
+                    "{name},{seed},{jump},{},{},{},{},{CHASERS},{:.6}",
+                    leg.near,
+                    leg.far,
+                    leg.peak,
+                    leg.arrivals,
+                    (x0 - path.x).hypot(y0 - path.y)
                 );
             }
         }
