@@ -366,6 +366,20 @@ These are the full 300-second holds with instant admission on `f6f85a5`. Both pr
 
 All seven full runs passed every visibility check, with zero missed ticks and zero dropped connections. The final 5,100-player run passed the p99 limit but exceeded the 50 ms p95 limit. [All 16 reports in `limits`](referee.json) include the CPU assignments, durations and counters for the short tests.
 
+#### Does moving work between threads help?
+
+Three of seven fresh 120-second trials at 5,250 passed. None of the three configurations held for five minutes in the follow-up. The table shows jitter p95 / p99 in milliseconds. The referee shared CPUs 0–3 with the server. Each run started from a fresh process with instant admission, hotspot seed 42 and bot seed 713921.
+
+| Server workers | Send threads | Referee threads | 120 seconds | 300 seconds |
+| ---: | ---: | ---: | ---: | ---: |
+| 2 | 0 | 4 | 40 / 86 | 77 / 210 |
+| 1 | 3 | 4 | 34 / 52 | 80 / 209 |
+| 3 | 0 | 3 | 44 / 91 | 65 / 685 |
+
+Reserving CPUs 0–1 for the server and 2–3 for the referee gave 162 / 272 ms at 5,250 with two threads per process. At 5,500 the same split gave 206 / 280 and 136 / 251 ms. A control at 5,000 with four workers, two receivers and four referee threads was void because the load generator fell behind. The largest delay starting a tick in that control was 1,258 ms.
+
+The [23 reports on the same release binary](scheduling.json) include the CPU assignments, network settings, process counters and host pressure samples. All recorded 100% visibility, zero missed ticks and zero dropped connections. Of the 16 five-minute trials, 15 failed and one was void. These runs give no evidence for raising the five-minute result above 5,000 on this machine.
+
 ### Bandwidth at 30,000 and 32,000
 
 Repeating the two-worker fixed-load replay with `HOTSPOT_SEED=718494030` exercised a different path. The driver found no tick gaps, incomplete snapshots or decode errors in either run. Every chaser was in range at all five checks.
