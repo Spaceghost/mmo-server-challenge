@@ -389,6 +389,50 @@ try {
   assert.notEqual(walking.hash, stopped.hash);
   assert.equal(stats.reset.pixels, 0);
   assert.equal(stats.remaining, 0);
+  // The gameplay check deliberately blocks the brown coat. Decode all
+  // four here to verify the 100 poses, including their alpha channels.
+  await page.unroute("**/lantern/livery-*.webp");
+  const suits = await page.evaluate(async () => {
+    const cell = document.createElement("canvas");
+    cell.width = 384;
+    cell.height = 640;
+    const pen = cell.getContext("2d", {willReadFrequently:true});
+    const cuts = Array.from({length:25}, () => []);
+    let smallestDifference = Infinity, poses = 0;
+    for (let colour = 0; colour < 4; ++colour) {
+      const image = new Image();
+      image.src = "/lantern/livery-"+colour+".webp";
+      await image.decode();
+      for (let i = 0; i < 25; ++i) {
+        pen.clearRect(0,0,384,640);
+        pen.drawImage(image,(i%5)*384,Math.floor(i/5)*640,384,640,0,0,384,640);
+        const rgba = pen.getImageData(0,0,384,640).data;
+        const cut = new Uint8Array(384*640);
+        let count = 0, last = -1;
+        for (let j = 0; j < cut.length; ++j) {
+          if (rgba[4*j+3] < 128) continue;
+          if (j%384 === 0 || j%384 === 383) throw Error("Coat touches another pose");
+          cut[j] = 1;
+          last = j;
+          ++count;
+        }
+        const sole = Math.floor(last/384);
+        if (sole < 584 || sole > 610 || count < 32000 || count > 156000)
+          throw Error("Unexpected silhouette " + [colour,i,sole,count]);
+        for (const prior of cuts[i]) {
+          let difference = 0;
+          for (let k=0; k<cut.length; ++k) difference += cut[k]^prior[k];
+          smallestDifference = Math.min(smallestDifference,difference);
+        }
+        cuts[i].push(cut);
+        ++poses;
+      }
+    }
+    return {poses, smallestDifference};
+  });
+  assert.equal(suits.poses,100);
+  assert(suits.smallestDifference>1000, "Two guests share the same silhouette");
+  console.log(suits);
   console.log(JSON.stringify(stats));
 } finally {
   await browser.close();

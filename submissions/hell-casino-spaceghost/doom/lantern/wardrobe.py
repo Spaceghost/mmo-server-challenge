@@ -77,13 +77,18 @@ def company():
     yield from cut(ART/"officers.png", [0,316,664,939,1290], 1, 609)
 
 
-def passenger():
-    yield from cut(ART/"traveller.png", [0,418,850,1240,1690,2172], 0, 724)
+def passenger(name):
+    standing = "traveller" if name == "stride" else name+"-stand"
+    yield from cut(ART/f"{standing}.png", [0,418,850,1240,1690,2172], 0, 724)
     # RUN1..RUN4. Contact, passing, opposite contact, opposite passing.
     # Use individually drawn legs and coat tails, even when mirrored by Doom.
     for side in "ab":
+        # The veteran's longer steps leave narrow gaps between boots.
+        edges = [0,300,590,925,1240,1536]
+        if name == "veteran":
+            edges[2:4] = (577, 920)
         for row in range(2):
-            yield from cut(ART/f"stride-{side}.png", [0,300,590,925,1240,1536], row, 512)
+            yield from cut(ART/f"{name}-{side}.png", edges, row, 512)
 
 
 def fit(painting, size, target, limit=360):
@@ -106,15 +111,16 @@ def fit(painting, size, target, limit=360):
     ], input=samples)
 
 
-def colours(image):
+def green_coat(image):
+    # The traveller keeps the first of PLAY's four translations. The
+    # other three passengers have their own paint and silhouette.
     with tempfile.TemporaryDirectory() as work:
         src, dst = Path(work)/"coat", Path(work)/"liveries"
         src.write_bytes(struct.pack("<4sII", b"HL4\1", 384, 640) + image)
         subprocess.run([BAKER, src, dst], check=True)
         strips = dst.read_bytes()
         assert len(strips) == 4*len(image)
-        for i in range(4):
-            yield strips[i*len(image):(i+1)*len(image)]
+        return strips[:len(image)]
 
 
 class Sheet:
@@ -150,8 +156,13 @@ def wardrobe():
 
     # Load a livery only when Doom projects its first guest. Each sheet
     # has one row per gait and one column per direction before mirroring.
-    guests = [Sheet(5*384, 5*640) for _ in range(4)]
-    for i, painting in enumerate(passenger()):
+    for colour, name in enumerate(("stride", "veteran", "navigator", "rider")):
+        passenger_sheet(lumps, name).publish(f"livery-{colour}.webp")
+
+
+def passenger_sheet(lumps, name):
+    sheet = Sheet(5*384, 5*640)
+    for i, painting in enumerate(passenger(name)):
         target = native(lumps["PLAYA" + ("1","2A8","3A7","4A6","5")[i%5]])
         if i >= 5:
             # Keep the two stride heights and the boots on the native baseline.
@@ -159,11 +170,11 @@ def wardrobe():
             w = min(376, round(h*painting[0]/painting[1]))
             target = ((384-w)//2, 608-h, w, h)
         traveller = fit(painting, (384, 640), target, limit=864)
-        for sheet, pose in zip(guests, colours(traveller), strict=True):
-            sheet.place(pose, 384, 640, 384*(i%5), 640*(i//5))
+        if name == "stride":
+            traveller = green_coat(traveller)
+        sheet.place(traveller, 384, 640, 384*(i%5), 640*(i//5))
     assert i == 24
-    for colour, sheet in enumerate(guests):
-        sheet.publish(f"livery-{colour}.webp")
+    return sheet
 
 
 if __name__ == "__main__":

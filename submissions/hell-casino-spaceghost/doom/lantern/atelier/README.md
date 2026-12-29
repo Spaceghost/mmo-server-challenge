@@ -4,6 +4,8 @@ The built-in ImageGen tool painted the transparent source sheets. The crew and M
 
 [Service](service.png) uses the bottom row of [packet-crew.webp](../../../web/art/packet-crew.webp) as the pose guide. [The other eight actors](officers.png) follow the top two rows of the same sheet. [The passenger](traveller.png) follows the five poses from [passenger.idx](../../passenger.idx), supplied as one row with the original ordering. [The first two walking poses](stride-a.png) use that passenger for reference. [The other two](stride-b.png) complete the cycle. Doom mirrors the necessary rotations and advances the walking state at its normal tic rate.
 
+The [other three passengers](#passengers-in-the-other-three-coats) use the traveller’s stance and walk cycle as pose references. Each has a complete set of 25 paintings.
+
 The [Marshal turnaround](marshal.png) starts from the last cell in [the packet sheet](../../../web/arena/packet.webp). The [first strides](march1.png) and [passing and aiming poses](march2.png) use the turnaround as reference. The [opposite stride](march3.png) uses the turnaround and first strides. Its initial sheet had a translucent haze behind the figures, so the last prompt below cleaned up that sheet. The game uses the cleaned version.
 
 The [diver turnaround](diver.png) began from text. Each later view used the turnaround as its first reference. The walk runs from the [first step](diver-step.png) to [left knee up](diver-pass.png), [opposite step](diver-port.png) and [right knee up](diver-lift.png). Each step after the first used the preceding step as a second reference. The [aim pose](diver-aim.png) used the turnaround alone. The second figure's barrel on the first step overlaps the third figure's leftmost column at the heel. The baker changes its cut at row 500 to keep both silhouettes whole.
@@ -11,6 +13,46 @@ The [diver turnaround](diver.png) began from text. Each later view used the turn
 The first-person tools use [Freedoom’s weapon sheet](../../../web/arena/freedoom.webp) as a guide to the poses and the [diver](diver.png) for the material and costume. The [long guns and rotary cannon](diver-rack.png) also served as a reference for the [projector and coils](diver-coils.png) and the [gloves, saw and pistol](diver-tools.png). Each column pairs an idle pose with the action below it. The [armory](../armory.py) cuts, registers and filters all eighteen poses.
 
 ## Source prompts
+
+### Passengers in the other three coats
+
+Each guest keeps one of Doom’s four PLAY colours. All four use the same five angles. The [green coat](traveller.png) supplied the pose reference for each new standing turnaround. The walk sheets used that character’s turnaround and the green coat’s corresponding [first](stride-a.png) or [second](stride-b.png) sheet.
+
+| Coat | Standing | First stride and passing pose | Opposite stride and passing pose |
+| --- | --- | --- | --- |
+| Grey | [Veteran](veteran-stand.png) | [First pair](veteran-a.png) | [Second pair](veteran-b.png) |
+| Brown | [Navigator](navigator-stand.png) | [First pair](navigator-a.png) | [Second pair](navigator-b.png) |
+| Red | [Rider](rider-stand.png) | [First pair](rider-a.png) | [Second pair](rider-b.png) |
+
+ImageGen prompts used these descriptions in place of `[character]` in the three templates below.
+
+```text
+An elegant Black gentleman of about 55 from New Orleans, warm deep brown skin, silver sideburns and close-trimmed white beard and moustache, softly smiling and very self-assured, tiny round gold spectacles. He wears a tall charcoal silk top hat with a blue ribbon and a pewter-blue tailored Victorian knee-length frock coat with silver piping, double row of brass buttons and pleated tails, a sapphire damask waistcoat, white wing collar with a mustard cravat, dove-grey narrow trousers, oxblood ankle boots and ivory kid gloves. Rich blue-grey, charcoal, gold and pewter palette.
+
+A daring woman riverboat sportswriter, adult about 35, warm freckled fair complexion, lively face with a slight smile, strong brows, deep auburn curls drawn back into a low braided bun under a small tilted black velvet riding hat with a cardinal-red ribbon and one short golden pheasant feather. Her distinguished scarlet-red fitted Victorian riding jacket has gold braid along its lapels, a braided rear waist detail and flared split coat tails reaching her knees. Ivory silk blouse with a high lace collar and a little oval amber cameo, black gloves, charcoal narrow riding trousers tucked into high black leather riding boots with brass buttons. Regal ruby red, black, gold and ivory palette.
+
+A confident young adult East Asian civil engineer of about 30 with warm golden skin, fine brows, a clean-shaven friendly face, dark black hair and small sideburns. He wears a flat-top straw boater hat with a navy ribbon, fitted cinnamon-brown patterned Victorian sack coat ending at mid-thigh, a dashing golden waistcoat with small brass buttons and gold watch chain, high cream collar with a neatly tied deep teal bow tie, dark walnut pinstripe trousers, dark brown shoes with striking pale tan buttoned spats. Rich warm camel, navy and bronze palette.
+```
+
+```text
+Create a new, very high-definition original sprite turnaround for our Gilded Age riverboat game Hell Casino. Use the supplied sheet as the exact reference for composition, position, posing, camera orientation, clothing era and painting style. Replace the original traveler entirely with this new fictional character. [character]
+One very wide horizontal row exactly 3:1 aspect ratio, exactly FIVE separate full figures of that ONE identical new person standing confidently with both hands on hips, as in the reference. All five in the exact same clothes, build and proportions seen from successively different angles. Column 1 straight front looking directly at the viewer, 2 front three-quarter facing to image RIGHT, 3 exact side profile facing RIGHT, 4 rear three-quarter facing AWAY toward the RIGHT, 5 full back looking straight away. Center every figure in its own fifth of the width. All hats and both shoes fully within frame, with a clear gutter on every side, level feet. Orthographic views from chest height, no perspective tilt.
+Fine original hand-painted adventure game artwork like the reference, crisp lifelike features and faces, tactile brocade, tailoring, very sharp highlights and reflected light on folds, velvet and metal, warm key light from upper left, rich dimensional shadows within the clothes. No outlines or halos. True transparent alpha background, clean silhouettes, fully opaque figures, no visible backdrop or floor, no ground shadows, no glow, no writing or grid.
+```
+
+```text
+Make a transparent sprite sheet for Hell Casino, our original riverboat game. Use only the CHARACTER from the FIRST image. The SECOND image is a pose and spacing template. Accurately redraw the person from image 1 in each of the ten corresponding poses in image 2, preserving exact foot placement, position, angle of view and direction of the stride. [character]
+One landscape 3:2 sheet exactly FIVE columns by TWO rows of independent full figures. Each of the ten cells presents that SAME person in the exact outfit from the first reference seen head to toe at the scale of reference 2 with level feet within its own cell. Column 1 straight toward the viewer, 2 three-quarter toward viewer and screen RIGHT, 3 facing exactly RIGHT in profile, 4 three-quarter back facing AWAY toward screen RIGHT, 5 straight AWAY back view. Preserve the ten different walking silhouettes. TOP ROW is character's right leg forward, left arm forward, right arm back. BOTTOM ROW is the passing phase right foot planted and left foot up as posed in reference 2. Both arms passing naturally by the sides in the bottom row. Leave transparent space between every figure, especially at toes, hats and backs of swinging arms. No overlaps, no cropping, no duplicates, no other objects, no props.
+Fine original hand-painted adventure game artwork like the reference, crisp lifelike features and faces, tactile brocade, tailoring, very sharp highlights and reflected light on folds, velvet and metal, warm key light from upper left, rich dimensional shadows within the clothes. No outlines or halos. True transparent alpha background, clean silhouettes, fully opaque figures, no visible backdrop or floor, no ground shadows, no glow, no writing or grid.
+```
+
+For the opposite step I changed the two descriptions of the leg and arm positions to `character’s LEFT leg forward, RIGHT arm forward, LEFT arm back` and `LEFT foot planted, RIGHT foot up`.
+
+The veteran's first pair used an extra pass to remove a translucent background.
+
+```text
+Remove ALL the background and haze from this sheet of ten hand-painted game sprites. Preserve the exact ten full-body poses of this gentleman and all colors, highlights, clothing trim and facial details at the exact same size, spacing and angles. No changes to the figures, hats, boots or stances. Same landscape 1536 x 1024 transparent PNG sheet, same two rows of FIVE distinct figures each. Fully isolated cutout sprites. Everything outside the artwork must be completely transparent with zero alpha including in gaps between arms and legs. No floor, no glow, no shadows cast on the transparent background. No semi-transparent coloured backdrop or halos. Clean antialiased silhouette edges.
+```
 
 ### Service
 
