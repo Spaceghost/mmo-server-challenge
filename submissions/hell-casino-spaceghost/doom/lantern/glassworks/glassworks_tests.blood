@@ -77,6 +77,33 @@ test "two lamps retain separate colours and reflection directions" {
     assert std.f32.abs(rgb.b - 0.75/16.0) < 0.00001
 }
 
+test "a petal transmits its dye toward the lamp without moving the white reflection" {
+    let n = Direction { x: 0.0, y: 1.0, z: 0.0 }
+    let lamp = color.Rgb.new(1.0, 1.0, 1.0)
+    let red = color.Rgb.new(1.0, 0.0, 0.0)
+    let g = empty_gloss()
+    thin_light(mut g, n, n, lamp, red, 4.0, 1.0, true)
+    assert std.f32.abs(g.weight - 1.0) < 0.00001
+    let axis = harmonics(n)
+    let opposite = harmonics(Direction { x: 0.0, y: -1.0, z: 0.0 })
+    let front = g.mean
+    let back = g.mean
+    let highest: f32 = 0.0
+    for i in 0..24 {
+        let sh = g.bands[i]
+        front.r += sh.r*opposite[i]
+        front.b += sh.b*opposite[i]
+        back.r += sh.r*axis[i]
+        back.b += sh.b*axis[i]
+        if i >= 15 { highest += std.f32.abs(sh.r-sh.b) }
+    }
+    assert std.f32.abs(front.r - 0.22) < 0.00001
+    assert std.f32.abs(front.b - front.r) < 0.00001
+    assert std.f32.abs(back.r - 0.78) < 0.00001
+    assert std.f32.abs(back.b) < 0.00001
+    assert highest > 0.0
+}
+
 test "the ambient cube chooses the correct side and blends at diagonal normals" {
     let x = color.Rgb.new(1.0, 0.0, 0.0)
     let y = color.Rgb.new(0.0, 1.0, 0.0)

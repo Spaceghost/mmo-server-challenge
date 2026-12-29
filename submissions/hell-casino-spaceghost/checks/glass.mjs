@@ -493,6 +493,14 @@ for (const prefix of ["", "deck/", "court/"]) {
 // Each upper return has a rose facing into the aisle and one on either
 // side. The front and back carvings straddle the z=320 tile boundary.
 const crowns = Array.from({ length: 6 }, () => ({ count: 0, reflected: 0 }));
+// Sample the ferns below and the magnolia canopy above each planter.
+// The fourth bed became the Glasshouse door.
+const beds = new Map([
+  ["deck/2_2", { x:1264, z:1136 }],
+  ["deck/3_1", { x:2032, z:592 }],
+  ["deck/3_2", { x:2032, z:1136 }],
+]);
+for (const bed of beds.values()) bed.coloured = [0, 0];
 const cushions = [0, 0];
 const screens = Array.from({length:4}, () => ({ glass:0, shaped:0, reflected:0, metal:0 }));
 // Each card contributes its SPZ length below. Count the archive
@@ -511,6 +519,7 @@ for (const [name, expected] of files) {
   assert.equal(data.length, 16 + 92 * count, name);
   if (expected != null) assert.equal(count, expected, name);
   const origin = origins.get(name);
+  const bed = beds.get(name);
   let glossy = 0, packet = 0, illuminated = 0;
   for (let i = 0; i < count; ++i) {
     const pos = 16 + 9 * i;
@@ -543,6 +552,21 @@ for (const [name, expected] of files) {
       // Each face now spans several tiles. Gather by world coordinates.
       const x = origin[0]+east, z = origin[1]-south;
       const height = data.readIntLE(pos + 3, 3) / 64;
+      if (bed && height > 39 && height < 138 &&
+          Math.abs(x-bed.x) <= 112 && Math.abs(z-bed.z) <= 80) {
+        // The leaf normal is the thin local Y axis. Count only coloured
+        // fourth-order lobes, excluding grey reflections and diffuse dots.
+        const scale = 16 + count*13 + i*3;
+        if (data[scale+1]+22 <= Math.min(data[scale],data[scale+2])) {
+          const first = 16 + count*20 + i*72 + 45;
+          for (let j=first; j<first+27; j+=3) {
+            if (data[j] !== data[j+1] || data[j] !== data[j+2]) {
+              bed.coloured[height < 74 ? 0 : 1]++;
+              break;
+            }
+          }
+        }
+      }
       const side = x > 0 ? 1 : 0;
       if (height > 225 && height < 271) {
         if (Math.abs(Math.abs(x)-144) < 15 && z > 284 && z < 288)
@@ -687,6 +711,9 @@ for (const [name, expected] of files) {
   bytes += packed.length;
 }
 
+for (const [name, {coloured}] of beds) {
+  assert(coloured[0] > 1000 && coloured[1] > 1500, "Missing thin foliage on " + name);
+}
 for (const { count, reflected } of crowns) {
   assert(count > 350 && reflected > 100, "Missing enamel or gold on a beam end");
 }

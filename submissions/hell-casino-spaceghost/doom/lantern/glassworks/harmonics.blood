@@ -131,8 +131,11 @@ priv fn reflections(mut g: Gloss, n: Direction, cube: [color.Rgb], weight: f32) 
 }
 
 priv fn illuminate(mut g: Gloss, n: Direction, light: Direction, tint: color.Rgb, power: f32, weight: f32) {
-    let reflected = mirror(n, light)
-    let sh = lobe(reflected, power)
+    radiate(mut g, mirror(n, light), tint, power, weight)
+}
+
+priv fn radiate(mut g: Gloss, axis: Direction, tint: color.Rgb, power: f32, weight: f32) {
+    let sh = lobe(axis, power)
     let r = weight*std.f32.sqrt(tint.r)
     let b = weight*std.f32.sqrt(tint.b)
     let green = weight*std.f32.sqrt(tint.g)

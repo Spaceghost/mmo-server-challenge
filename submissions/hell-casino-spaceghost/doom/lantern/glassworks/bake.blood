@@ -117,7 +117,7 @@ priv fn bake(data: [u8]) -> Vec<u8> fails { std.Malformed } {
         let .Some(g) = src.u8() else { fail std.Malformed { at: src.pos() } }
         let .Some(b) = src.u8() else { fail std.Malformed { at: src.pos() } }
         let .Some(finish) = src.u8() else { fail std.Malformed { at: src.pos() } }
-        if finish == 0 || (finish > 17 && finish != 255) { fail std.Malformed { at: src.pos() } }
+        if finish == 0 || (finish > 19 && finish != 255) { fail std.Malformed { at: src.pos() } }
         let dye = color.Rgb.from_srgb_u8(r, g, b)
         shade(mut out, 3*i, Surface { pos, normal, dye, finish }, lamps, panels, probes, fill, radius)
     }

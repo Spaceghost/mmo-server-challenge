@@ -16,7 +16,7 @@ OUT = Path(os.environ.get("CLOUD_DIR", HERE.parents[1] / "web" / "lantern"))
 BAKER = Path(os.environ.get("GLASSWORKS", HERE.parents[1] / "build" / "glassworks"))
 # Keep the numbers in light.blood's recipe() in sync.
 WALNUT, OAK, PLANK, VELVET, KILIM, GOLD, SILVER, IRON, MARBLE, ENAMEL, LINEN, LEATHER, TILE, LACQUER, WATER = range(1, 16)
-STAIN, LEAD = 16, 17
+STAIN, LEAD, LEAF, PETAL = 16, 17, 18, 19
 LIGHT = 255
 DECK_SIZE = 640
 WARM = (2.65, 1.60, .82)
