@@ -114,5 +114,5 @@ export function* cartLights(deck, stop) {
       }
     }
   }
-  return data;
+  return {atlas: data, stop};
 }

@@ -79,8 +79,8 @@ try {
       const draws = stamps-n;
       // Keep the eye, finish and mask fixed across arrival and departure.
       // The second tour withholds the room lights. The cart must still work.
-      function lights(clear) {
-        const shadows = cartLights({nav:{visible:()=>clear}}, {x:64,y:280,h:0,yaw:0});
+      function lights(clear, yaw=0) {
+        const shadows = cartLights({nav:{visible:()=>clear}}, {x:64,y:280,h:0,yaw});
         let step = shadows.next();
         while (!step.done) step = shadows.next();
         return step.value;
@@ -93,6 +93,31 @@ try {
       if (stamps !== lit) throw Error("Repainted the cart on turning");
       const rug = await take(64,0,4,rack);
       const blocked = await take(64,0,3,lights(false));
+      // Turn off all five bulbs, keeping their visibility maps. Check the
+      // contact and the reflected brass 8 units below the virtual floor.
+      const posts = [];
+      for (const yaw of [0, Math.PI/2]) {
+        const frame = lights(true, yaw);
+        for (let i=0; i<5; ++i) for (let j=0; j<3; ++j)
+          frame.atlas[4*(64*i+j)+2] = 0;
+        for (const x of [0, 64]) {
+          const plain = x ? before : start;
+          const pixels = await take(x,0,3,frame);
+          for (const end of [-63,63]) {
+            const depth = 280+end*Math.sin(yaw);
+            const u = Math.floor(320+320*(64+end*Math.cos(yaw)-x)/depth);
+            const v = Math.floor(200-320*48/depth);
+            const sample = (y,channel) => {
+              const k = (640*y+u)*4+channel;
+              return pixels[k]-plain[k];
+            };
+            const reflected = Math.floor(200-320*56/depth);
+            let foot = 0;
+            for (let y=v-1;y<=v+1;++y) foot = Math.min(foot,sample(y,0));
+            posts.push([foot,sample(reflected,0),sample(reflected,2)]);
+          }
+        }
+      }
       await take(64,0,3,rack);
       const gone = await take(64,0);
       if (rug.some((v,i) => v !== carpet[i])) throw Error("Cart on carpet");
@@ -100,7 +125,7 @@ try {
       let reflections = 0;
       for (let i=1; i<before.length; i+=4) if (withCart[i]-before[i] >= 8) ++reflections;
       plate.hide();
-      return {start,right,carpet,draws,reflections};
+      return {start,right,carpet,draws,reflections,posts};
     }
     const lit = await tour(), plain = await tour();
     if (lit.carpet.some((v,i) => v !== plain.carpet[i])) throw Error("Gloss on carpet");
@@ -120,7 +145,8 @@ try {
       return {x:x/count, y:y/count, count,peak};
     }
     return {first:focus(lit.start,plain.start), second:focus(lit.right,plain.right),
-      moved:lit.draws, unlit:plain.draws, reflections:[lit.reflections,plain.reflections]};
+      moved:lit.draws, unlit:plain.draws, reflections:[lit.reflections,plain.reflections],
+      posts:[...lit.posts,...plain.posts]};
   });
   console.log(JSON.stringify(result));
   assert.deepEqual(errors,[]);
@@ -129,6 +155,10 @@ try {
   assert.equal(result.moved,1);
   assert.equal(result.unlit,0);
   for (const n of result.reflections) assert(n>250);
+  for (const [contact,red,blue] of result.posts) {
+    assert(contact < -5, "Missing contact under the post");
+    assert(red > 10 && red > blue, "Missing brass reflection");
+  }
   for (const [pos,offset] of [[result.first,0],[result.second,64]]) {
     assert(pos.peak>35 && pos.count>2000 && Math.abs(pos.x-(320-320*offset/280))<6);
     assert(Math.abs(pos.y-(200-320*(48+96)/280))<7);
