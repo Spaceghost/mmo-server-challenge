@@ -531,10 +531,14 @@ assert(stream.ready());
 stream.update(0, 0);
 assert.equal(waiting.length, 4);
 assert(!stream.complete(), "the camera is ready while adjacent tiles are still loading");
+const obsolete = waiting.splice(0);
 stream.update(0, 3500);
 assert.equal(live.size, 0);
 assert(!stream.ready());
-for (const finish of waiting.splice(0)) finish();
+const aheadAtStair = neighborhood(0, 3500, 870).filter(t => inView(t, 0, 3500, 0));
+assert.equal(waiting.length, Math.min(4, aheadAtStair.length), "A jump should start loading the new view immediately");
+assert.equal(allocated.size, waiting.length, "All obsolete meshes should be disposed");
+for (const finish of obsolete) finish();
 await turn();
 assert.equal(live.size, 0);
 while (waiting.length) {
@@ -542,10 +546,9 @@ while (waiting.length) {
   waiting.shift()();
   await turn();
 }
-const around = neighborhood(0, 3500, 870);
 assert(stream.ready());
 assert(stream.complete());
-assert.equal(stream.meshes().length, around.filter(t => inView(t, 0, 3500, 0)).length);
+assert.equal(stream.meshes().length, aheadAtStair.length);
 stream.update(0, 3500, Math.PI);
 while (waiting.length) {
   waiting.shift()();
@@ -559,10 +562,61 @@ stream.update(0, 3500, 0);
 assert.equal(waiting.length, 0, "The reverse view should stay resident");
 stream.update(0, 0);
 stream.dispose();
+assert.equal(allocated.size, 0, "Disposing the stream must also abort pending loads");
 for (const finish of waiting.splice(0)) finish();
 await turn();
 assert.equal(allocated.size, 0);
 assert.equal(waiting.length, 0);
+// Jump away and straight back. Neither a late resolution nor an abort
+// rejection should clear a new request for the same tile.
+for (const software of [false, true]) {
+  const pending = [];
+  const returning = promenade(scene, key => {
+    const mesh = open(key);
+    waiting.pop()();
+    mesh.initialized = new Promise((resolve, reject) => pending.push({key, resolve, reject}));
+    return mesh;
+  }, () => {}, software);
+  returning.update(0, 0);
+  const first = pending.splice(0);
+  returning.update(0, -2650, Math.PI);
+  const second = pending.splice(0);
+  returning.update(0, 0);
+  const slots = software ? 1 : 4;
+  assert.equal(first.length, slots);
+  assert.equal(second.length, slots);
+  assert.deepEqual(pending.map(t => t.key), first.map(t => t.key));
+  first.forEach((t,i) => i ? t.resolve() : t.reject(Error("cancelled")));
+  second.forEach(t => t.resolve());
+  await turn();
+  assert.equal(live.size, 0);
+  assert.equal(pending.length, slots, "A stale completion started another download");
+  while (pending.length) {
+    for (const t of pending.splice(0)) t.resolve();
+    await turn();
+  }
+  assert(returning.complete());
+  returning.dispose();
+  assert.equal(allocated.size, 0);
+}
+// The first four northern tiles can all still be seen from the
+// register. Even then, leave room for the floor underfoot.
+const corridor = promenade(scene, open, () => {}, false);
+corridor.update(0, 2650);
+assert.equal(waiting.length, 4);
+const northern = waiting.splice(0);
+corridor.update(0, 0);
+assert.equal(waiting.length, 1, "Resume the three highest-priority transfers");
+assert.equal(allocated.size, 4);
+waiting.shift()();
+await turn();
+assert(corridor.ready());
+for (const finish of northern) finish();
+await turn();
+corridor.dispose();
+for (const finish of waiting.splice(0)) finish();
+await turn();
+assert.equal(allocated.size, 0);
 // Turn around during the first transfer. A late tile must never draw
 // behind the eye. Only hardware keeps the decoded cloud for the return.
 for (const software of [false, true]) {

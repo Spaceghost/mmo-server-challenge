@@ -36,7 +36,9 @@ Both engines supply the camera, collision geometry and native frame. The same [d
 
 On hardware the [deck loader](../web/lantern/sight.js) traces 577 rays along open sectors. It requests the tile underfoot first. After that, it estimates how much of the picture each tile covers. It projects the floors, ceilings and walls in each sightline and weights a third of the opening for furniture. This puts the hall and chandelier ahead of the closer side cabins when you board. Turning toward a cabin brings it forward in the queue. The ranking never removes a Gaussian from the finished view.
 
-The [streamer](../web/lantern/stream.js) keeps nearby tiles decoded for the return trip. It can also hold up to 300,000 recently hidden splats when there’s room within a total of 1,200,000. A file that finishes decoding mid-turn can use that space without appearing behind the player. A jump to a different room discards obsolete transfers. Requests for the new view reserve their full counts and take priority over the cache. Software adapters use a smaller radius and fetch the nearest tiles first.
+The [streamer](../web/lantern/stream.js) keeps nearby tiles decoded for the return trip. It can also hold up to 300,000 recently hidden splats when there’s room within a total of 1,200,000. A file that finishes decoding mid-turn can use that space without appearing behind the player. On a jump the streamer cancels downloads outside the new view. It reserves the first slot for the floor underfoot even if every old tile is still visible down the corridor. Requests for the new view reserve their full counts and take priority over the cache. Software adapters use a smaller radius and fetch the nearest tiles first.
+
+The [jump check](../checks/jump.mjs) holds the old server responses open and jumps to the north stair. It checks that the browser closes the old requests, lights the stair and can fetch the floor again on the way back. Run `node checks/jump.mjs` for one software slot. On a Vulkan host with Chromium, run `CASINO_VULKAN=1 node checks/jump.mjs webgl2` and repeat with `webgpu` for four slots.
 
 <details>
 <summary>How much of the view arrives first</summary>

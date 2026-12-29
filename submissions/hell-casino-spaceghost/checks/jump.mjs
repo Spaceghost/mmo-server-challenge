@@ -1,0 +1,108 @@
+// Keep every outgoing transfer open, then jump to the north stair and back.
+// The new floor must arrive before the old HTTP responses get any bytes.
+import assert from "node:assert/strict";
+import http from "node:http";
+import { readFile } from "node:fs/promises";
+import { graphicsArgs } from "./graphics.mjs";
+
+const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || "playwright-core");
+const software = (process.argv[2] || "software") === "software";
+const backend = software ? "webgl2" : process.argv[2];
+assert(["webgpu", "webgl2"].includes(backend));
+const origin = new URL("../web/lantern/", import.meta.url);
+const pending = [];
+const cancelled = [];
+const arrivals = [];
+let holding = true;
+const server = http.createServer(async (req, res) => {
+  if (req.url === "/") {
+    res.setHeader("Content-Type", "text/html");
+    return res.end("<!doctype html><body>");
+  }
+  if (!/^\/([\w-]+\.js|deck\/-?\d+_-?\d+\.spz)$/.test(req.url))
+    return res.writeHead(404).end();
+  const file = req.url.slice(1), js = file.endsWith(".js");
+  if (!js && holding && file !== "deck/0_0.spz") {
+    pending.push(file);
+    res.on("close", () => cancelled.push(file));
+    return;
+  }
+  if (!js) arrivals.push(file);
+  try {
+    const body = await readFile(new URL(file, origin));
+    res.writeHead(200, {
+      "Cache-Control": "no-store", "Content-Length": body.length,
+      "Content-Type": js ? "text/javascript" : "application/octet-stream",
+    });
+    res.end(body);
+  } catch {
+    res.writeHead(404).end();
+  }
+});
+
+if (software) {
+  process.env.CASINO_VULKAN = "0";
+  // An external Vulkan override can silently force a hardware adapter.
+  delete process.env.VK_DRIVER_FILES;
+  delete process.env.VK_ICD_FILENAMES;
+}
+const args = graphicsArgs(backend);
+if (software) args.push("--use-gl=angle", "--use-angle=swiftshader");
+const browser = await chromium.launch({
+  executablePath: process.env.CHROME_BIN, args, timeout: 120000,
+});
+try {
+  await new Promise(ok => server.listen(0, "127.0.0.1", ok));
+  const page = await browser.newPage({ viewport: { width: 960, height: 600 } });
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.message));
+  await page.goto("http://127.0.0.1:" + server.address().port);
+  const info = await page.evaluate(async () => {
+    const { openLantern } = await import("/view.js");
+    window.glass = await openLantern(() => { window.lost = true; }, "promenade");
+    document.body.appendChild(glass.canvas);
+    return { backend: glass.backend, ...glass.canvas.dataset };
+  });
+  console.log(info);
+  assert.equal(info.backend, backend);
+  assert.equal(info.ready, "true");
+  const slots = software ? 1 : 4;
+  for (let i=0; pending.length < slots && i<300; ++i) await page.waitForTimeout(50);
+  assert.equal(pending.length, slots, "Expected all tile downloads to be busy");
+  console.log("Stalled", pending);
+  async function jump(y) {
+    const state = await page.evaluate(async y => {
+      const start = performance.now();
+      let left = false;
+      const observe = new MutationObserver(() => {
+        if (glass.canvas.dataset.ready === "false") left = true;
+      });
+      observe.observe(glass.canvas, { attributes: true, attributeFilter: ["data-ready"] });
+      while (!window.lost && performance.now()-start < 20000) {
+        glass.draw(0,y,41,0,960,600,1);
+        await new Promise(requestAnimationFrame);
+        const { ready, degree, splats } = glass.canvas.dataset;
+        if (left && ready === "true" && degree === "4") {
+          observe.disconnect();
+          return { ms: Math.round(performance.now()-start), splats };
+        }
+      }
+      throw Error("The new floor did not open at " + y);
+    }, y);
+    console.log("Arrived at", y, state);
+  }
+  holding = false;
+  await jump(3500);
+  assert(arrivals.includes("deck/0_5.spz"));
+  for (let i=0; cancelled.length < slots && i<200; ++i) await page.waitForTimeout(25);
+  console.log("Cancelled", cancelled);
+  assert.deepEqual(cancelled.sort(), pending.sort());
+  await jump(-165);
+  assert.equal(arrivals.filter(t => t === "deck/0_0.spz").length, 2);
+  assert.deepEqual(errors, []);
+  await page.evaluate(() => glass.dispose());
+} finally {
+  server.close();
+  server.closeAllConnections();
+  await browser.close();
+}

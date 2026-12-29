@@ -44,17 +44,19 @@ export function inView(tile, x, y, yaw) {
 // jump. Prioritize the new floor over loads queued for the previous room.
 export function promenade(scene, makeMesh, invalidate, software) {
   const reach = software ? 370 : 870;
-  const resident = new Map(), loading = new Set(), failed = new Set();
+  const parallel = software ? 1 : 4;
+  const resident = new Map(), loading = new Map(), failed = new Set();
   const hidden = new Map();
   let visit = 0, spare = 0;
   let wanted = [], lastX, lastY, lastYaw, disposed = false;
   async function load(tile) {
     const start = visit;
-    loading.add(tile.key);
     let mesh;
     try {
       mesh = makeMesh("deck/" + tile.key);
+      loading.set(tile.key, mesh);
       await mesh.initialized;
+      if (loading.get(tile.key) !== mesh) return;
       const visible = wanted.some(t => t.key === tile.key);
       if (disposed || (!visible && (start !== visit || tile.count > spare))) {
         mesh.dispose();
@@ -74,12 +76,23 @@ export function promenade(scene, makeMesh, invalidate, software) {
       scene.add(mesh);
       if (visible) invalidate();
     } catch (error) {
+      // A cancelled request can finish after a new one for the same tile.
+      if (loading.get(tile.key) !== mesh) return;
       mesh?.dispose();
       if (disposed || !wanted.some(t => t.key === tile.key)) return;
       failed.add(tile.key);
       console.warn("Using the native deck in tile", tile.key, error.message);
     } finally {
-      loading.delete(tile.key);
+      if (loading.get(tile.key) === mesh) loading.delete(tile.key);
+    }
+  }
+  function keepPending(tiles) {
+    // Disposing a pending SplatMesh aborts its transfer and decode.
+    // Reclaim the slot now even if its promise takes time to settle.
+    for (const [key, mesh] of loading) {
+      if (tiles.some(t => t.key === key)) continue;
+      loading.delete(key);
+      mesh.dispose();
     }
   }
   function pump() {
@@ -87,7 +100,7 @@ export function promenade(scene, makeMesh, invalidate, software) {
     for (const tile of wanted) {
       // Keep the first transfer for the floor underfoot. Overlap the
       // next four visible tiles on hardware while that floor is drawn.
-      if (loading.size >= (software ? 1 : 4)) break;
+      if (loading.size >= parallel) break;
       const key = tile.key;
       if (resident.has(key) || loading.has(key) || failed.has(key)) continue;
       load(tile).finally(pump);
@@ -118,6 +131,12 @@ export function promenade(scene, makeMesh, invalidate, software) {
       // Start the sector rays inside the last open bay on that landing.
       const distant = software ? null : sight(x, Math.min(y, 3743), yaw);
       wanted = neighborhood(x, y, reach, distant).filter(t => inView(t, x, y, yaw));
+      if (jumped) {
+        // A long corridor can keep every transfer visible across a jump.
+        // Reserve the floor first, then keep visible transfers in priority order.
+        const pending = wanted.filter(t => !resident.has(t.key) && (t.distance === 0 || loading.has(t.key)));
+        keepPending(pending.slice(0, parallel));
+      }
       // Keep the reverse view decoded while nearby. A return through the
       // same doorway should change visibility without downloading it again.
       const keep = neighborhood(x, y, reach + 128, distant);
@@ -159,6 +178,7 @@ export function promenade(scene, makeMesh, invalidate, software) {
     meshes: () => [...resident.values()].filter(m => m.visible !== false),
     dispose() {
       disposed = true;
+      keepPending([]);
       for (const mesh of resident.values()) release(mesh);
       resident.clear();
       hidden.clear();
