@@ -59,6 +59,8 @@ try {
         if (diff===0) continue;
         const x = (i>>2)%canvas.width/scale, y = Math.floor((i>>2)/canvas.width)/scale;
         if (x<23 || x>=63 || y>=40 || i%4===3) throw Error("Metal escaped the die");
+        // The thumb crosses the face several pixels inside the lower rim.
+        if (x>=41 && x<46 && y>=32) throw Error("Glint on the thumb");
         if (diff>12) ++pixels;
         peak = Math.max(peak,diff);
         changed += Math.abs(east[i]-still[i]);

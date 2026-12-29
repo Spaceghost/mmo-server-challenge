@@ -103,7 +103,7 @@ async function burnish() {
   };
 }
 
-// Both native poses, reconstructed at eight samples per axis by Glassworks.
+// Glassworks filters both paintings into eight samples per Doom pixel per axis.
 // Doom keeps the toss clock, seat and automap state. A missing or damaged
 // sheet leaves the original HCHAND patch in the WAD's own sprite pass.
 export async function loadGratuity() {

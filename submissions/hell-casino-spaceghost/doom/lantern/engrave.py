@@ -1,8 +1,6 @@
-"""The glove still belongs to Doom. Use its two poses and palette, then
-stamp the packet on the face of the coin, above the end of the thumb."""
+"""Filter the two tipping poses and stamp the packet's die on the held coin."""
 import gzip
 import math
-import random
 import struct
 import subprocess
 import tempfile
@@ -10,7 +8,7 @@ from pathlib import Path
 
 from optics import BAKER, HERE, OUT
 
-PATCH, W, H = 160, 184, 136
+W, H = 184, 136
 S = 8
 CLOTH = 4
 
@@ -33,22 +31,19 @@ def embroider(pixels, width, height, scale=CLOTH):
         return image
 
 
-def glove(rgba):
-    ink = (HERE.parent/"tipping-glove.idx").read_bytes()
-    assert len(ink) == 2*PATCH*H
-    for start in (0, PATCH*H):
-        # The original 160-wide Doom patch ends halfway down the sleeve.
-        # Carry the braid along the 45 degree seam until it exits the frame.
-        pose = bytearray([255])*(W*H)
-        for y in range(H):
-            pos = start + y*PATCH
-            pose[y*W:y*W+PATCH] = ink[pos:pos+PATCH]
-            for x in range(PATCH, W):
-                source_x = PATCH-1-(x-PATCH)%3
-                source_y = y-(x-source_x)
-                if source_y >= 0:
-                    pose[y*W+x] = ink[start+source_y*PATCH+source_x]
-        yield embroider(b"".join(rgba[i] for i in pose), W, H, S)
+def glove():
+    """Cover both 184 by 136 Doom poses with the same high resolution cuff."""
+    width, height = 1024, 768
+    for index in range(2):
+        pixels = subprocess.check_output([
+            "magick", HERE/"atelier"/"ivory.png", "-crop", f"{width}x{height}+0+{index*height}",
+            "+repage", "-channel", "A", "-level", "5%,96%", "+channel",
+            "-depth", "8", "rgba:-"])
+        samples = embroider(pixels, width, height)
+        yield bytearray(subprocess.check_output([
+            "magick", "-size", f"{width*CLOTH}x{height*CLOTH}", "-depth", "8", "rgba:-",
+            "-filter", "Lanczos", "-resize", f"{W*S}x{H*S}!", "-channel", "RGB",
+            "-unsharp", "0x1.65+0.9+0.015", "+channel", "rgba:-"], input=samples))
 
 
 def mint(gold):
@@ -237,20 +232,25 @@ def strike(image, rgba):
     (OUT/"tip.idx").write_bytes(tip)
     mint(gold)
 
-    # Oblique face, lit from the upper left. Preserve the original milled
-    # edge, the thumb and the artist's silhouette in both poses.
-    for j in range(42*S):
-        y = (j+.5)/S-20.6
-        for i in range(20*S,65*S):
-            x = (i+.5)/S-43-.13*y
-            u, v = x*1.053, y*.955
+    # Register the engraving inside the painted bead ring. Where the
+    # thumb covers the lower rim, ivory and brass have distinct chroma.
+    # The same soft coverage clips both the stamp and its moving glint.
+    for j in range(40*S):
+        y = (j+.5)/S-20.35
+        for i in range(23*S,63*S):
+            x = (i+.5)/S-41.85-.025*y
+            u, v = x*1.004, y*.968
             r = math.hypot(u,v)
-            if r > 17.7 or y > 11.1+.075*x*x:
+            if r > 14.37:
                 continue
             p = j*S*W*4+i*4
-            if image[p+3] == 0:
+            amount = min(1,(14.37-r)*2.8)
+            if y > 9.0:
+                # Blue falls off quickly in the shadows on the metal.
+                gold_edge = image[p+1]-image[p+2]
+                amount *= min(1,max(0,(gold_edge-38)/25))
+            if amount <= 0:
                 continue
-            amount = min(1,(17.7-r)*2, (11.1+.075*x*x-y)*2)
             k0 = 2*(size*j+i-23*S)
             assert 0 <= i-23*S < size and 0 <= j < size
             stamp[k0+1] = round(image[p+3]*amount)
@@ -270,61 +270,12 @@ def strike(image, rgba):
         raise ValueError("The codec changed the normals of the coin")
 
 
-def tailor(image, tossed):
-    """A linen weave, chain stitches at the wrist and a fluted cufflink."""
-    thread = random.Random(1878)
-    src = image[:]
-    row = S*W*4
-    for j in range(S*H):
-        y = (j+.5)/S
-        for i in range(S*W):
-            p = j*row+4*i
-            if not src[p+3]:
-                continue
-            x = (i+.5)/S
-            if not tossed and y < min(40, 11.1+.075*(x-43)**2+20.6):
-                continue
-            # Lift the creases without outlining the silhouette.
-            along = x-y*.88
-            across = x*.79+y
-            warp = math.sin(4.31*along+.24*math.sin(.5*y))
-            weft = math.cos(5.03*across+.31*math.sin(.7*x))
-            gain = 1+.028*(warp+weft)+thread.uniform(-.034,.034)
-            taps = (p-4*S,p+4*S,p-row*S,p+row*S)
-            if S <= j < S*H-S and S <= i < S*W-S and all(src[q+3] > 240 for q in taps):
-                diff = src[p+1]-.25*sum(src[q+1] for q in taps)
-                gain *= 1+max(-.21,min(.21,diff*.0038))
-            # The shirt cuff and coat do not change between poses.
-            if y > 87:
-                u, v = x-84.4, y-124.2
-                a, b = (u*.92+v*.39)/5.28, (v*.92-u*.39)/7.66
-                r = math.hypot(a,b)
-                if r < 1.03:
-                    t = math.atan2(b,a)
-                    value = .56-.12*a-.23*b
-                    if r > .66:
-                        value += .22*math.cos(29*(r-.86))+.09*math.sin(t*22)
-                    else:
-                        value += .14*math.cos(21*r)+.20*math.cos(6*t)
-                    for k,(base,slope) in enumerate(((25,245),(0,202),(-31,140))):
-                        image[p+k] = max(0,min(255,round(base+slope*value)))
-                    continue
-                if 73 < x < 117:
-                    d = (y-91.9)-.021*(113-x)**2
-                    if abs(d) < .68:
-                        gain += .2*math.sin(d*5.)*(.56+.44*math.cos(.33*along*6))
-            for k in range(3):
-                image[p+k] = min(255,round(src[p+k]*gain))
-
-
 if __name__ == "__main__":
     OUT.mkdir(exist_ok=True, parents=True)
     rgba = palette()
     second_line()
-    held, tossed = glove(rgba)
+    held, tossed = glove()
     strike(held, rgba)
-    tailor(held, False)
-    tailor(tossed, True)
     subprocess.run(["magick", "-size", f"{S*W}x{2*S*H}", "-depth", "8", "rgba:-",
                     "-define", "webp:lossless=true", "-strip", str(OUT/"gratuity.webp")],
                    input=held+tossed, check=True)

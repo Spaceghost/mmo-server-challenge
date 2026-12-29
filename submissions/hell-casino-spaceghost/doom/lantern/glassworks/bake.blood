@@ -73,9 +73,9 @@ priv fn bake(data: [u8]) -> Vec<u8> fails { std.Malformed } {
     if magic == 0x02344748 || magic == 0x02384748 || magic == 0x01344c48 || magic == 0x01504748 {
         let .Some(w) = src.u32_le() else { fail std.Malformed { at: src.pos() } }
         let .Some(h) = src.u32_le() else { fail std.Malformed { at: src.pos() } }
-        // The tallest full-length paintings have 807 source rows. Keep
-        // the original face and braid detail for the 8x Doom cutouts.
-        let limit = if magic == 0x01504748 { 768 } else { 512 }
+        // The glove painting fills a 1024 by 768 frame. Only the
+        // fourfold filter needs the full width of that source.
+        let limit = if magic == 0x02344748 { 1024 } else if magic == 0x01504748 { 768 } else { 512 }
         if w == 0 || h == 0 || w > limit || h > 864 || src.remaining() != w.to_u64()*h.to_u64()*4 {
             fail std.Malformed { at: src.pos() }
         }
