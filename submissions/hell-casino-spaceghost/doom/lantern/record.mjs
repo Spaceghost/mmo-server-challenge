@@ -9,6 +9,7 @@ const [base, output] = process.argv.slice(2);
 if (!base || !output) throw Error("Supply the web root URL and an output directory or -.");
 const pipe = output === "-";
 const log = pipe ? console.error : console.log;
+const revue = process.env.REVUE === "1";
 const gallery = process.env.GALLERY === "1";
 const frames = gallery ? 60 : Number(process.env.FPS || 30);
 const width = Number(process.env.WIDTH || 3840);
@@ -18,7 +19,17 @@ if (!Number.isInteger(frames) || frames <= 0 || !Number.isInteger(width) ||
   throw Error("FPS must be a positive integer and WIDTH a multiple of 16 up to 4096.");
 // One shot per line. Camera keys are local east, north, heading in radians.
 // The two far ends of MAP01 meet at the crest of the stairs.
-const shots = [
+// The short programme uses both deck engines. Keep the camera above
+// walkable MAP01 floor and the lens level with a standing passenger.
+const revueShots = [
+  ["promenade", 3, [-1876, 868, -1.27], [-1930, 978, -1.87], null, "music"],
+  ["promenade", 3, [1682, 886, 1.91], [1730, 799, 1.26], "build", "lights"],
+  ["promenade", 3, [-60, -2353, 2.70], [25, -2381, 3.39], null, "engine"],
+  ["promenade", 2.5, [-114, 2838, .25], [53, 2958, -.17], "build", "river"],
+  ["promenade", 2.5, [68, 3065, -.45], [-24, 3098, .24], null, "river"],
+  ["promenade", 4, [1664, 3036, 1.40], [1900, 3168, 1.59], "build", "boat"],
+];
+const shots = revue ? revueShots : [
   ["promenade", 3.3, [-30, -245, 0.18], [35, -114, -0.14]],
   ["promenade", 2.6, [-24, 178, 0.23], [35, 350, 0.34], "tip"],
   ["promenade", 2.8, [115, 113, .45], [207, 182, .73]],
@@ -40,10 +51,10 @@ const shots = [
 ];
 // Sample the same shutter centres as the before/after gallery. These are
 // local, zero-based offsets on the 60 fps camera track, independent of PICK.
-const plates = [85, 118, 72, 72, 64, 54, 56, 54, 54, 109, 61, 35, 127, 77, 64, 64, 77, 82];
+const plates = revue ? [91, 92, 111, 41, 95, 110] : [85, 118, 72, 72, 64, 54, 56, 54, 54, 109, 61, 35, 127, 77, 64, 64, 77, 82];
 // The six stationary parlor portraits belong to the gallery. Preserve
 // timing and shot numbers in the 48-second film.
-if (gallery) {
+if (gallery && !revue) {
   for (const [pose, mode] of [
     [[-1600, -823, Math.PI]], // River Bells
     [[-1536, -744, 0]], // Single Zero
@@ -60,7 +71,7 @@ if (gallery && (plates.length !== shots.length ||
     plates.some((p, i) => p < 0 || p >= Math.round(shots[i][1] * frames))))
   throw Error("A gallery pose no longer fits its shot.");
 const driver = fileURLToPath(new URL("../../build/duel", import.meta.url));
-const duels = [0, 1].map(site => [...execFileSync(driver, [String(site)])]);
+const duels = revue ? [] : [0, 1].map(site => [...execFileSync(driver, [String(site)])]);
 const browser = await chromium.launch({
   executablePath: process.env.CHROME_BIN,
   headless: true,
@@ -83,7 +94,7 @@ try {
   await p.goto(new URL("screening", base).href);
   log(
     await p.evaluate(
-      async ({ width, height, duels }) => {
+      async ({ width, height, duels, revue }) => {
         const [
           { default: createDoom },
           { resources },
@@ -186,6 +197,35 @@ try {
           };
         }
         const bouts = duels.map(playback);
+        // Ask the live scenery for the models and their occlusion shapes.
+        // The final stop is a completed playbill, so the Belle is afloat.
+        let scenery, subject, stand, spot;
+        if (revue) {
+          const { revueActs } = await import("/revue-acts.js");
+          const { revueScenery } = await import("/revue-world.js");
+          ({ stand } = await import("/lantern/bandstand.js"));
+          const pins = revueActs(deck).map(act => ({ act, where: act.place }));
+          scenery = revueScenery(deck, { pins, shipAfloat: () => true }, p => {
+            const dx = p.x - spot.x, dy = p.y - spot.y;
+            const depth = dx * spot.sin + dy * spot.cos;
+            return depth > 8
+              ? { depth, x: .5 + (dx * spot.cos - dy * spot.sin) / (2 * depth) }
+              : null;
+          });
+        }
+        function aim(pose, seconds) {
+          if (!scenery) return;
+          const [x, y, , yaw] = pose;
+          spot = { x, y, sin: Math.sin(yaw), cos: Math.cos(yaw) };
+          scenery.refresh(spot);
+          const models = scenery.models();
+          if (!deck.nav.canWalk(x, y) || !models?.some(p => p.kind === subject))
+            throw Error("Lost sight of " + subject + " at " + [x,y,yaw].join(", "));
+          pose.push(0, undefined, seconds, undefined, models);
+        }
+        function ready(state) {
+          return state.complete && (!scenery || (state.stands & stand[subject]));
+        }
         let room, arena, mode, key, clock, bout;
         function camera([x, y, yaw]) {
           if (key === "lantern") {
@@ -197,7 +237,8 @@ try {
           const eye = doom._casino_pose(xx, yy, 90 - (yaw * 180) / Math.PI);
           return { pose: [x, y, arena && !arena.wide ? 41 : eye, yaw, width, height, 1], xx, yy, eye, yaw };
         }
-        window.place = async ([name, , first, , feature]) => {
+        window.place = async ([name, , first, , feature, closeup]) => {
+          subject = closeup;
           mode = feature;
           key = name;
           clock = 0;
@@ -222,6 +263,7 @@ try {
             );
           else doom._casino_room_bounds(0, 0, 0, 0);
           const { pose } = camera(first);
+          aim(pose, 0);
           await view.select(name, pose);
           let count = -1,
             stable = 0;
@@ -229,7 +271,7 @@ try {
             view.draw(...pose);
             await new Promise((done) => setTimeout(done, 65));
             const state = view.stats();
-            stable = state.complete && count === state.splats ? stable + 1 : 0;
+            stable = ready(state) && count === state.splats ? stable + 1 : 0;
             count = state.splats;
           }
           if (stable < 10) throw Error("Unready splat view " + name);
@@ -264,6 +306,7 @@ try {
           const spans = maskPtr && new Uint8Array(heap, maskPtr, bg.length);
           const aboard = key === "lantern";
           if (aboard || (room && !arena)) pose.push(0,undefined,now/1000);
+          aim(pose, now / 1000);
           const venue = pavilionCamera(key,pose[0],pose[1],pose[2]);
           const layered = spans || aboard || (venue && !venue.hall.wide);
           const surfaceView = {
@@ -273,12 +316,13 @@ try {
             facets: planes && new Uint8Array(heap, doom._casino_facets(), 1024),
             finishes: planes ? doom._casino_finishes() : 0,
           };
+          if (subject === "boat") surfaceView.camera.crossing = true;
           // A move can expose a new material or a new tile. Hold the
           // simulation still and draw both layers in the same event turn.
           for (let i=0; ; ++i) {
             view.draw(...pose);
             if (layered) surfaces.draw(canvas,spans,yaw,width,surfaceView);
-            if (view.stats().complete && (!layered || surfaces.ready()) && glassDrawn()) break;
+            if (ready(view.stats()) && (!layered || surfaces.ready()) && glassDrawn()) break;
             if (i >= 240) {
               throw Error("Missing scenery " + JSON.stringify({
                 key, t, view: view.stats(), surfaces: !layered || surfaces.ready(), glass: glassDrawn(),
@@ -302,7 +346,8 @@ try {
             video.drawImage(ink, 0, 0, width, height);
           } else if (!arena) {
             const cast = wardrobe.draw(clothes, lights, key, room, yaw, width,
-              {x:pose[0],y:pose[1],h:eye,fittings:view.stats().fittings});
+              {x:pose[0],y:pose[1],h:eye,fittings:view.stats().fittings,
+                instruments: scenery?.instruments(view.stats().stands)});
             plate.putImageData(front, 0, 0);
             groundActors(cast || plate, mask,
               { x: xx, y: yy, h: eye, yaw, horizon: 0, lights, key, origin: room, clothes }, layer, deck);
@@ -327,7 +372,7 @@ try {
         };
         return [view.backend, build.sectors];
       },
-      { width, height, duels },
+      { width, height, duels, revue },
     ),
   );
   if (!pipe) await mkdir(output, { recursive: true });

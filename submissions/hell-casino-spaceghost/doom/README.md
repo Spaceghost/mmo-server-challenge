@@ -508,6 +508,24 @@ for ext in mp4 webm; do
 done
 ```
 
+### Recording the Midnight Revue
+
+Set `REVUE=1` for six moving shots of the [Revue](../web/revue-acts.js). The camera walks past the Orpheum, the glass heron and the pressure dial, takes in the clock above the helm, then moves in on the wheel. The last shot looks across the rail at the Belle as she appears after the show. The recorder uses the playbill’s MAP01 coordinates, checks that the camera can walk there and waits for each instrument’s splats to appear. It switches between Doom and JFBuild during the 18-second film. This take needs no duel executable.
+
+```bash
+set -eo pipefail
+mkdir -p build
+export REVUE=1 WIDTH=4096 FPS=60
+node doom/lantern/record.mjs http://127.0.0.1:8080/ - | \
+  ffmpeg -nostdin -y -f image2pipe -framerate 60 -c:v png -i pipe:0 \
+    -vf format=yuv420p -sws_flags lanczos+accurate_rnd -an -c:v libx264 \
+    -threads 3 -preset veryfast -rc-lookahead 8 -crf 12 -movflags +faststart build/revue-4k.mp4
+GALLERY=1 node doom/lantern/record.mjs http://127.0.0.1:8080/ build/revue
+unset REVUE WIDTH FPS
+```
+
+The film has 1,080 frames at 4,096 × 2,560. The second command takes one still per shot. Use `PICK=5` with either command to capture just the Belle.
+
 ### Native demo loop
 
 The PWAD has three native Doom 1.9 input recordings made in MAP01. Launch Chocolate Doom without a warp command to see the packet painting and the demo cycle. The three recordings replay for 364, 324 and 319 game tics. [Native demo inputs](demos/) · [Original packet painting](../web/art/river-packet.webp)

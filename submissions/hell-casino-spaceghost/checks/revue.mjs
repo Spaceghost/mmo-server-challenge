@@ -29,6 +29,9 @@ url.searchParams.set("renderer", graphics === "classic" ? "classic" : "splat");
 const faults = [];
 async function board(ctx, name) {
   const p = await ctx.newPage();
+  // Keep the twenty-second idle reel from hiding New Game while
+  // multiple browsers start. menu.mjs tests playback and returning.
+  await p.addInitScript(() => localStorage.setItem("hellcasino-menu-demo", "off"));
   await p.addInitScript(() =>
     document.addEventListener("world:floor", ({ detail: d }) => {
       if (d.self) {
@@ -55,6 +58,10 @@ async function board(ctx, name) {
 
   await p.locator("#scene[data-renderer]").waitFor({ timeout: 45000 });
   await p.locator("#pop:enabled").waitFor({ timeout: 30000 });
+  assert.deepEqual(
+    await p.locator(".world-labels .revue-pin span").allTextContents(),
+    ["♫", "✧", "⚙", "⚓", "♢"],
+  );
   return p;
 }
 async function standReady(p, flag) {

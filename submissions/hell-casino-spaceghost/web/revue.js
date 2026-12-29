@@ -3,55 +3,9 @@ import { tryTip, walkOnDeck } from "./lobby.js";
 import { cue } from "./saloon-sound.js";
 import { instrument } from "./revue-display.js";
 import { firefly, leverReady } from "./revue-art.js";
+import { revueActs } from "./revue-acts.js";
 
-const acts = [
-  {
-    tag: 301,
-    kind: "music",
-    title: "The Borrowed Tune",
-    mark: "♫",
-    keys: ["Low", "Middle", "High"],
-    prize: "An ivory key, still humming.",
-  },
-  {
-    tag: 303,
-    kind: "lights",
-    title: "Ghost-Light Garden",
-    mark: "✧",
-    keys: ["Light 1", "Light 2", "Light 3"],
-    prize: "A pressed orchid with a light inside.",
-  },
-  {
-    tag: 305,
-    kind: "engine",
-    title: "Wake the Paddlewheel",
-    mark: "⚙",
-    keys: ["Throw the lever"],
-    prize: "A brass cog warm as a heartbeat.",
-  },
-  {
-    tag: 306,
-    kind: "river",
-    title: "The Dead Channel",
-    mark: "⚓",
-    keys: ["Port", "Middle", "Starboard"],
-    prize: "A pilot’s ribbon, damp with river mist.",
-  },
-  {
-    tag: 403,
-    kind: "finale",
-    title: "The Belle of Yesterday",
-    mark: "♢",
-    keys: [],
-  },
-].map((act, i) => {
-  const mark = deck.places.find((p) => p.tag === act.tag);
-  // Tag 403 is at the start of the promenade. Walk out to the last
-  // straight stretch of rail so the waterline is in view. Either end
-  // remains a valid meeting place for passengers on an older playbill.
-  const place = act.kind === "finale" ? { ...mark, x: mark.x + 624 } : mark;
-  return { ...act, i, place, mark };
-});
+const acts = revueActs(deck);
 const $ = (id) => document.getElementById(id);
 const note = ["low", "middle", "high"];
 const count = (bits) => [1, 2, 4, 8].filter((bit) => bits & bit).length;
@@ -73,9 +27,9 @@ function playbill() {
 function atStop(x, y) {
   for (const a of acts) {
     const p =
-      a.mark === a.place
+      a.landmark === a.place
         ? a.place
-        : { x: Math.max(a.mark.x, Math.min(x, a.place.x)), y: a.place.y };
+        : { x: Math.max(a.landmark.x, Math.min(x, a.place.x)), y: a.place.y };
     if (Math.abs(x - p.x) > 195 || Math.abs(y - p.y) > 195) continue;
     if (
       Math.hypot(x - p.x, y - p.y) <= 195 &&
@@ -194,7 +148,7 @@ export function midnightRevue(openRegister) {
     el.type = "button";
     el.className = "pin revue-pin";
     glyph.ariaHidden = "true";
-    glyph.textContent = a.mark;
+    glyph.textContent = a.glyph;
     el.append(glyph, document.createTextNode(" " + a.title));
     el.onclick = () => walk(a);
     document.querySelector(".world-labels").append(el);
