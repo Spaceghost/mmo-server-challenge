@@ -94,11 +94,8 @@ section+section{margin-top:16px}
   <span class="tag">Local replay</span>
 </header>
 <form onsubmit="return false">
+  <label>Replay<select id="mode"></select></label>
   <label>Hotspot seed<select id="route"></select></label>
-  <label>Arrival pattern<select id="mode">
-    <option value="gradual">Gradual admission</option>
-    <option value="fixed">Fixed load</option>
-  </select></label>
   <div class="capacity">
     <label for="rate">Link capacity <output for="rate" id="limit"></output></label>
     <div class="rate"><input aria-label="Capacity in Gbit/s" type="range" min="12.5" max="50" step=".5" value="40" id="rate">
@@ -141,7 +138,7 @@ The queue starts empty. Every 50 ms it receives one tick of data and drains up t
 The model assumes perfect scheduling and a constant rate. It excludes retransmissions caused by loss, network credits, pacing within a tick and client work. The queue times cannot predict a referee score.</p>
 </main>
 <script>
-const routes = @ROUTES@;
+const modes = @MODES@;
 const traces = @TICKS@;
 const get = id => document.getElementById(id);
 const ms = x => x >= 1000 ? (x/1000).toFixed(2)+" s" : x.toFixed(1)+" ms";
@@ -224,7 +221,18 @@ function peak(index) {
   inspect(20 + data.indexOf(Math.max(...data)));
 }
 function update() {
-  const mode = get("mode").value, rate = +get("rate").value, seed = get("route").value;
+  const mode = get("mode").value, rate = +get("rate").value;
+  if (!sample || mode !== sample.mode) {
+    const [,players,routes] = modes[mode], select = get("route");
+    const previous = Number(select.value) || 718494030;
+    select.replaceChildren();
+    for (const [pr,seed] of routes) select.add(new Option("PR #"+pr+"  ·  "+seed,seed));
+    if (routes.some(([,s]) => s === previous)) select.value = previous;
+    const title = "Server load at " + players.toLocaleString("en-US") + " players";
+    document.querySelector("h1").textContent = title;
+    document.title = "Hell Casino · " + title;
+  }
+  const seed = get("route").value;
   get("limit").textContent = rate.toFixed(1) + " Gbit/s";
   const ipv4 = [], queue = [], cpu = [], slots = rate * 6250000;
   let start;
@@ -260,11 +268,16 @@ function update() {
     for (const text of [(sum*8e-9/300).toFixed(2),Math.max(...demand).toFixed(2),ms(Math.max(...time)),late,(total/6e9).toFixed(2)+" ms"])
       row.insertCell().textContent = text;
   });
-  draw("demand",ipv4,50,start,rate);
-  get("method").textContent = (mode==="gradual"
-    ? "The gradual replay adds 1,000 players a minute in groups of 40 per tick."
-    : "The fixed replay admits 100 players per tick and uses the same offset for each chaser at every destination.") +
-    " The chart begins at tick "+start.toLocaleString("en-US")+". Each build uses its own map. The PR numbers identify the sources of the seeds.";
+  const ceiling = Math.max(50, Math.ceil(Math.max(...ipv4[0], ...ipv4[1])/10)*10);
+  draw("demand",ipv4,ceiling,start,rate);
+  const varied = mode.startsWith("ramp");
+  get("method").textContent = (mode === "fixed"
+    ? "Fixed load admits 100 players per tick and reuses each chaser’s target offset."
+    : "Gradual admission adds 1,000 players a minute in groups of 40 per tick.") +
+    " The chart begins at tick "+start.toLocaleString("en-US")+". Both servers run Hell Casino. " +
+    (varied ? "The bundled runs compare f71818a and f6f85a5 with names from one to sixteen bytes."
+            : "The bundled runs compare f71818a and f9be357 with everyone named Guest.") +
+    " The PR numbers identify the sources of the seeds.";
   const changed = !sample || mode !== sample.mode || seed !== sample.seed;
   sample = {start, ipv4, queue, cpu, mode, seed};
   drawMetric();
@@ -287,8 +300,7 @@ for (const b of document.querySelectorAll("[data-plot]")) b.onclick = () => {
   inspect(+get("tick").value);
 };
 for (const b of document.querySelectorAll("[data-peak]")) b.onclick = () => peak(+b.dataset.peak);
-for (const [pr,seed] of routes) get("route").add(new Option("PR #"+pr+"  ·  "+seed,seed));
-get("route").value = 718494030;
+for (const [mode,[title]] of Object.entries(modes)) get("mode").add(new Option(title,mode));
 document.querySelector("form").addEventListener("input",update);
 for (const b of document.querySelectorAll("[data-rate]")) b.onclick = () => {get("rate").value=b.dataset.rate;update();};
 window.addEventListener("resize",update);

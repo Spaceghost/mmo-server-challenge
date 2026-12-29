@@ -12,6 +12,28 @@ Three changes address different parts of that load.
 
 [Subota’s author](https://github.com/arjaythedev/mmo-server-challenge/pull/18#issuecomment-8130832253) attributed part of the p99 improvement to jumping over late ticks. One earlier 28,000-player attempt failed with 0.62% missed ticks despite p99 of 71 ms. [PR #20’s author](https://github.com/arjaythedev/mmo-server-challenge/issues/21#issuecomment-8116400397) reported 27,000 with skipping off. The [wire contract](../../../../docs/PROTOCOL.md) calls for a TICK_END for every player on every tick. All measurements below use that setting unless the experiment explicitly says otherwise.
 
+### Gradual arrivals with varied names
+
+I replayed the climbs on the original [f71818a](https://github.com/Spaceghost/mmo-server-challenge/commit/f71818acbacae0d2a418f5d96a9b2f5d9d22c208) and [f6f85a5](https://github.com/Spaceghost/mmo-server-challenge/commit/f6f85a5cd9121759fc1ae67e6ad73edc059d4547), including the [smaller scans](#measuring-the-smaller-scans) and [spatially ordered names](#reading-names-in-spatial-order). Each server used its own map, four workers and the same in-memory client driver. The PR numbers identify the seeds. The busiest second is the 20 consecutive ticks with the most IPv4 bytes in each run. Server CPU adds up work across threads inside each tick and excludes the input generator and client decoder.
+
+| Players and route | Server CPU ms/tick | CPU ms/tick in busiest second | Peak IPv4 Gbit/s | Longest queue at 40 Gbit/s, ms | Ticks with over 50 ms queued |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 28,000 · #18 · 718494030 | 53.59 → 29.88 | 82.86 → 49.63 | 46.02 → 39.08 | 662.66 → 0.00 | 273 → 0 |
+| 28,000 · #13 · 321857849 | 54.24 → 30.15 | 92.05 → 46.04 | 41.53 → 42.70 | 57.84 → 172.00 | 16 → 68 |
+| 30,000 · #18 · 718494030 | 59.19 → 33.27 | 95.66 → 55.57 | 52.81 → 44.42 | 3,445.26 → 231.23 | 1,337 → 222 |
+
+At 28,000 the two runs averaged **44.3% less CPU**. Peak demand fell 15.1% on #18 and rose 2.8% on #13. At 30,000 the CPU saving was **43.8%**, with 15.9% lower peak demand. The model still leaves more than 100 ms of data queued on 144 ticks at 30,000. This is the queue on an ideal link. The [live referee](#live-checks-on-the-shared-host) measures arrival times on real sockets.
+
+| Players and route | Elapsed p99 ms | Ticks taking over 50 ms | Shift in send order, p99 in percentage points | Payload B/player/s including climb |
+| --- | ---: | ---: | ---: | ---: |
+| 28,000 · #18 | 141.25 → 111.88 | 2,440 → 1,103 | 99.09 → 10.65 | 80,267 → 76,219 |
+| 28,000 · #13 | 183.31 → 124.29 | 3,555 → 1,048 | 98.47 → 10.98 | 80,058 → 77,854 |
+| 30,000 · #18 | 159.32 → 103.53 | 3,989 → 1,122 | 98.97 → 10.76 | 85,707 → 81,477 |
+
+The shared host missed the 50 ms work budget on both builds in every replay. Each measured run delivered all 168 million or 180 million TICK_ENDs to the decoder with zero gaps, incomplete snapshots or decode errors. All 11,162 or 11,997 chasers reached the cart at each of five checks. At 30,000 the climb takes 35,120 ticks and follows two more cart jumps than the climb to 28,000.
+
+To repeat, use the [gradual admission command](#gradual-admission) with `CROWD_NAMES=1`, the population and seed from the table, and `WARM_TICKS` unset. Use the same driver for both revisions. The [six traces](admission.json.gz) include every measured tick, the driver reports and the five arrival counts. [Open the interactive comparison](#compare-traffic-and-backlog) and select **Varied names** to inspect the bursts.
+
 ### Four routes at fixed load
 
 The tables compare PR #3 at [f71818a](https://github.com/Spaceghost/mmo-server-challenge/commit/f71818acbacae0d2a418f5d96a9b2f5d9d22c208) with the server at [f9be357](https://github.com/Spaceghost/mmo-server-challenge/commit/f9be357e3a3e2e87d923c9361faca560c3b3d295). All runs use the same instrumented driver, each binary’s own terrain, four fanout workers and the same four logical CPUs on a shared i7-9700K. The seeds come from the official holds linked above, including both #20 results. The subsequent [reliable tip change](https://github.com/Spaceghost/mmo-server-challenge/commit/8aee09ca9ef647f018824640a52a4cccf9a8e968) affects aimed coin throws in the game extension.
@@ -118,7 +140,7 @@ The [interactive chart source](traffic.html.in) and the [plotter](traffic.py) us
 ```sh
 mkdir -p build
 python3 -B research/scaling/traffic.py --archive research/scaling/load.json.gz \
-  build/load.svg --html build/traffic.html
+  --admission research/scaling/admission.json.gz --html build/traffic.html build/load.svg
 ```
 
 To record fresh data, collect a `CROWD_TICK_TRACE` for each build and seed. Use `fixed/SEED-before.csv` for the old build and `fixed/SEED-after.csv` for the new one, replacing `SEED` with the number in the table. Repeat in `gradual/` with `ramp.so`, then run `python3 -B research/scaling/traffic.py fixed gradual build/load.svg --save build/load.json.gz --html build/traffic.html`. The plotter checks the 6,000 consecutive ticks and adds 28 bytes per datagram for IPv4 and UDP.

@@ -46,29 +46,54 @@ def check_openwater():
     for label, overdue in (("28000-f71818a", 16), ("28000-452b788", 68),
                            ("27000-452b788", 0), ("26000-452b788", 0)):
         run = runs[label]
-        report = run["report"]
-        players = int(label.split("-")[0])
-        assert players == report["players"] == report["online"]
-        assert run["first"] == report["warm_ticks"] == (players // 1000 - 1)*1200 + 320
-        assert report["sample_ticks"] == 6000
-        assert report["order_samples"] == report["tick_ends"] == players * 6000
-        assert report["tick_gaps"] == report["errors"] == report["incomplete"] == 0
-        arrivals = run["arrivals"]
-        assert len(arrivals) == 5
-        for i, (tick, arrived, expected) in enumerate(arrivals):
-            assert tick == run["first"] + 859 + 1200*i
-            assert arrived == expected > 0
-        data = traffic.ipv4(run)
-        assert sum(q > 50 for q in traffic.queue(data, 40)) == overdue
-        assert round(max(v for _, v in traffic.series(data)), 3) == report["peak_ipv4_gbps"]
-        assert round(sum(data)*8e-9/300, 3) == report["mean_ipv4_gbps"]
-        assert round(sum(b for b, _ in run["traffic"])/(300*players), 1) == report["bytes_per_player_s"]
-        assert round(20*report["ramp_and_hold_bytes"]/report["ramp_and_hold_slots"], 1) == report["ramp_and_hold_bytes_per_player_s"]
-        cpu, p95, p99, slow = traffic.timing(run)
-        assert round(cpu, 3) == report["server_cpu_ms_per_tick"]
-        assert (round(p95, 3), round(p99, 3), slow) == (report["work_p95_ms"], report["work_p99_ms"], report["over_50ms"])
+        check_ramp(run, int(label.split("-")[0]))
+        assert sum(q > 50 for q in traffic.queue(traffic.ipv4(run), 40)) == overdue
     check_openwater_peak(runs["28000-452b788"])
     print("Verified the three load levels and the original 28,000-player run on the Openwater route.")
+
+
+def check_ramp(run, players):
+    report = run["report"]
+    assert players == report["players"] == report["online"]
+    assert run["first"] == report["warm_ticks"] == (players // 1000 - 1)*1200 + 320
+    assert report["sample_ticks"] == 6000
+    assert report["order_samples"] == report["tick_ends"] == players * 6000
+    assert report["tick_gaps"] == report["errors"] == report["incomplete"] == 0
+    arrivals = run["arrivals"]
+    assert len(arrivals) == 5
+    for i, (tick, arrived, expected) in enumerate(arrivals):
+        assert tick == run["first"] + 859 + 1200*i
+        assert arrived == expected > 0
+    data = traffic.ipv4(run)
+    assert round(max(v for _, v in traffic.series(data)), 3) == report["peak_ipv4_gbps"]
+    assert round(sum(data)*8e-9/300, 3) == report["mean_ipv4_gbps"]
+    assert round(sum(b for b, _ in run["traffic"])/(300*players), 1) == report["bytes_per_player_s"]
+    assert round(20*report["ramp_and_hold_bytes"]/report["ramp_and_hold_slots"], 1) == report["ramp_and_hold_bytes_per_player_s"]
+    cpu, p95, p99, slow = traffic.timing(run)
+    assert round(cpu, 3) == report["server_cpu_ms_per_tick"]
+    assert (round(p95, 3), round(p99, 3), slow) == (report["work_p95_ms"], report["work_p99_ms"], report["over_50ms"])
+    slots = sum(run["first"] + 6000 - 62 - 1200*(i//1000) - i%1000//40 for i in range(players))
+    assert slots == report["ramp_and_hold_slots"]
+
+
+def check_admission():
+    path = scaling / "admission.json.gz"
+    with gzip.open(path, "rt") as src:
+        runs = json.load(src)
+    for players, routes in traffic.ADMISSION.items():
+        for _, seed in routes:
+            for build in ("before", "after"):
+                check_ramp(runs[f"{seed}-ramp{players}-{build}"], players)
+    with gzip.open(scaling / "load.json.gz", "rt") as src:
+        original = json.load(src)
+    html = traffic.interactive(original, path)
+    assert "@TICKS@" not in html and "@MODES@" not in html
+    assert len(original) == 16 and len(runs) == 6
+    for name, run in runs.items():
+        first, ns = run["first"], traffic.server_ns(run)
+        payload = json.dumps([first, traffic.ipv4(run), ns], separators=(",", ":"))
+        assert f'"{name}":{payload}' in html
+    print("Verified CPU, payload, arrivals and all six varied-name replays in the HTML.")
 
 
 def check_openwater_peak(run):
@@ -221,6 +246,7 @@ def check_census(program):
 if __name__ == "__main__":
     check_archive()
     check_openwater()
+    check_admission()
     check_holds()
     check_cpu()
     if len(sys.argv) > 1:

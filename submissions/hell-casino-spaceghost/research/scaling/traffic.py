@@ -1,4 +1,4 @@
-"""Chart paired 28k replays and model an ideal constant-rate IPv4 queue."""
+"""Chart paired 28k and 30k replays and model an ideal constant-rate IPv4 queue."""
 import argparse
 import csv
 import gzip
@@ -8,6 +8,9 @@ from itertools import accumulate
 from pathlib import Path
 
 ROUTES = [(3, 121010970), (18, 718494030), (20, 148577804), (20, 627183023)]
+# A separate archive uses varied name lengths and gradual admission. The
+# route at 30,000 starts two jumps later than the hold at 28,000.
+ADMISSION = {28000: [(18, 718494030), (13, 321857849)], 30000: [(18, 718494030)]}
 ORANGE = "#ba451c"
 GREEN = "#006c61"
 
@@ -145,6 +148,30 @@ def chart(runs, rate):
     return "\n".join(lines)+"\n"
 
 
+def interactive(runs, extra=None):
+    modes = {}
+    if extra:
+        runs = runs.copy()
+        with gzip.open(extra, "rt") as src:
+            added = json.load(src)
+        for players, routes in ADMISSION.items():
+            mode = f"ramp{players}"
+            modes[mode] = [f"{players:,} · Varied names", players, routes]
+            for _, seed in routes:
+                for build in ("before", "after"):
+                    key = f"{seed}-{mode}-{build}"
+                    run = added[key]
+                    if run["report"]["players"] != players or run["first"] != (players//1000-1)*1200 + 320:
+                        raise ValueError(f"Wrong population or starting tick in {key}")
+                    runs[key] = run
+    modes["gradual"] = ["28,000 · Gradual", 28000, ROUTES]
+    modes["fixed"] = ["28,000 · Fixed", 28000, ROUTES]
+    payload = {name: [run["first"], ipv4(run), server_ns(run)] for name, run in runs.items()}
+    template = Path(__file__).with_name("traffic.html.in").read_text()
+    return (template.replace("@MODES@", json.dumps(modes))
+                    .replace("@TICKS@", json.dumps(payload, separators=(",", ":"))))
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folders", nargs="*", type=Path, help="Fixed then gradual CSV folders")
@@ -153,7 +180,10 @@ if __name__ == "__main__":
     parser.add_argument("--save", type=Path, help="Archive tick timing, payload and datagram counts")
     parser.add_argument("--rate", type=float, default=40., help="Ideal IPv4 capacity in Gbit/s")
     parser.add_argument("--html", type=Path, help="Write a self-contained interactive comparison")
+    parser.add_argument("--admission", type=Path, help="Also include the 28k and 30k varied-name replays in the HTML")
     args = parser.parse_args()
+    if args.admission and not args.html:
+        parser.error("--admission needs --html")
     if args.archive and not args.folders:
         with gzip.open(args.archive, "rt") as src:
             runs = json.load(src)
@@ -173,7 +203,4 @@ if __name__ == "__main__":
         data = json.dumps(runs, separators=(",", ":")).encode()
         args.save.write_bytes(gzip.compress(data, mtime=0))
     if args.html:
-        payload = {name: [run["first"], ipv4(run), server_ns(run)] for name, run in runs.items()}
-        template = Path(__file__).with_name("traffic.html.in").read_text()
-        args.html.write_text(template.replace("@ROUTES@", json.dumps(ROUTES))
-                                    .replace("@TICKS@", json.dumps(payload, separators=(",", ":"))))
+        args.html.write_text(interactive(runs, args.admission))
