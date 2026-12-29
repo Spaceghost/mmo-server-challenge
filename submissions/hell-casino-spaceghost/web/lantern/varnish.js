@@ -141,20 +141,35 @@ function reflections(gl, link, bitmap, software) {
       console.warn("Keeping the broad reflections",e.message);
     });
   }
-  function draw(x,y,h) {
+  let mobile, uploaded;
+  function draw(x,y,h,gleam) {
     const page = sheets.get(key);
     previous = page;
     gl.bindFramebuffer(gl.FRAMEBUFFER,target);
     gl.viewport(0,0,side,side);
     gl.clear(gl.COLOR_BUFFER_BIT);
-    if (page) {
+    if (page || gleam) {
       gl.useProgram(program);
       gl.uniform3f(eye,x,y,h);
       gl.activeTexture(gl.TEXTURE10);
-      gl.bindTexture(t,page.texture);
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.ONE,gl.ONE);
-      gl.drawArraysInstanced(gl.TRIANGLE_STRIP,0,4,page.count);
+      if (page) {
+        gl.bindTexture(t,page.texture);
+        gl.drawArraysInstanced(gl.TRIANGLE_STRIP,0,4,page.count);
+      }
+      if (gleam) {
+        mobile ??= gl.createTexture();
+        gl.bindTexture(t,mobile);
+        if (gleam !== uploaded) {
+          gl.texImage2D(t,0,gl.RGBA8,320,65,0,gl.RGBA,gl.UNSIGNED_BYTE,gleam);
+          gl.texParameteri(t,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+          gl.texParameteri(t,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+          gl.texParameteri(t,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+          uploaded = gleam;
+        }
+        gl.drawArraysInstanced(gl.TRIANGLE_STRIP,0,4,5);
+      }
       gl.disable(gl.BLEND);
     }
     gl.bindFramebuffer(gl.FRAMEBUFFER,null);

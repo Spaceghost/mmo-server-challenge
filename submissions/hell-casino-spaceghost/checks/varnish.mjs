@@ -42,6 +42,7 @@ try {
   await page.route("**/promenade-gleam.webp", r => ++visits === 1
     ? r.fulfill({contentType:"image/png", body:Buffer.from(atlas,"base64")}) : r.abort());
   const result = await page.evaluate(async () => {
+    const {cartLights} = await import("/lantern/carrier.js");
     const {waterline} = await import("/lantern/waterline.js");
     const facets = new Uint8Array(1024), mask = new Uint8Array(640*400).fill(1);
     facets[5] = 2;
@@ -54,10 +55,10 @@ try {
     async function tour() {
       const anchor = document.createElement("canvas"), plate = waterline({capture:true});
       document.body.append(anchor);
-      async function take(x, yaw, layer = 3) {
+      async function take(x, yaw, layer = 3, gleam) {
         facets[4] = layer;
         for (let i=0;i<250;++i) {
-          plate.draw(anchor,mask,yaw,640,{facets,finishes:1<<(layer-1),camera:{x,y:0,h:48},sky:false});
+          plate.draw(anchor,mask,yaw,640,{facets,finishes:1<<(layer-1),camera:{x,y:0,h:48,gleam},sky:false});
           if (plate.ready()) {
             const gl = anchor.previousElementSibling.getContext("webgl2");
             const pixels = new Uint8Array(640*200*4);
@@ -75,8 +76,31 @@ try {
       if (stamps !== n) throw Error("Repainted reflection on turning");
       const right = await take(64,0);
       const carpet = await take(64,0,4);
+      const draws = stamps-n;
+      // Keep the eye, finish and mask fixed across arrival and departure.
+      // The second tour withholds the room lights. The cart must still work.
+      function lights(clear) {
+        const shadows = cartLights({nav:{visible:()=>clear}}, {x:64,y:280,h:0,yaw:0});
+        let step = shadows.next();
+        while (!step.done) step = shadows.next();
+        return step.value;
+      }
+      const rack = lights(true);
+      const before = await take(64,0);
+      const withCart = await take(64,0,3,rack);
+      const lit = stamps;
+      await take(64,.1,3,rack);
+      if (stamps !== lit) throw Error("Repainted the cart on turning");
+      const rug = await take(64,0,4,rack);
+      const blocked = await take(64,0,3,lights(false));
+      await take(64,0,3,rack);
+      const gone = await take(64,0);
+      if (rug.some((v,i) => v !== carpet[i])) throw Error("Cart on carpet");
+      if (before.some((v,i) => v !== blocked[i] || v !== gone[i])) throw Error("Stray reflections");
+      let reflections = 0;
+      for (let i=1; i<before.length; i+=4) if (withCart[i]-before[i] >= 8) ++reflections;
       plate.hide();
-      return {start,right,carpet,draws:stamps-n};
+      return {start,right,carpet,draws,reflections};
     }
     const lit = await tour(), plain = await tour();
     if (lit.carpet.some((v,i) => v !== plain.carpet[i])) throw Error("Gloss on carpet");
@@ -96,7 +120,7 @@ try {
       return {x:x/count, y:y/count, count,peak};
     }
     return {first:focus(lit.start,plain.start), second:focus(lit.right,plain.right),
-      moved:lit.draws, unlit:plain.draws};
+      moved:lit.draws, unlit:plain.draws, reflections:[lit.reflections,plain.reflections]};
   });
   console.log(JSON.stringify(result));
   assert.deepEqual(errors,[]);
@@ -104,6 +128,7 @@ try {
   assert.equal(warnings.length,1);
   assert.equal(result.moved,1);
   assert.equal(result.unlit,0);
+  for (const n of result.reflections) assert(n>250);
   for (const [pos,offset] of [[result.first,0],[result.second,64]]) {
     assert(pos.peak>35 && pos.count>2000 && Math.abs(pos.x-(320-320*offset/280))<6);
     assert(Math.abs(pos.y-(200-320*(48+96)/280))<7);

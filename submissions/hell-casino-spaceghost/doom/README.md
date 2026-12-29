@@ -218,6 +218,8 @@ The [light field](lantern/footlights.py) evaluates the Blood materials, lamps, o
 
 [Blood measures the visibility](lantern/glassworks/shadows.blood) of 392 lamps over a 64 × 64 grid per fixture, including the local height of the reflecting surface. The [reflection pass](../web/lantern/varnish.js) draws the reflected lamps as elliptical Gaussians on the varnish, oriented along the viewing ray. The brushwork in each finish controls how much light comes back. [The test lamp](../checks/varnish.mjs) moves across the polished boards as the camera moves. The carpet stays matte.
 
+The moving chip cart adds two hurricane lamps and three downlights at the active stop. The [carrier](../web/lantern/carrier.js) traces their shadows against the deck’s navigation grid or the poker table in short passes while the cart loads. Each pass yields between rows after about 0.75 ms. The renderer adds the five maps in a single instanced draw when the cart is present. Looking around reuses the result. The same test checks that the reflection disappears when the lights leave, fails to pass through a blocked ray and still appears if the room’s static atlas fails.
+
 ### Rebuilding the light and models
 
 The static bridge serves the checked-in models. The server needs no graphics tools. Run the following from the submission directory with Blood 0.0.24, Python 3, ImageMagick 7 and Node.js. The bake reads the committed [irradiance samples](lantern/irradiance.json). Use `doom/lantern/build.sh` to also rebuild the bundled renderer with npm.

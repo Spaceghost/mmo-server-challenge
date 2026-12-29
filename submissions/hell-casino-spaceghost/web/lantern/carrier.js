@@ -68,3 +68,51 @@ export function carrier(deck, tables, cart) {
   }
   return fallback;
 }
+
+// Match the 64 by 64 shadow tiles in footlights.py. This rack moves,
+// so build its five tiles only when it actually arrives in view. The
+// two hurricane lamps and three downlights share the usual floor BRDF.
+// Spread the rays over frames while the cloud is downloading. If the
+// ship changes rooms, dropping this iterator also drops the partial work.
+export function* cartLights(deck, stop) {
+  let startTime = performance.now();
+  const data = new Uint8Array(5*64*65*4);
+  const rx = stop.room === "winter-garden" ? 91 : 148;
+  const ry = stop.room === "winter-garden" ? 61 : 81;
+
+  for (let i = 0; i < 5; ++i) {
+    const lamp = i === 0 || i === 4;
+    const offset = lamp ? (i-2)*25.5 : (i-2)*25;
+    const x = stop.x + offset*Math.cos(stop.yaw), y = stop.y + offset*Math.sin(stop.yaw);
+    const h = stop.h + (lamp ? 86 : 72), reach = lamp ? 350 : 305;
+    const start = i*64*4, source = {x, y};
+    const colour = lamp ? [62,34,16,0] : [34,24,12,0];
+    for (const [k,v] of [x,y,h,reach].entries()) {
+      const p = Math.round(4*v) + (k === 3 ? 0 : 32768);
+      data[start+4*k] = p;
+      data[start+4*k+1] = p >> 8;
+      data[start+4*k+2] = colour[k];
+    }
+    const step = reach/32;
+    for (let row=0; row<64; ++row) {
+      if (performance.now() - startTime >= .75) {
+        yield;
+        startTime = performance.now();
+      }
+      for (let col=0; col<64; ++col) {
+        const dx = (col-31.5)*step, dy = (row-31.5)*step;
+        const p = start + 4*((row+1)*320+col);
+        data[p+1] = 128+stop.h;
+        if (dx*dx+dy*dy >= reach*reach) continue;
+        if (stop.room) {
+          // Only the part of the ray below the rail can hit the table.
+          const u = (x+dx)/rx, v = (y+dy)/ry, a = dx/rx, b = dy/ry;
+          const t = Math.max(0, Math.min(26.4/h, (a*u+b*v)/(a*a+b*b)));
+          if ((u-t*a)**2 + (v-t*b)**2 < 1) continue;
+        } else if (!deck.nav.visible(source, {x:x+dx,y:y+dy}, false)) continue;
+        data[p] = 255;
+      }
+    }
+  }
+  return data;
+}

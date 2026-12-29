@@ -1,5 +1,5 @@
 import { createDrill } from "./arena/solo.js";
-import { carrier } from "./lantern/carrier.js";
+import { carrier, cartLights } from "./lantern/carrier.js";
 import { stairExit } from "./lantern/clip.js";
 import { quality, useGlass, takeDeck, splatRatio } from "./lantern/boarding.js";
 import { eyeHeight, ringMouth, throughDoor, doorOutline, paintDoor, portalLayers } from "./arena/portals.js";
@@ -373,10 +373,13 @@ export function createWorld(canvas, interact, revue, arena, [doom, iwad]) {
       depth: forward,
     };
   }
-  let cart;
+  let cart, shadows, gleam;
   function sync(detail) {
-    if (useGlass && detail.exchange !== floor?.exchange)
+    if (useGlass && detail.exchange !== floor?.exchange) {
       cart = detail.exchange && carrier(deck, tableRooms, detail.exchange);
+      shadows = cart && cartLights(deck, cart);
+      gleam = undefined;
+    }
     floor = detail;
     if (detail.self && !seated) {
       if (useGlass && !deckRequested) warmDeck();
@@ -958,12 +961,23 @@ export function createWorld(canvas, interact, revue, arena, [doom, iwad]) {
     const sky = outside && doom._casino_sky();
     const flats = outside && doom._casino_facets && doom._casino_floor?.();
     const mask = sky || flats;
+    const surfaceCamera = onLanding ? stairCamera(position.x,position.y,eye)
+      : tableGlass ? pavilionCamera(glassKey,east,northing,seated ? 34 : eye) : deckCamera;
+    if (cart && !onLanding && (tableGlass ? cart.room === glassKey && !seated : !cart.room && litDeck)) {
+      if (shadows) {
+        const step = shadows.next();
+        if (step.done) {
+          gleam = step.value;
+          shadows = null;
+        }
+      }
+      if (gleam && (tableGlass ? lantern : deckGlass).canvas.dataset.cartSplats) surfaceCamera.gleam = gleam;
+    }
     const shore = river?.draw(deckGlass?.canvas ?? lantern?.canvas, mask && new Uint8Array(memory, mask, 640*400),
       yaw, viewWidth * pixelRatio, {
         sky: !!sky || onLanding || tableGlass,
         fade: glass ? opacity : 1,
-        camera: onLanding ? stairCamera(position.x,position.y,eye)
-          : tableGlass ? pavilionCamera(glassKey,east,northing,seated ? 34 : eye) : deckCamera,
+        camera: surfaceCamera,
         seconds,
         finishes: flats ? doom._casino_finishes() : 0,
         facets: flats && new Uint8Array(memory, doom._casino_facets(), 1024),

@@ -386,7 +386,7 @@ function view(capture) {
     const moved = room !== camera?.hall || tilt !== camera?.horizon ||
       yaw !== angle || i < last.length || painted !== layers ||
       ((floor || running || camera?.landing || camera?.hall?.vista) && (Math.abs(camera.x-x) > .001 || Math.abs(camera.y-y) > .001 || camera.h !== h)) ||
-      (floor && floor.changed(facets));
+      (floor && floor.changed(facets,camera.gleam));
     const now = performance.now();
     if (moved) refineAfter = now + 350;
     const target = !capture && !software && now >= refineAfter ? 2*pixels : pixels;

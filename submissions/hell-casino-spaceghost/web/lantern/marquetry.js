@@ -405,24 +405,25 @@ export async function surfaceGlass(gl, link, bitmap, software) {
   }
   const deckWalls = wallTextures();
   const last = new Uint8Array(1024);
-  function changed(facets) {
-    if (sheen.changed()) return true;
+  function changed(facets,gleam) {
+    if (gleam !== lastGleam || sheen.changed()) return true;
     if (!facets) return false;
     for (let i=0; i<last.length; ++i) if (last[i] !== facets[i]) return true;
     return false;
   }
-  let x0, y0, h0, lastRegion;
-  function draw({x,y,h, landing: aboard, hall, horizon = 0}, yaw, layers, facets) {
+  let x0, y0, h0, lastRegion, lastGleam;
+  function draw({x,y,h, landing: aboard, hall, gleam, horizon = 0}, yaw, layers, facets) {
     if (aboard) h -= 40;
-    if (facets && changed(facets)) {
+    if (facets && changed(facets,gleam)) {
       gl.activeTexture(gl.TEXTURE5);
       gl.texSubImage2D(kind,0,0,0,256,1,gl.RGBA_INTEGER,gl.UNSIGNED_BYTE,facets);
       last.set(facets);
     }
     const region = hall || !!aboard;
-    if (x !== x0 || y !== y0 || h !== h0 || region !== lastRegion || sheen.changed()) {
+    if (x !== x0 || y !== y0 || h !== h0 || region !== lastRegion || gleam !== lastGleam || sheen.changed()) {
       lastRegion = region;
-      sheen.draw(x,y,h);
+      lastGleam = gleam;
+      sheen.draw(x,y,h,gleam);
       gl.bindFramebuffer(gl.FRAMEBUFFER, field);
       gl.activeTexture(gl.TEXTURE2);
       gl.bindTexture(gl.TEXTURE_2D_ARRAY,local.get(hall).field);
