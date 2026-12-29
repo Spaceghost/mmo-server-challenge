@@ -40,6 +40,8 @@ typedef struct {
 } InputPort;
 static InputPort rx[PORTS];
 static Inbox *received[PORTS];
+static uint64_t stay_ahead_ns;
+static int predrained;
 static int receiver_count, receiver_ids[PORTS], receivers_started;
 
 /* A snapshot occupies up to 255 segments (nseg is u8). Blocks stay owned
@@ -225,6 +227,7 @@ int net_open(void) {
     int available = sched_getaffinity(0, sizeof cpus, &cpus) == 0 ? CPU_COUNT(&cpus) : 1;
     worker_count = (int)env_uint("FANOUT_WORKERS", available > PORTS ? PORTS : available, PORTS);
     receiver_count = (int)env_uint("FANOUT_RECEIVERS", available >= 4 ? 2 : 0, PORTS);
+    stay_ahead_ns = 1000 * env_uint("FANOUT_ADVANCE_US", 0, 40000);
     sender_count = (int)env_uint("FANOUT_SENDERS", 0, PORTS);
     share_rows = !sender_count && env_uint("FANOUT_GATHER", 1, 1);
     if (worker_count < 1) { fputs("Invalid FANOUT_WORKERS\n", stderr); return -1; }
@@ -288,6 +291,11 @@ static int collect_port(int worker, int port, int start) {
     (void)start;
     Inbox *in = received[port];
     reset_inbox(in);
+    if (predrained) {
+        received[port] = rx[port].filling;
+        rx[port].filling = in;
+        in = received[port];
+    }
     int n;
     do {
         n = receive_batch(port, RX_LIMIT - in->consumed);
@@ -325,6 +333,7 @@ static void *receiver_loop(void *arg) {
 void net_collect(int online) {
     if (!receivers_started) {
         dispatch(collect_port, online >= 1024);
+        predrained = 0;
         if (online < 2048 || !receiver_count) return;
         for (int i = 0; i < receiver_count; ++i) {
             pthread_t thread;
@@ -624,9 +633,34 @@ uint64_t net_now(void) {
     return (uint64_t)now.tv_sec * 1000000000 + now.tv_nsec;
 }
 
-void net_wait(uint64_t deadline) {
+static void sleep_until(uint64_t deadline) {
     struct timespec target = {deadline / 1000000000, deadline % 1000000000};
     while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &target, NULL) == EINTR) {}
+}
+
+void net_wait(uint64_t deadline) {
+    if (stay_ahead_ns && !receiver_count && !predrained &&
+        atomic_load_explicit(&capacity_online, memory_order_relaxed) >= 1024 &&
+        deadline > net_now() + stay_ahead_ns) {
+        // Collect only into the unpublished inbox. Stop early if a
+        // long receive batch or a scheduling delay spent our slack.
+        sleep_until(deadline - stay_ahead_ns);
+        uint64_t end = deadline - 500000;
+        int more = 1;
+        while (more && net_now() < end) {
+            more = 0;
+            for (int port = 0; port < PORTS; ++port) {
+                Inbox *in = rx[port].filling;
+                if (in->consumed == RX_LIMIT) continue;
+                int n = receive_batch(port, RX_LIMIT - in->consumed);
+                save_batch(port, in, n);
+                more |= n == NET_RX_BATCH;
+                if (net_now() >= end) break;
+            }
+        }
+        predrained = 1;
+    }
+    sleep_until(deadline);
 }
 
 float get_float(const uint8_t *bytes) {

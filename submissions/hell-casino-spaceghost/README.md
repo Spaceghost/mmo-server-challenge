@@ -142,7 +142,7 @@ The earlier build held [22,000 players on AWS](https://github.com/arjaythedev/mm
 
 In [four matched five-minute holds with 5,000 live clients](research/scaling/README.md#two-runs-per-build-at-5000), the new server passed twice and the earlier build passed once. Mean bytes per player per second fell **7.1%**. All four runs passed every visibility and movement check. The server and referee shared four CPU cores.
 
-The [latest local ramp and five-minute confirmation](research/scaling/README.md#five-minute-confirmation-at-5000) passed **5,000 players** with 34 / 66 ms p95 / p99 jitter, 100% visibility and no missed ticks. An independent instant hold passed 5,100 and failed at 5,250. The [earlier ramp](research/scaling/README.md#confirmation-on-a-shared-host) confirmed 3,500 on the same binary. Both programs ran on the same busy desktop.
+The [stock local ramp](research/scaling/README.md#five-minute-confirmation-at-5000) reached **5,000 players** and a fresh five-minute hold confirmed it at 34 / 66 ms p95 / p99 jitter. In a [separate five-minute hold](research/scaling/README.md#collecting-input-before-the-tick-at-5500) with gradual admission and early inline receive, **5,500 players** passed at 42 / 87 ms. Both holds had 100% visibility and zero missed ticks. The server and referee shared the same four CPUs. A previous 5,500 run without early receive failed at 61 / 144 ms.
 
 [Traffic chart](research/scaling/load.svg) · [Interactive chart and archived data](research/scaling/README.md#compare-traffic-and-backlog) · [Live referee checks](research/scaling/README.md#live-checks-on-the-shared-host) · [30,000 and 32,000-player trials](research/scaling/README.md#bandwidth-at-30000-and-32000)
 
@@ -182,6 +182,7 @@ gcc -std=gnu11 -O3 -ffp-contract=off -Wall -Wextra -Werror checks/row-spans.c -o
 ./build/check-rows
 gcc -std=gnu11 -O3 -pthread -Wall -Wextra -Werror checks/udp-input.c linux.c -lcrypto -lm -o build/check-input
 FANOUT_WORKERS=4 FANOUT_RECEIVERS=0 ./build/check-input
+FANOUT_WORKERS=3 FANOUT_RECEIVERS=0 FANOUT_ADVANCE_US=10500 ./build/check-input
 FANOUT_WORKERS=4 FANOUT_RECEIVERS=2 ./build/check-input
 gcc -std=gnu11 -O3 -pthread -Wall -Wextra -Werror checks/udp-output.c -lcrypto -lm -o build/check-output
 ./build/check-output

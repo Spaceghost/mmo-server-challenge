@@ -325,6 +325,49 @@ def check_confirmation():
     check_pairs(data, 5100, 20491, 19266, late=1)
 
 
+def check_receive():
+    data = json.loads((scaling / "receive.json").read_text())
+    prior = json.loads((scaling / "confirmation.json").read_text())
+    assert data["baseline"] == prior["server"]
+    assert data["baseline_sha256"] == prior["server_sha256"]
+    assert data["referee_sha256"] == prior["comparison"]["referee_sha256"]
+    assert data["map_sha256"] == prior["comparison"]["server_map_sha256"]
+    for k in ("workers", "sender_threads", "receiver_threads", "gather", "bot_threads",
+              "cpus", "hotspot_seed", "bot_seed", "tick_end_skip"):
+        assert data[k] == prior[k]
+    trials = data["trials"]
+    assert [t["advance_us"] for t in trials[:6]] == [0, 0, 10500, 18500, 5500, 10500]
+    for i, trial in enumerate(trials):
+        assert trial["server"] == ("baseline" if i == 0 else "candidate")
+        short = 1 <= i <= 4
+        assert trial["warmup"] == ("instant" if short else "ramp")
+        assert trial["seconds"] == (120 if short else 300)
+        report = trial["report"]
+        assert report["mode"] == "hold" and report["valid"]
+        assert report["odds_pass"] and report["odds_conclusive"]
+        step, = report["steps"]
+        c = step["counters"]
+        assert trial["tx_unsent"] == trial["rx_budget_hits"] == 0
+        assert c["move_ack_fail"] == c["ledger_fail"] == c["hotspot_missing"] == 0
+        assert c["pos_fail"] == c["over_fail"] == c["layer_fail"] == c["terrain_fail"] == 0
+        result = check_step(step)
+        assert report["score"] == (step["players"] if result == "pass" else 0)
+        assert report["void"] == (result == "void")
+        if i < 6:
+            assert step["players"] == 5500
+            assert result == ("pass" if i in (2, 3, 5) else "fail")
+            assert step["missed"] == c["use_late"] == c["use_noreply"] == 0
+    upper, = trials[6]["report"]["steps"]
+    assert trials[6]["advance_us"] == 10500 and upper["players"] == 5750
+    assert (upper["tick_p95"], upper["tick_p99"], upper["verdict"]) == (123, 528, "fail")
+    assert upper["counters"]["use_late"] == 5 and upper["counters"]["unexpected_rejects"] == 15
+    held, = trials[5]["report"]["steps"]
+    assert (held["tick_p95"], held["tick_p99"], held["bytes_per_player_s"]) == (42, 87, 21405)
+    c = held["counters"]
+    assert (c["vis_near"] + c["vis_far"], c["move_checks"], c["uses"]) == (29188816, 32973159, 233055)
+    print("Verified early receive and the five-minute hold at 5,500.")
+
+
 def check_census(program):
     # Exhaust every ordered pair. Include the exact radii, map corners, a
     # stationary crowd and a far pair that ends outside the 150-unit circle.
@@ -371,6 +414,7 @@ if __name__ == "__main__":
     check_holds()
     check_referee()
     check_confirmation()
+    check_receive()
     check_cpu()
     if len(sys.argv) > 1:
         check_census(sys.argv[1])

@@ -354,6 +354,29 @@ We used the same release binary as in the [thread trials](#does-moving-work-betw
 
 For a repeat, use the commands above with `--mode ramp --max 10000`, restart both programs and pass the ramp score as `--mode hold --count 5000 --secs 300`. Add `--warmup instant` only for the two independent holds. [All four reports, binary digest and counters](confirmation.json) · [Checks](../../checks/traffic.py)
 
+#### Collecting input before the tick at 5,500
+
+With inline receive, a tick normally starts by draining every socket. The server can now spend part of the preceding wait collecting input into the unpublished half of each inbox. It visits all 16 ports in batches of 64, stopping half a millisecond before the next deadline or as soon as the queues run dry. The usual worker pass appends the remaining input in order. Both passes share the 4,096-datagram limit per socket, including rejected packets. The simulation still consumes a complete turn in port order, starting no earlier than the scheduled tick.
+
+Set `FANOUT_RECEIVERS=0 FANOUT_ADVANCE_US=10500` to start this pass 10.5 ms before each deadline. It needs at least 1,024 players and a long enough wait. The default is zero. Dedicated receive threads already collect into the unpublished half and never use this option. The [input check](../../checks/udp-input.c) sends 70 messages before a wait, then sends the rest on that same port before collection.
+
+| Admission | Seconds | Early read, ms | Jitter p95 / p99 ms | Input p95 / p99 ms | B/player/s | Verdict |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| Gradual, previous binary | 300 | 0 | 61 / 144 | 81 / 107 | 20,317 | Fail |
+| Instant | 120 | 0 | 79 / 253 | 82 / 116 | 20,331 | Fail |
+| Instant | 120 | 10.5 | 27 / 42 | 73 / 87 | 20,343 | Pass |
+| Instant | 120 | 18.5 | 30 / 48 | 76 / 91 | 19,773 | Pass |
+| Instant | 120 | 5.5 | 56 / 74 | 81 / 106 | 19,271 | Fail |
+| Gradual | 300 | 10.5 | 42 / 87 | 77 / 98 | 21,405 | Pass |
+
+A fresh gradual hold at **5,500 players** passed every one of 29,188,816 visibility checks and acknowledged all 32,973,159 moves. All 233,055 USEs got timely replies. No connections dropped and the referee reported zero missed ticks. The table counts traffic during scoring. The referee’s tie-break including admission was 17,828 bytes per player per second.
+
+All trials used the same terrain, stock referee, seeds and CPU assignments as the [5,000-player confirmation](#five-minute-confirmation-at-5000). We restarted both processes for each row. The first ran `f6f85a5` and the other five ran the same new binary. The short tests informed the choice of lead time. Contention, timing and traffic varied across trials, so the two long runs leave the effect on jitter uncertain. This was an independent hold on one shared desktop.
+
+The same configuration at **5,750** failed the five-minute test at 123 / 528 ms jitter and 89 / 131 ms input latency. The referee reported five late USEs and 15 unexpected rejections. It passed all 30,402,633 visibility checks and saw no missed ticks or disconnects. [Raw results including failures and binary digests](receive.json) · [Archive checks](../../checks/traffic.py)
+
+To repeat the last row, use the two commands [above](#five-minutes-with-5000-live-clients) with `FANOUT_ADVANCE_US=10500` on the server and `--mode hold --count 5500 --secs 300` on the referee. Omit `--warmup instant` for gradual admission. Leave `TICK_END_SKIP` off.
+
 #### Two runs per build at 5,000
 
 We restarted the server and the stock referee four times, alternating which build ran first in each pair. Every hold used instant admission, seed 42, bot seed 713921 and 300 measured seconds. Both programs shared CPUs 0–3. Each server used its own terrain and three workers, with inline receive and send. The referee used three threads.
@@ -746,6 +769,7 @@ At 28,000, all six delivered 1,508,370,102 STATE records. Plain `-O3` used 3.6% 
 | --- | --- | --- |
 | `FANOUT_WORKERS` | Affinity count, up to 16 | Includes the simulation thread during fanout |
 | `FANOUT_RECEIVERS` | 2 with at least four CPUs, otherwise 0 | Start at 2,048 connections. Zero drains sockets on the worker pool |
+| `FANOUT_ADVANCE_US` | 0 | With inline receive, collect into the next inbox this many microseconds before the tick. Maximum 40,000 |
 | `FANOUT_SENDERS` | 0 | Positive values enable separate senders at 512 connections. These require private copies across ticks |
 | `FANOUT_GATHER` | 1 for inline sends | Set to 0 for a packed baseline |
 

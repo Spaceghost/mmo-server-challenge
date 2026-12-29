@@ -1,4 +1,4 @@
-/* Exercise both sides of the transition to background UDP receive. */
+/* Exercise inline, early inline and background UDP receive. */
 #define _GNU_SOURCE
 #include "../linux.h"
 #include <arpa/inet.h>
@@ -76,6 +76,11 @@ int main(void) {
             dest.sin_port = htons(base + p);
             uint8_t data[1401] = {0};
             for (unsigned n = 0; n < BURST + 2; ++n) {
+                /* Cross the batch boundary before sleeping, then append
+                 * the tail on the same socket before net_collect. Every
+                 * other round takes the ordinary no-slack path. */
+                if (p == PORTS-1 && n == 70 && (r & 1))
+                    net_wait(net_now() + 15000000);
                 unsigned serial = r * BURST + n;
                 int length = n == BURST ? 1401 : n > BURST ? 0 : (int)(8 + serial % 51);
                 wire_write_le(data, p, 4);
@@ -85,7 +90,8 @@ int main(void) {
             }
         }
         /* Receivers can already be filling the other half. */
-        usleep(4000);
+        if (r & 1) net_wait(net_now());
+        else usleep(4000);
         for (int p = 0; p < PORTS; ++p)
             check_port(p, expected[p] - net_received(p));
         uint64_t deadline = net_now() + 3000000000ULL;
