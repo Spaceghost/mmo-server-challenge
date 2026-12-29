@@ -101,9 +101,43 @@ Each [SPZ v3](https://github.com/nianticlabs/spz) stores oriented ellipsoids, ba
 
 Choose **Options → Gaussian splats → 4K** to hold the full 4,096 × 2,560 grid on hardware while moving. The same setting scales the distant river, coats, the hand, duel sprites and portal views. The 640 × 400 native clip masks still determine who can see whom. You can change the setting in the menu without leaving the server. The browser remembers it on this device. Software splat renderers stay within 960 × 600.
 
-On New Game the [deck loader](../web/lantern/boarding.js) prepares the first tile while the native engines start. An unsuccessful boarding releases that view. A dedicated worker handles rendering on browsers with transferable canvases. The live WebGPU painter keeps at most two draws in flight per canvas. If both are occupied, the next frame samples the current camera. The recorder waits for every pose. The browser checks for a painted frame before revealing the layer. Append `?renderer=splat` for Doom with splats, `?renderer=build` for JFBuild or `?renderer=classic` for the native Doom view. [Renderer notices](../web/lantern/splat-NOTICE.txt)
+On New Game the [deck loader](../web/lantern/boarding.js) prepares the first tile while the native engines start. A dedicated worker handles rendering on browsers with transferable canvases. The live WebGPU painter keeps at most two draws in flight per canvas. If both are occupied, the next frame samples the current camera. The recorder waits for every pose. The browser checks for a painted frame before revealing the layer. Append `?renderer=splat` for Doom with splats, `?renderer=build` for JFBuild or `?renderer=classic` for the native Doom view. [Renderer notices](../web/lantern/splat-NOTICE.txt)
 
 The shipping SPZ set has 5,532,994 Gaussians in 107 files (51,997,546 bytes compressed). The previous set had 437,150 across nine files, with a single colour per Gaussian. The [saloon carvings](lantern/saloon.py) include a raised compass rose on each of the six returns over the pilot glass. On the two counters, each leather cushion has a darker hollow under the brass stud and two raised seams. The browser streams the current view and the rooms the player visits. The [deck check](../checks/glass.mjs) decodes the tiles and verifies floor splats at the BSP floor height in each of MAP01’s 28,785 walkable cells, including the four brass destination inlays. 2,625,557 Gaussians have nonzero fourth-order coefficients. The [lighting check](../checks/lighting.mjs) renders the same scene three times, zeroing just the fourth band for the middle frame. It checks the pixel changes against the two matching renders.
+
+### Time to load the boarding view
+
+On New Game the worker starts the renderer, deck geometry and tile underfoot together. After that tile decodes, up to four visible tiles can load at once on hardware. Software keeps one request at a time. Cancelling a failed boarding terminates the worker even if the renderer and tile are both still downloading. A failed tile uses the native view until a different tile is ready. Coming back retries it.
+
+The [boarding test](../research/scaling/boarding.mjs) checks that the browser requests each of the 21 visible tiles exactly once, with all 834,007 Gaussians resident and the painter reporting degree four. These are medians in milliseconds over eight paired starts on a Quadro P4000 in headless Chromium. Each page used fresh asset URLs. The two orders alternated within each browser, which could reuse shader caches.
+
+| Backend | Extra delay per request | First validated view, before → now | Half the splats resident | All resident |
+| --- | ---: | ---: | ---: | ---: |
+| WebGPU | 130 ms | 1,231.5 → 909 | 1,772.5 → 1,143.5 | 2,874.5 → 1,674.5 |
+| WebGL2 | 130 ms | 1,107.5 → 655 | 1,635.5 → 1,031.5 | 2,714.5 → 1,531.5 |
+| WebGPU | 0 ms | 639.5 → 793 | 747.5 → 793.5 | 1,076 → 922.5 |
+| WebGL2 | 0 ms | 338 → 345.5 | 493 → 458.5 | 682 → 623.5 |
+
+With no added delay WebGPU took longer to return the first view, which already held 577,268 splats at the median, up from 301,511. The full set arrived earlier in all four comparisons. Timing starts at renderer selection and ends when the worker reports the resident count. It excludes menu loading and the game connection. The delay applies to every response on loopback with no bandwidth cap.
+
+<details>
+<summary>Repeat the test on a hardware adapter</summary>
+
+From the submission directory, use a Chromium build with both backends, Playwright Core and the graphics flags described below. The comparison needs only the three earlier JavaScript files. Omit the last argument to time the current tree alone.
+
+```sh
+mkdir -p build/prior-boarding
+for file in stream.js paint.js worker.js; do
+  git show "968410e:submissions/hell-casino-spaceghost/web/lantern/$file" > "build/prior-boarding/$file"
+done
+for backend in webgpu webgl2; do
+  for delay in 0 130; do
+    CASINO_VULKAN=1 node research/scaling/boarding.mjs "$backend" "$delay" 8 build/prior-boarding
+  done
+done
+```
+
+</details>
 
 ### Moonrise on the open promenade
 

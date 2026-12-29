@@ -85,7 +85,9 @@ export function promenade(scene, makeMesh, invalidate, software) {
   function pump() {
     if (disposed) return;
     for (const tile of wanted) {
-      if (loading.size >= (software ? 1 : 2)) break;
+      // Keep the first transfer for the floor underfoot. Overlap the
+      // next four visible tiles on hardware while that floor is drawn.
+      if (loading.size >= (software ? 1 : 4)) break;
       const key = tile.key;
       if (resident.has(key) || loading.has(key) || failed.has(key)) continue;
       load(tile).finally(pump);

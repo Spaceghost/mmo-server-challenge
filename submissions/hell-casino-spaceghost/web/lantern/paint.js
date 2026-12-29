@@ -208,13 +208,14 @@ export async function landing(canvas, gpu, lost, { capture = false } = {}) {
       }
       throw Error("The landing renderer produced an empty frame");
     }
-    function makeMesh(name) {
+    function makeMesh(name, fileBytes) {
       return new SplatMesh({
-        url: new URL(name + ".spz", import.meta.url).href,
+        ...(fileBytes ? { fileBytes, fileName: name + ".spz" }
+                      : { url: new URL(name + ".spz", import.meta.url).href }),
         editable: false, raycastable: false, maxSh: 4,
       });
     }
-    async function select(place, pose) {
+    async function select(place, pose, first) {
       if (place === active) return;
       if (deck) {
         releaseWalls();
@@ -233,7 +234,15 @@ export async function landing(canvas, gpu, lost, { capture = false } = {}) {
         active = place;
         releaseWalls?.();
         releaseWalls = partition(scene);
-        deck = promenade(scene, makeMesh, () => { dirty = true; }, software);
+        // Consume this request once, even on failure. A later visit
+        // must be able to request the tile again.
+        deck = promenade(scene, name => {
+          const initial = first;
+          first = null;
+          if (name !== initial?.name) return makeMesh(name);
+          if (initial.error) throw initial.error;
+          return makeMesh(name, initial.bytes);
+        }, () => { dirty = true; }, software);
         await deck.prime(pose[0], pose[1]);
         // Missing scenery affects just this tile. The next occupied tile
         // can initialize on the same device without a page reload.

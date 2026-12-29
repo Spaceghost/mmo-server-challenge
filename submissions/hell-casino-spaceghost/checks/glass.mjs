@@ -499,7 +499,7 @@ for (let i = 0; i < 120; ++i) {
     }
   }
 }
-// Complete two in-flight loads after a teleport and another after disposal.
+// Complete four in-flight loads after a teleport and another after disposal.
 // Neither the obsolete meshes nor the old room can be attached to the scene.
 const turn = () => new Promise(resolve => setImmediate(resolve));
 const live = new Set(), waiting = [], allocated = new Set();
@@ -523,12 +523,13 @@ function open(key) {
 }
 const stream = promenade(scene, open, () => {}, false);
 const loaded = stream.prime(0, 0);
+assert.equal(waiting.length, 1, "Give the floor underfoot the first transfer");
 waiting.shift()();
 await loaded;
 assert.equal(live.size, 1);
 assert(stream.ready());
 stream.update(0, 0);
-assert.equal(waiting.length, 2);
+assert.equal(waiting.length, 4);
 assert(!stream.complete(), "the camera is ready while adjacent tiles are still loading");
 stream.update(0, 3500);
 assert.equal(live.size, 0);
@@ -537,7 +538,7 @@ for (const finish of waiting.splice(0)) finish();
 await turn();
 assert.equal(live.size, 0);
 while (waiting.length) {
-  assert(waiting.length <= 2);
+  assert(waiting.length <= 4);
   waiting.shift()();
   await turn();
 }
@@ -576,6 +577,7 @@ for (const software of [false, true]) {
   await boot;
   glance.update(0, 64, 0);
   assert.equal(ahead.length, 1);
+  assert.equal(waiting.length, software ? 1 : 4);
   glance.update(0, 64, Math.PI);
   for (const finish of waiting.splice(0)) finish();
   await turn();

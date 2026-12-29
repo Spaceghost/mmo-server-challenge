@@ -1,7 +1,7 @@
 // Drop the boarding tile. The native engine must stay visible and the next
 // stretch of illuminated deck must work in the same tab and socket.
 import assert from "node:assert/strict";
-import { graphicsArgs } from "./graphics.mjs";
+import { boardPacket, graphicsArgs } from "./graphics.mjs";
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || "playwright-core");
 const url = new URL(process.argv[2]);
 url.searchParams.set("renderer", "splat");
@@ -22,14 +22,18 @@ try {
       w.on("close", () => --workers);
     }
   });
-  await interrupted.goto(url.href);
+  await interrupted.goto(url.href, { waitUntil: "domcontentloaded", timeout: 65000 });
   await interrupted.locator("#boardPacket").waitFor();
   assert.equal(started, 0);
   let release;
   await interrupted.route("**/maps/hellcasino.wad", r => release(r));
-  // Hold the download until the page closes. Cancellation cannot depend
-  // on the first mesh, or fail over to another backend on a failed map.
+  // Both downloads should start independently. Hold both open to
+  // exercise worker cancellation when the map request fails.
   await interrupted.context().route("**/deck/0_0.spz", () => {});
+  await interrupted.context().route("**/lantern/renderer.js", () => {});
+  const renderer = interrupted.context().waitForEvent("request", {
+    predicate: r => r.url().endsWith("/lantern/renderer.js"), timeout: 60000,
+  });
   const tile = interrupted.context().waitForEvent("request", {
     predicate: r => r.url().endsWith("/deck/0_0.spz"), timeout: 60000,
   });
@@ -37,9 +41,11 @@ try {
     const timeout = setTimeout(() => reject(Error("The map was never requested")), 60000);
     release = r => { clearTimeout(timeout); resolve(r); };
   });
-  // Catch errors from all three operations before the click can fail
+  // Catch errors from all requests before the click can fail
   // and closing the browser cancels a pending tile request.
-  const [request] = await Promise.all([map, tile, interrupted.locator("#boardPacket").click()]);
+  const [request] = await Promise.all([
+    map, tile, renderer, interrupted.locator("#boardPacket").click({ timeout: 60000 }),
+  ]);
   assert.equal(workers, 1);
   await request.fulfill({ status: 503, body: "" });
   await interrupted.getByText("The gangway could not open.", { exact: false }).waitFor();
@@ -66,8 +72,7 @@ try {
       if (d.self) window.north = -d.project(d.self, d.self).z * 50;
     });
   });
-  await page.goto(url.href);
-  await page.locator("#boardPacket").click();
+  await boardPacket(page, url.href);
   await page.waitForFunction(() => document.querySelector(".deck-glass")?.dataset.ready === "false",
     null, { timeout: 45000 });
   assert.equal(failures, 1);

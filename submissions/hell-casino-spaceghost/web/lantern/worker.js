@@ -1,12 +1,33 @@
-import { landing } from "./paint.js";
+// Start the boarding tile before the renderer loads. Its failure belongs
+// to that tile, so keep the device usable for the rest of the deck.
+async function download(name) {
+  try {
+    const response = await fetch(new URL(name + ".spz", import.meta.url));
+    if (!response.ok) throw Error("Tile returned " + response.status);
+    return { name, bytes: new Uint8Array(await response.arrayBuffer()) };
+  } catch (error) {
+    // Report failure to the regular per-tile recovery path exactly once.
+    return { name, error };
+  }
+}
 
 let view, deck, count, ready;
 self.onmessage = async ({ data }) => {
   try {
-    if (data.canvas) view = await landing(data.canvas, data.gpu, () =>
-      self.postMessage({ lost: true }));
+    let first;
+    if (data.canvas) {
+      // The promenade opens at (0, -165) in the central deck tile.
+      if (data.place === "promenade") first = download("deck/0_0");
+      // The module map shares these downloads with paint.js. Other rooms
+      // need neither the promenade sector map nor its walls.
+      const [{ landing }] = await Promise.all([
+        import("./paint.js"), import("./renderer.js"),
+        ...(first ? [import("./stream.js"), import("./bulkheads.js")] : []),
+      ]);
+      view = await landing(data.canvas, data.gpu, () => self.postMessage({ lost: true }));
+    }
     if (data.place) {
-      await view.select(data.place, data.pose);
+      await view.select(data.place, data.pose, await first);
       deck = data.place === "promenade";
       const stats = view.stats();
       count = stats.splats;
