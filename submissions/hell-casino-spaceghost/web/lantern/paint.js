@@ -62,7 +62,7 @@ export async function landing(canvas, gpu, lost, { capture = false, signal } = {
   let painter;
   // The table model and the full-size ship share the same GPU buffers.
   // Only a single scene is active. Retain the ship until its last use.
-  let packet;
+  let packet, cart, cartReady = false, cartFailed = false;
   function release(clouds) {
     for (const mesh of clouds) {
       if (mesh === packet) {
@@ -75,6 +75,8 @@ export async function landing(canvas, gpu, lost, { capture = false, signal } = {
   function dispose() {
     releaseWalls?.();
     deck?.dispose();
+    cart?.dispose();
+    cart = null;
     for (const mesh of new Set([...sets.values()].flat())) mesh.dispose();
     sets.clear();
     for (const fence of fences) gl.deleteSync(fence);
@@ -104,7 +106,43 @@ export async function landing(canvas, gpu, lost, { capture = false, signal } = {
     let priorWidth = 0,
       priorHeight = 0;
     let lastTide, oldX, oldY, oldEye, oldYaw, oldHorizon, oldDoor, refineAfter = 0;
-    function draw(x, y, eye, yaw, width, height, pixelRatio, horizon = 0, doorY, seconds) {
+    // The cart moves once per minute. Keep one copy on this device
+    // across visits, and never delay a floor or a room on its download.
+    function carriage(stop) {
+      if (!stop) cartFailed = false;
+      if (stop && !cart && !cartFailed) {
+        cart = makeMesh("chip-cart");
+        cart.initialized.then(() => {
+          if (!cart) return;
+          if (!cart.numSplats || cart.splats.getNumSh() !== 4)
+            throw Error("Incomplete chip cart");
+          cartReady = true;
+        }).catch(error => {
+          if (!cart) return;
+          cart.dispose();
+          cart = null;
+          cartFailed = true;
+          console.warn("Using the register without the chip cart", error.message);
+        });
+      }
+      if (!cartReady) return;
+      if (!stop) {
+        if (cart.parent) {
+          scene.remove(cart);
+          dirty = true;
+        }
+        return;
+      }
+      const p = cart.position;
+      if (cart.parent && p.x === stop.x/64 && p.y === stop.h/64 && p.z === -stop.y/64 &&
+          cart.rotation.y === stop.yaw) return;
+      p.set(stop.x/64, stop.h/64, -stop.y/64);
+      cart.rotation.y = stop.yaw;
+      if (!cart.parent) scene.add(cart);
+      dirty = true;
+    }
+    function draw(x, y, eye, yaw, width, height, pixelRatio, horizon = 0, doorY, seconds, stop) {
+      if (deck || table) carriage(stop);
       deck?.update(x, y, yaw);
       if (deck && !deck.ready()) return;
       const still = Math.abs(x - oldX) < 0.1 && Math.abs(y - oldY) < 0.1 &&
@@ -230,6 +268,7 @@ export async function landing(canvas, gpu, lost, { capture = false, signal } = {
     }
     async function select(place, pose, first) {
       if (place === active) return;
+      if (cart?.parent) scene.remove(cart);
       if (deck) {
         releaseWalls();
         releaseWalls = null;
@@ -313,15 +352,19 @@ export async function landing(canvas, gpu, lost, { capture = false, signal } = {
         release(stale);
       }
     }
+    const cartSize = () => cart?.parent ? cart.numSplats : 0;
     return {
+      get cartSplats() { return cartSize(); },
       draw: present,
       select,
       stats() {
         const clouds = deck ? deck.meshes() : sets.get(active);
+        const cartSplats = cartSize();
         return {
+          cartSplats,
           ready: deck ? deck.ready() : true,
           complete: deck ? deck.complete() : true,
-          splats: clouds.reduce((n, m) => n + m.numSplats, 0),
+          splats: clouds.reduce((n, m) => n + m.numSplats, cartSplats),
           degree: clouds.length ? Math.min(...clouds.map(m => m.splats.getNumSh())) : 0,
         };
       },

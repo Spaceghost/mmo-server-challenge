@@ -18,6 +18,8 @@ export const tableRooms = [
     x,
     y,
     width,
+    south: y + tableSouth,
+    north: y + tableNorth,
     chairs: [
       { x, y: y - 132 },
       { x, y: y + 144 },
@@ -32,8 +34,7 @@ export function closestChair(room, point) {
 
 // Positive inside the pavilion. Walk in or out across any navigable edge.
 export function tableDepth(room, point) {
-  const y = point.y - room.y;
-  return Math.min(room.width - Math.abs(point.x - room.x), y - tableSouth, tableNorth - y);
+  return Math.min(room.width - Math.abs(point.x - room.x), point.y - room.south, room.north - point.y);
 }
 
 export function nearestTable(point) {

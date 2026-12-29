@@ -9,27 +9,68 @@ function initialPose(place) {
     innerWidth, innerHeight, splatRatio(innerWidth, innerHeight)];
 }
 
-function stats(canvas, { splats, degree, ready }) {
+function stats(canvas, { splats, degree, cartSplats }) {
+  if (cartSplats) {
+    if (canvas.dataset.cartSplats !== String(cartSplats)) canvas.dataset.cartSplats = String(cartSplats);
+  } else if (canvas.dataset.cartSplats) delete canvas.dataset.cartSplats;
   if (canvas.dataset.splats !== String(splats)) canvas.dataset.splats = String(splats);
   if (canvas.dataset.degree !== String(degree)) canvas.dataset.degree = String(degree);
-  if (canvas.dataset.ready !== String(ready)) canvas.dataset.ready = String(ready);
+}
+
+// A ready tile can belong to the previous room while the renderer is
+// busy. Track actual draws separately from worker replies. Give a fast
+// turn two ticks to settle before exposing the native view behind it.
+function display(canvas, place) {
+  const deck = place === "promenade";
+  let wanted, shown, ready, behind, visible;
+  function update() {
+    let current = ready;
+    if (deck && wanted && shown &&
+        (Math.abs(wanted[0] - shown[0]) > 320 || Math.abs(wanted[1] - shown[1]) > 320 ||
+         Math.cos(wanted[3] - shown[3]) < .5)) {
+      const now = performance.now();
+      behind ??= now;
+      if (now - behind >= 100) current = false;
+    } else behind = undefined;
+    if (visible !== current) {
+      visible = current;
+      canvas.dataset.ready = String(current);
+    }
+  }
+  return {
+    request(pose) {
+      if (!deck) return;
+      wanted = pose;
+      update();
+    },
+    receive(state, rendered) {
+      if (state) {
+        stats(canvas, state);
+        ready = state.ready;
+      }
+      if (rendered) shown = rendered;
+      update();
+    },
+  };
 }
 
 async function offscreen(canvas, gpu, lost, place, signal) {
   const output = canvas.transferControlToOffscreen();
   const worker = new Worker(new URL("./worker.js", import.meta.url), { type: "module" });
-  let resolveSelection, rejectSelection, busy = false, latest;
+  const screen = display(canvas, place);
+  let resolveSelection, rejectSelection, pendingPose, latest, initial;
   function dispose() {
     worker.terminate();
     canvas.remove();
   }
   function draw(...pose) {
     if (resolveSelection) return;
-    if (busy) {
+    screen.request(pose);
+    if (pendingPose) {
       latest = pose;
       return;
     }
-    busy = true;
+    pendingPose = pose;
     worker.postMessage({ pose });
   }
   function select(key, first = false) {
@@ -37,7 +78,8 @@ async function offscreen(canvas, gpu, lost, place, signal) {
     return new Promise((resolve, reject) => {
       resolveSelection = resolve;
       rejectSelection = reject;
-      const message = { place: key, pose: initialPose(key) };
+      initial = initialPose(key);
+      const message = { place: key, pose: initial };
       if (first) Object.assign(message, { canvas: output, gpu });
       worker.postMessage(message, first ? [output] : []);
     });
@@ -48,12 +90,13 @@ async function offscreen(canvas, gpu, lost, place, signal) {
   }
   worker.onerror = (e) => fatal(Error(e.message || "Renderer worker failed"));
   worker.onmessage = ({ data }) => {
-    if (data.stats) stats(canvas, data.stats);
     if (data.backend) {
+      screen.receive(data.stats, initial);
       resolveSelection(data.backend);
       resolveSelection = rejectSelection = null;
-    } else if (data.painted) {
-      busy = false;
+    } else if ("rendered" in data) {
+      if (data.stats || data.rendered) screen.receive(data.stats, data.rendered && pendingPose);
+      pendingPose = null;
       if (latest && !resolveSelection) {
         const pose = latest;
         latest = null;
@@ -93,9 +136,11 @@ export async function openLantern(lost, place = "lantern", signal) {
         const { landing } = await import("./paint.js");
         signal?.throwIfAborted();
         const view = await landing(canvas, gpu, lost, { signal });
+        const screen = display(canvas, place);
         async function select(key) {
-          await view.select(key, initialPose(key));
-          stats(canvas, view.stats());
+          const pose = initialPose(key);
+          await view.select(key, pose);
+          screen.receive(view.stats(), pose);
         }
         try {
           signal?.throwIfAborted();
@@ -108,8 +153,10 @@ export async function openLantern(lost, place = "lantern", signal) {
         return {
           canvas, backend: view.backend, select,
           draw(...pose) {
-            view.draw(...pose);
-            if (place === "promenade") stats(canvas, view.stats());
+            screen.request(pose);
+            const rendered = view.draw(...pose);
+            if (place === "promenade" || view.cartSplats !== Number(canvas.dataset.cartSplats || 0))
+              screen.receive(view.stats(), rendered && pose);
           },
           dispose() { view.dispose(); canvas.remove(); },
         };

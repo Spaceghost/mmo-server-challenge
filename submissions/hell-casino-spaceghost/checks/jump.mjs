@@ -104,6 +104,48 @@ try {
   assert.deepEqual(cancelled.sort(), pending.sort());
   await jump(-165);
   assert.equal(arrivals.filter(t => t === "deck/0_0.spz").length, 2);
+  // Stall a worker pose while the previously displayed tile is ready.
+  // Idle views may stand still forever. A new camera crossing half a
+  // tile must release the old image until a matching pose is drawn.
+  const hold = await page.evaluate(async () => {
+    const send = Worker.prototype.postMessage;
+    let release;
+    Worker.prototype.postMessage = function(message, ...transfer) {
+      if (message.pose && !message.place) {
+        release = () => send.call(this, message, ...transfer);
+        return;
+      }
+      return send.call(this, message, ...transfer);
+    };
+    const draw = y => glass.draw(0, y, 41, 0, 960, 600, 1);
+    try {
+      for (let i = 0; !release && i < 240; ++i) {
+        draw(-165);
+        await new Promise(requestAnimationFrame);
+      }
+      if (!release) throw Error("Expected a worker pose");
+      const watch = async y => {
+        const start = performance.now();
+        do {
+          draw(y);
+          await new Promise(requestAnimationFrame);
+        } while (performance.now()-start < 300);
+        return glass.canvas.dataset.ready;
+      };
+      const idle = await watch(-165);
+      window.previousCount = glass.canvas.dataset.splats;
+      return [idle, await watch(3500)];
+    } finally {
+      Worker.prototype.postMessage = send;
+      release?.();
+    }
+  });
+  assert.deepEqual(hold, ["true", "false"], "Old floor must yield to the native camera");
+  await page.waitForFunction(() => {
+    glass.draw(0, 3500, 41, 0, 960, 600, 1);
+    return glass.canvas.dataset.ready === "true" &&
+      glass.canvas.dataset.splats !== window.previousCount;
+  });
   assert.deepEqual(errors, []);
   await page.evaluate(() => glass.dispose());
   await page.close();

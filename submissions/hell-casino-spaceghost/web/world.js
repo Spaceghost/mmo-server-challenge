@@ -1,4 +1,5 @@
 import { createDrill } from "./arena/solo.js";
+import { carrier } from "./lantern/carrier.js";
 import { stairExit } from "./lantern/clip.js";
 import { quality, useGlass, takeDeck, splatRatio } from "./lantern/boarding.js";
 import { eyeHeight, ringMouth, throughDoor, doorOutline, paintDoor, portalLayers } from "./arena/portals.js";
@@ -17,7 +18,7 @@ import { coinSound } from "./doom/resources.js";
 import { deck } from "./map.js";
 import { revueScenery } from "./revue-world.js";
 import { separate, tableRoom } from "./lobby.js";
-import { tableRooms, tableSouth, tableNorth, tableDepth, nearestTable, closestChair } from "./table-rooms.js";
+import { tableRooms, tableSouth, tableDepth, nearestTable, closestChair } from "./table-rooms.js";
 import { hasStair } from "./rooms.js";
 import { buildBoard, enginePortals } from "./layout.js";
 
@@ -156,8 +157,8 @@ export function createWorld(canvas, interact, revue, arena, [doom, iwad]) {
   let visibleRoom;
   function roomBounds() {
     if (tableRoom) {
-      const { x, y, width } = tableRoom;
-      visibleRoom = [x-width, x+width, y+tableSouth, y+tableNorth];
+      const { x, south, north, width } = tableRoom;
+      visibleRoom = [x-width, x+width, south, north];
     } else if (onLanding) {
       // The painted river replaces the view into the rest of MAP01.
       // Keep the landing's occupants, including real guests and coins.
@@ -372,11 +373,18 @@ export function createWorld(canvas, interact, revue, arena, [doom, iwad]) {
       depth: forward,
     };
   }
+  let cart;
   function sync(detail) {
+    if (useGlass && detail.exchange !== floor?.exchange)
+      cart = detail.exchange && carrier(deck, tableRooms, detail.exchange);
     floor = detail;
     if (detail.self && !seated) {
       if (useGlass && !deckRequested) warmDeck();
       const q = mapPosition(detail.project(detail.self, detail.self));
+      if (detail.atExchange && cart && cart.room === tableRoom?.key) {
+        yaw = Math.atan2(cart.x + (tableRoom?.x || 0) - q.x, cart.y + (tableRoom?.y || 0) - q.y);
+        heading();
+      }
       const key =
         detail.room.key + "/" + detail.room.annex + "/" + detail.layer;
       if (
@@ -909,7 +917,8 @@ export function createWorld(canvas, interact, revue, arena, [doom, iwad]) {
       if (deckGlass.canvas.style.opacity !== strength) deckGlass.canvas.style.opacity = strength;
       try {
         deckGlass.draw(position.x, exit?.y ?? position.y, exit?.eye ?? eye, yaw,
-          viewWidth, viewHeight, pixelRatio, 0, exit?.doorY);
+          viewWidth, viewHeight, pixelRatio, 0, exit?.doorY, undefined,
+          cart?.room ? undefined : cart);
       } catch (error) {
         console.warn("Deck render failed", error.message);
         loseDeck();
@@ -920,7 +929,7 @@ export function createWorld(canvas, interact, revue, arena, [doom, iwad]) {
       try {
         lantern.draw(position.x - (room?.x || 0), position.y - (room?.y || 0),
           tableGlass && seated ? 34 : eye, yaw, viewWidth, viewHeight, pixelRatio,
-          0, undefined, seconds);
+          0, undefined, seconds, room && cart?.room === room.key && !seated ? cart : undefined);
       } catch (error) {
         console.warn("Lantern Glass render:", error.message);
         failedGlass.add(glassKey);

@@ -124,7 +124,7 @@ For the most detail on a fast GPU, set **Options → Gaussian splats → 4K**. T
 
 Choose **Read This! → Before & after** to open the gallery in a separate tab. You can also open [the comparison](web/compare.html) directly from disk or visit `http://127.0.0.1:8090/compare.html` on the running bridge. Drag the divider across matched views of the old and new ship. Press **Z** to zoom, **F** to fill the window and **↑** or **↓** to change rooms. Boarding never downloads the comparison images.
 
-The chip cart visits sixteen 100 × 100-unit cashier exchanges on one continuous 10,000-unit map. Boarding parties of up to twelve meet at reception desks 1,500 to 4,800 units from the current cart. Each desk receives one party before the next round begins. Open the **Passage register** and choose **Walk to the chip cart** to follow its live HOTSPOT. At any exchange you can step onto its cashier platform and back down. The entire floor is walkable. Nearby guests see one another across platforms, salons and UDP ports. All humans and bots use the same build, rules, extensions and UDP transport. [Frozen challenge rules](https://github.com/arjaythedev/mmo-server-challenge/blob/6df619e9f5155a57cbf3c3f9f25cf39c335bbe8f/docs/CORE.md)
+The chip cart visits sixteen 100 × 100-unit cashier exchanges on one continuous 10,000-unit map. Boarding parties of up to twelve meet at reception desks 1,500 to 4,800 units from the current cart. Each desk receives one party before the next round begins. Open the **Passage register** and choose **Walk to the chip cart** to follow its live HOTSPOT. With the splat renderer on, look up for the green **CHIPS** sign. Your guide turns you toward it on arrival. When the cart moves, the sign goes with it. At any exchange you can step onto its cashier platform and back down. The entire floor is walkable. Nearby guests see one another across platforms, salons and UDP ports. All humans and bots use the same build, rules, extensions and UDP transport. [Frozen challenge rules](https://github.com/arjaythedev/mmo-server-challenge/blob/6df619e9f5155a57cbf3c3f9f25cf39c335bbe8f/docs/CORE.md)
 
 ## Game and network architecture
 
@@ -219,6 +219,8 @@ node checks/pilot.mjs http://127.0.0.1:8090/
 node checks/lantern.mjs http://127.0.0.1:8090/ webgl2
 node checks/lantern.mjs http://127.0.0.1:8090/ webgpu
 node checks/lantern.mjs http://127.0.0.1:8090/ classic
+node checks/carrier.mjs http://127.0.0.1:8090/ webgl2
+node checks/carrier.mjs http://127.0.0.1:8090/ webgpu
 node checks/lighting.mjs http://127.0.0.1:8090/ webgl2
 node checks/lighting.mjs http://127.0.0.1:8090/ webgpu
 node checks/waterline.mjs http://127.0.0.1:8090/

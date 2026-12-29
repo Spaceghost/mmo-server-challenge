@@ -1,0 +1,70 @@
+import { fromMap, salonCenter, toMap } from "../coordinates.js";
+
+// Mount the carrier beside the stop so the sign is visible from the
+// floor. Choose the same track for everyone, independent of camera pose.
+export function carrier(deck, tables, cart) {
+  // The 16 platforms in terrain.txt measure 100 by 100 protocol units.
+  const platform = v => 500 + 3000 * Math.round((v - 500) / 3000);
+  const cx = platform(cart.x), cy = platform(cart.y);
+  if (cx < 500 || cx > 9500 || cy < 500 || cy > 9500) return;
+  if (Math.abs(cart.x-cx) > 50 || Math.abs(cart.y-cy) > 50) return;
+
+  const cell = salonCenter(cart);
+  const stop = toMap(cart, cell, false);
+  const here = deck.nav.onDeck(stop.x, stop.y);
+  // A stop can coincide with one of the three walk-in pavilions.
+  // Those rooms have their own local coordinate systems.
+  for (const t of tables) {
+    if (Math.abs(here.x-t.x) < t.width && here.y > t.south && here.y < t.north) {
+      // Leave the dealer's sightline open at the north end.
+      const south = here.y > t.y;
+      const x = south ? 0 : here.x > t.x ? -90 : 90;
+      return { x, y: south ? -175 : 168, h: 0, yaw: 0, room: t.key };
+    }
+  }
+
+  function clearance(x, y, width, depth) {
+    for (const t of tables) {
+      if (Math.abs(x-t.x) < t.width + width &&
+          y > t.south-depth && y < t.north+depth) return;
+    }
+    // Sample the footprint in the native BSP. Both stands need
+    // level ground and the pulleys must clear the lowest ceiling.
+    let h;
+    const nx = Math.ceil(width/15), ny = Math.ceil(depth/15);
+    for (let i = -nx; i <= nx; ++i) {
+      for (let j = -ny; j <= ny; ++j) {
+        const dx = i*width/nx, dy = j*depth/ny;
+        if (!deck.nav.canWalk(x+dx,y+dy,0)) return;
+        const s = deck.sectorAt((x+dx)/deck.units, -(y+dy)/deck.units);
+        h ??= s.floorHeight;
+        if (s.floorHeight !== h || s.ceilingHeight < h+128) return;
+      }
+    }
+    return h;
+  }
+
+  let fallback;
+  // Prefer a broadside view down an unobstructed aisle. On a narrow
+  // landing we can still put the carriage lengthwise along the aisle.
+  // One final five-unit stride can cover 156 map units on the outer deck.
+  // Leave space above the sign for passengers arriving from either side.
+  for (const d of [288, 240, 336, 200, 160, 128, 400, 480]) {
+    for (let i = 0; i < 64; ++i) {
+      const yaw = Math.PI*(i%4 * 16 + Math.floor(i/4))/32;
+      const x = here.x + d*Math.sin(yaw), y = here.y + d*Math.cos(yaw);
+      const p = fromMap({x,y},cell,false);
+      if (Math.abs(p.x-cx) >= 50 || Math.abs(p.y-cy) >= 50) continue;
+      if (!deck.nav.visible(here, {x,y}, false)) continue;
+      const along = Math.abs(Math.sin(yaw)) > .7;
+      for (const north of [along,!along]) {
+        const h = clearance(x,y,north ? 24 : 73, north ? 73 : 24);
+        if (h === undefined) continue;
+        const spot = {x, y, h, yaw: north ? Math.PI/2 : 0};
+        if (north === along) return spot;
+        fallback ??= spot;
+      }
+    }
+  }
+  return fallback;
+}

@@ -13,6 +13,9 @@ import { exposure } from "../web/arena/relight.js";
 import { bolt, shotMotion } from "../web/arena/light.js";
 import { clipDoor, stairExit } from "../web/lantern/clip.js";
 import { decodeDeck } from "../web/deck.js";
+import { fromMap, salonCenter, toMap } from "../web/coordinates.js";
+import { carrier } from "../web/lantern/carrier.js";
+import { pavilions } from "../web/lantern/pavilions.js";
 
 for (const [name, w, h] of [
   ["salvage", 3072, 1536], ["packet", 2048, 1536], ["mobs", 1280, 1920],
@@ -279,6 +282,52 @@ for (const [name, probes] of Object.entries(source)) {
 }
 const wad = readFileSync(new URL("../web/maps/hellcasino.wad", import.meta.url));
 const deck = decodeDeck(wad.buffer.slice(wad.byteOffset, wad.byteOffset + wad.byteLength));
+// Sample the real terrain at one MOVE intervals. Each stop must have
+// a clear sightline and a pair of level feet or a spot in the room.
+{
+  const terrain = readFileSync(new URL("../terrain.txt", import.meta.url), "utf8")
+    .trimEnd().split(/\r?\n/).slice(2);
+  const rooms = [...pavilions.values()].filter(h => h.id <= 3).map(({id, key, halfWidth}) => {
+    const { x, y } = deck.places.find(p => p.tag === 100 + id);
+    return { x, y, key, width: halfWidth, south: y - 264, north: y + 228 };
+  });
+  const inside = (room, p) => Math.abs(p.x - room.x) < room.width &&
+    p.y > room.south && p.y < room.north;
+  let stops = 0, indoor = 0;
+  for (const [row, line] of terrain.entries()) for (let col = 0; col < line.length; ++col) {
+    if (line[col] !== "3") continue;
+    for (let u = 2.5; u < 25; u += 5) for (let v = 2.5; v < 25; v += 5) {
+      const cart = { x: col*25 + u, y: row*25 + v };
+      const cell = salonCenter(cart), target = toMap(cart, cell, false);
+      const here = deck.nav.onDeck(target.x, target.y);
+      const stop = carrier(deck, rooms, cart);
+      assert(stop, "No chip carrier at " + JSON.stringify(cart));
+      ++stops;
+      const hall = rooms.find(room => inside(room, here));
+      assert.equal(stop.room, hall?.key);
+      if (hall) {
+        assert(Math.abs(stop.x)+73 < hall.width && Math.abs(stop.y) > 150);
+        assert(inside(hall, {x: hall.x+stop.x, y: hall.y+stop.y}));
+        ++indoor;
+        continue;
+      }
+      const p = fromMap(stop, cell, false);
+      assert.equal(terrain[Math.floor(p.y/25)][Math.floor(p.x/25)], "3");
+      assert(deck.nav.visible(here, stop, false));
+      for (const side of [-63, 63]) {
+        const x = stop.x + side*Math.cos(stop.yaw), y = stop.y + side*Math.sin(stop.yaw);
+        const s = deck.sectorAt(x/deck.units, -y/deck.units);
+        assert(deck.nav.canWalk(x, y, 0));
+        assert(!rooms.some(room => inside(room, {x,y})));
+        assert(s.floorHeight === stop.h && s.ceilingHeight >= stop.h+128);
+      }
+    }
+  }
+  assert.equal(stops, 6400);
+  assert(indoor > 0 && indoor < stops);
+  assert.equal(carrier(deck, rooms, { x: 1000, y: 1000 }), undefined);
+}
+
 const { left: west, bottom, width, height, step } = deck.nav;
 assert(tiles.length < 128);
 // Each bay of a depth barrier must face an open sector, including
@@ -341,7 +390,7 @@ for (let i = 0; i < width * height; ++i) {
 const walkable = floors.size;
 assert(walkable > 0);
 const files = new Map([
-  "gilt-stair", "moon-deck", "belle", "crown-keep", "winter-garden", "signal-yard",
+  "gilt-stair", "moon-deck", "belle", "crown-keep", "winter-garden", "signal-yard", "chip-cart",
   "boiler-ring", "moonwake-ring", "bonded-freight", "dead-letter-quay",
 ].map(key => [key, null]));
 for (const [x, y, count] of tiles) {
@@ -377,6 +426,12 @@ for (const [name, expected] of files) {
     const pos = 16 + 9 * i;
     const remote = name === "belle" && data.readIntLE(pos + 6, 3) < -1400*64;
     if (remote) packet++;
+    if (name === "chip-cart") {
+      // Keep the clearance checks in carrier.js valid after a rebake.
+      assert(Math.abs(data.readIntLE(pos, 3)) <= 73*64);
+      assert(Math.abs(data.readIntLE(pos + 6, 3)) <= 24*64);
+      assert(data.readIntLE(pos + 3, 3) < 128*64);
+    }
     let pane, crown;
     if (expected != null) {
       // Twelve fractional bits and 64 map units per SPZ unit.
@@ -441,6 +496,7 @@ for (const [name, expected] of files) {
     assert(packet === count && packet > 50000 && illuminated > packet*.3, "Missing reflections on the steamer");
   }
   assert(glossy, "No fourth-order coefficients in " + name);
+  if (name === "chip-cart") assert(count > 100000 && glossy > count/2);
   fourthOrder += glossy;
   total += count;
   bytes += packed.length;

@@ -506,8 +506,10 @@ export function coreFloor(op, b) {
     if ((flags & 0x7f) === 0) platformAvailable = flags === 0x80;
   }
   tips.read(op, b, own, showPop);
-  if (op === 0x86)
+  if (op === 0x86) {
     cart = { x: b.getFloat32(4, true), y: b.getFloat32(8, true) };
+    cart.home = salonCenter(cart);
+  }
   if (op === 0x84) {
     const id = b.getUint32(0, true);
     const n = b.getUint8(4);
@@ -907,6 +909,7 @@ function draw() {
     emit("floorroom", roomInfo);
   }
   const guided = !!target;
+  const followingCart = target?.cart;
   const guidedPortal = target?.portal;
   const destination = target?.points?.at(-1);
   if (active) navigate();
@@ -942,5 +945,7 @@ function draw() {
     layer: separate ? route.layer || 0 : Number(roomNumber),
     active,
     cart: cart && self ? project(cart, self) : null,
+    exchange: onCasinoFloor && self && cart && c.x === cart.home.x && c.y === cart.home.y ? cart : null,
+    atExchange: followingCart && !target,
   });
 }

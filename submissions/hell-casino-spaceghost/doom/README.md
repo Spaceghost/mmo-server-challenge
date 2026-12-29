@@ -40,6 +40,8 @@ The [streamer](../web/lantern/stream.js) keeps nearby tiles decoded for the retu
 
 The [jump check](../checks/jump.mjs) holds the old server responses open and jumps to the north stair. It checks that the browser closes the old requests, lights the stair and can fetch the floor again on the way back. A second page disables the worker and stalls the initial tile. Aborting boarding must close that request, return `AbortError` and start no further downloads. Run `node checks/jump.mjs` for one software slot. On a Vulkan host with Chromium, run `CASINO_VULKAN=1 node checks/jump.mjs webgl2` and repeat with `webgpu` for four slots.
 
+A worker can also fall behind while the last floor is still available. The check stalls its next pose for 300 ms at rest and then moves the camera. The browser keeps the still image at rest. If the most recent submitted pose trails by more than 320 map units on either axis or by over 60 degrees for 100 ms, the native deck takes over until the view catches up. A reply from a busy renderer only counts when it submitted a draw.
+
 <details>
 <summary>How much of the view arrives first</summary>
 
@@ -124,7 +126,37 @@ CASINO_VULKAN=1 node research/scaling/turns.mjs http://127.0.0.1:8090/ build/pri
 
 </details>
 
-The shipping SPZ set has 5,532,994 Gaussians in 107 files (51,997,546 bytes compressed). The previous set had 437,150 across nine files, with a single colour per Gaussian. The [saloon carvings](lantern/saloon.py) include a raised compass rose on each of the six returns over the pilot glass. On the two counters, each leather cushion has a darker hollow under the brass stud and two raised seams. The browser streams the current view and the rooms the player visits. The [deck check](../checks/glass.mjs) decodes the tiles and verifies floor splats at the BSP floor height in each of MAP01’s 28,785 walkable cells, including the four brass destination inlays. 2,625,557 Gaussians have nonzero fourth-order coefficients. The [lighting check](../checks/lighting.mjs) renders the same scene three times, zeroing just the fourth band for the middle frame. It checks the pixel changes against the two matching renders.
+The shipping SPZ set has 5,642,988 Gaussians in 108 files (52,936,533 bytes compressed). The previous set had 437,150 across nine files, with a single colour per Gaussian. The [saloon carvings](lantern/saloon.py) include a raised compass rose on each of the six returns over the pilot glass. On the two counters, each leather cushion has a darker hollow under the brass stud and two raised seams. The browser streams the current view and the rooms the player visits. The [deck check](../checks/glass.mjs) decodes the tiles and verifies floor splats at the BSP floor height in each of MAP01’s 28,785 walkable cells, including the four brass destination inlays. 2,687,662 Gaussians have nonzero fourth-order coefficients. The [lighting check](../checks/lighting.mjs) renders the same scene three times, zeroing just the fourth band for the middle frame. It checks the pixel changes against the two matching renders.
+
+### Finding the chip cart
+
+The [carrier](../web/lantern/carrier.js) follows the server's HOTSPOT packet. It places a double-sided enamel sign over the aisle on the active platform. Both brass standards must stand on level ground, clear the ceiling and leave a sightline from the stop. In the three walk-in pavilions the sign hangs beside the dealer or behind the south rail. The native floor, the position where the guide stops and the server's layer rules stay the same.
+
+[The baker](lantern/carrier.py) makes 109,994 splats for the raised letters, spoked pulleys, hurricane lamps, till and bell. They share the promenade's lighting probe. Each renderer fetches the 938,987-byte cloud on demand and reuses it on later visits. [The pixel check](../checks/carrier.mjs) holds that response open, returns HTTP 503, retries on a fresh visit and compares the pavilion before arrival and after departure.
+
+[The live check](../checks/exchange.mjs) boards with a crowd, follows the guide, steps onto the platform, turns through 26 headings, steps down and waits for the server to move the cart. Run from the submission directory after building the game and stock tools. Use separate terminals for the first two commands, then run the rest together.
+
+```sh
+BIND_ADDRESS=127.0.0.1 PORT=7100 HOTSPOT_SEED=718494030 ./run.sh
+TIDE_SERVER=127.0.0.1:7100 ../../target/release/tide-bridge --listen 127.0.0.1:8090 --web web
+
+../../target/release/tide-bot --port 7100 --seed 718494030 --bot-seed 713921 \
+  --transport udp --threads 2 --mode hold --warmup instant --count 1000 --secs 144 --terrain terrain.txt &
+crowd=$!
+sleep 5
+CASINO_VULKAN=1 node checks/exchange.mjs http://127.0.0.1:8090/ webgpu doom build/cart
+wait "$crowd"
+```
+
+Restart the server for each visit. Use `webgl2 build` for JFBuild or replace both copies of the route seed with `42` for Crown Keep. The last argument is an optional directory for arrival and departure screenshots.
+
+These local Chromium runs selected 4K and used the stock UDP bridge. Frame rate counts the 640 × 400 native foreground paints over about 6.6 seconds while turning. The 4,096 × 2,560 splat worker runs independently. Guests is the peak nearby count during the turn. Ticks cover the full browser connection.
+
+| Engine and stop | Backend | Guests | Foreground fps | p95 frame gap | Ticks | Missing ticks | Cart downloads |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Doom, promenade | WebGPU | 82 | 59.9 | 19.3 ms | 1,036 | 0 | 1 |
+| JFBuild, promenade | WebGL 2 | 48 | 59.4 | 21.1 ms | 995 | 0 | 1 |
+| Doom, Crown Keep | WebGPU | 111 | 60.0 | 19.5 ms | 1,073 | 0 | 1 |
 
 ### Time to load the boarding view
 
