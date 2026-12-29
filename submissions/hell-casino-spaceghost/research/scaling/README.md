@@ -470,6 +470,19 @@ env PORT=28332 BIND_ADDRESS=127.0.0.1 HOTSPOT_SEED=718494030 REPLAY_CLOCK=1 \
   LD_PRELOAD="$PWD/build/stock-nav/replay.so" ./build/hellcasino
 ```
 
+#### Reading names in spatial order
+
+In [Openwater](https://github.com/arjaythedev/mmo-server-challenge/pull/13), the name rows follow the same grid order as the positions. Hell Casino now copies each joined player’s immutable INFO frame into its position in the sorted table. At 28,000 guests the indexer copies 672,000 bytes per tick. When a crowd crosses the edge of the survey, the worker can read those names together. Slot numbers still identify sessions. Only the scan uses the temporary row number.
+
+I compared this with [c7af745](https://github.com/Spaceghost/mmo-server-challenge/commit/c7af7451fff556756e0765a99093b26dab9829cc), which indexed names by session slot. I ran both builds in both orders with varied name lengths. The 28,000-player trials used four workers and 1,510 measured ticks after 990 warmup ticks on seeds 321857849, 718494030, 627183023 and 390247388. The 5,500-player trials used three workers and 2,090 measured ticks after 1,210 warmup ticks on the first two seeds.
+
+| Guests | Paired runs | Server CPU ms/tick | CPU p99 ms | CPU ms/tick in busiest second | Elapsed p99 ms |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 28,000 | 8 | 29.874 → 29.339 | 35.695 → 34.682 | 31.154 → 29.899 | 105.74 → 113.73 |
+| 5,500 | 4 | 2.849 → 2.862 | 3.569 → 3.589 | 3.179 → 3.072 | 20.47 → 22.38 |
+
+CPU in the 20 consecutive ticks carrying the most IPv4 bytes fell **4.0%** at 28,000 guests. Mean CPU fell 1.8% at 28,000 and grew 0.4% at 5,500. Elapsed p99 rose in both groups on the busy shared host. These in-memory measurements exclude client CPU and do not measure UDP delivery. Every pair matched on payload and datagram counts for every tick, total STATE records and USE results. No client missed a tick in the replay. The [visibility test](../../checks/visibility.c) checks every name byte for lengths 1–16 while players change rows, join and reuse slots.
+
 #### Reusing the reliable window
 
 Following [Openwater’s description of its reliable writer](https://github.com/arjaythedev/mmo-server-challenge/pull/13#issuecomment-8140362965), a passenger now keeps the numbered messages in one contiguous buffer. Each message already has its six-byte sequence and length header. A send or retry copies the framed bytes directly. A separate ring holds lengths and retry times for up to 128 messages. A partial acknowledgement advances the first live byte, even when a game action has already started another message. The next write compacts the live suffix only if it reaches the end of the allocation.

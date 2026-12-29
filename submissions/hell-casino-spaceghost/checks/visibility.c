@@ -26,11 +26,15 @@ static void board(int slot, unsigned run, float x, float y) {
     };
     *p->storage = (server_SessionStorage){.out_mask=7, .outgoing=p->storage->inline_out};
     uint8_t *intro = server_introductions.v[slot];
-    wire_write_le(intro, 7, 2);
+    /* Vary every INFO length from one to sixteen. Reusing a slot
+     * changes the name as well as the generation in its ID. */
+    int length = 1 + (slot + run) % 16;
+    wire_write_le(intro, 6 + length, 2);
     intro[2] = 0x84;
     wire_write_le(intro+3, p->id, 4);
-    intro[7] = 1;
-    intro[8] = 'a' + slot%26;
+    intro[7] = length;
+    for (int j = 0; j < length; j++)
+        intro[8+j] = 'a' + (slot + run + 7*j) % 26;
     server_active.v[population++] = slot;
 }
 
@@ -54,7 +58,11 @@ static void messages(server_Player *p) {
             if (b[2] == 0x84) {
                 unsigned id = wire_read_le(b+3, 4), slot = id & 65535;
                 CHECK(slot < (unsigned)population && server_players.v[slot].id == id);
-                CHECK(n == 9 && b[7] == 1 && b[8] == 'a'+slot%26);
+                unsigned generation = id >> 16;
+                int length = 1 + (slot + generation) % 16;
+                CHECK(n == 8 + length && b[7] == length);
+                for (int j = 0; j < length; j++)
+                    CHECK(b[8+j] == 'a' + (slot + generation + 7*j) % 26);
                 CHECK(!listed[viewer][slot]);
                 listed[viewer][slot] = 1;
                 ++notices;

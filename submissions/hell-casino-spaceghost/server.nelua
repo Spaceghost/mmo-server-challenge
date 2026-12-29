@@ -107,9 +107,12 @@ local chat_limits: [CAPACITY]ChatLimit
 local chat_inbox: [256]ChatMessage
 local chat_count: cint
 local players: [CAPACITY]Player
--- INFO is immutable until a slot is reused. Its first byte holds the length
--- (the longest possible frame is 24 bytes including the u16 length).
+-- An INFO frame includes the session ID and up to sixteen name bytes.
+-- Its contents are immutable until the slot is reused.
 local introductions: [CAPACITY][24]uint8
+-- Keep a copy in the current spatial order so the arrival scan reads
+-- nearby names together, even after IDs have been recycled.
+local ordered_intros: [CAPACITY][24]uint8
 local active: [CAPACITY]cint
 local active_count: cint
 local free_slots: [CAPACITY]cint
@@ -1334,6 +1337,7 @@ local function move_and_index()
       cell_start[bin] = index
       order_index[slot] = index
       ordered_ids[index] = points[slot].id
+      ordered_intros[index] = introductions[slot]
       ordered_now.x[index], ordered_now.y[index] = points[slot].x, points[slot].y
       local old = &previous[slot]
       if old.id == points[slot].id then
@@ -1455,8 +1459,8 @@ local function reserve_visible(p: *Player, n: cint): boolean <cattribute 'noinli
   return true
 end
 
-local function info(p: *Player, slot: cint)
-  local intro = &introductions[slot]
+local function info(p: *Player, index: cint)
+  local intro = &ordered_intros[index]
   -- Eight header bytes and 1..16 name bytes. The three overlapping
   -- copies cover exactly this frame, even at the end of a chunk.
   local n = cint(intro[7])
@@ -1565,9 +1569,9 @@ local function crossing(w: *Fanout, p: *Player, center: *Point, first: cint, sto
     append_mask(w, base, now)
     local entered = now & ~old
     while entered ~= 0 do
-      local id = ordered_ids[base+first_set_bit(entered)]
-      local slot = id % CAPACITY
-      if not was_announced(w, slot) then info(p, slot) end
+      local index = base+first_set_bit(entered)
+      local slot = ordered_ids[index] % CAPACITY
+      if not was_announced(w, slot) then info(p, index) end
       entered = entered & (entered-1)
     end
     local left = old & ~now
@@ -1587,10 +1591,11 @@ local function history_edge(w: *Fanout, p: *Player, center: *Point, first: cint,
     local changed = visibility.mask(&ordered_previous.x[base], &ordered_previous.y[base], count, center.x, center.y, 150)
     if inside then changed = (~changed) & (0xffffffff_u32 >> (32-count)) end
     while changed ~= 0 do
-      local id = ordered_ids[base+first_set_bit(changed)]
+      local index = base+first_set_bit(changed)
+      local id = ordered_ids[index]
       if inside then
         local slot = id%CAPACITY
-        if not was_announced(w, slot) then info(p, slot) end
+        if not was_announced(w, slot) then info(p, index) end
       else
         queue_departure(w, p, id)
       end
@@ -1682,7 +1687,7 @@ local function survey(w: *Fanout, p: *Player) <cattribute 'HELL_SCAN_ATTRIBUTES'
         local show = i ~= own and dx*dx+dy*dy <= 150*150
         local old = age ~= 0 and i ~= own and inside_previous_radius(previous, center, id)
         if show then
-          if not old and not was_announced(w, slot) then info(p, slot) end
+          if not old and not was_announced(w, slot) then info(p, i) end
         else
           if old then queue_departure(w, p, id) end
           append_rows(w, run, i)
@@ -1736,7 +1741,7 @@ local function survey(w: *Fanout, p: *Player) <cattribute 'HELL_SCAN_ATTRIBUTES'
           while link ~= 0 do
             local slot = link-1
             local index = order_index[slot]
-            if index >= l and index < r and not was_announced(w, slot) then info(p, slot) end
+            if index >= l and index < r and not was_announced(w, slot) then info(p, index) end
             link = fresh_next[slot]
           end
         end
@@ -1801,7 +1806,7 @@ local function nearby(w: *Fanout, p: *Player) <cattribute 'HELL_SCAN_ATTRIBUTES'
       if tick-players[slot].born < tick-p.survey_tick and
           not was_announced(w, slot) and distance2(p, q) <= 50*50 then
         if not reserve_visible(p, p.visible_size+1) then return end
-        info(p, slot)
+        info(p, order_index[slot])
         p.visible[p.visible_size] = q.id; p.visible_size = p.visible_size+1
       end
       link = fresh_next[slot]
