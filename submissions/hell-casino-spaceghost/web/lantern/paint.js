@@ -40,14 +40,15 @@ export async function landing(canvas, gpu, lost, { capture = false } = {}) {
     software = adapter.info?.isFallbackAdapter;
   }
   const renderer = await openBackend(canvas, gpu, lost);
-  if (renderer.isWebGLRenderer) {
-    const gl = renderer.getContext();
+  const gl = renderer.isWebGLRenderer ? renderer.getContext() : null;
+  if (gl) {
     const info = gl.getExtension("WEBGL_debug_renderer_info");
     if (info)
       software = /swiftshader|llvmpipe|software/i.test(
         gl.getParameter(info.UNMASKED_RENDERER_WEBGL),
       );
   }
+  const fences = [];
   const scene = new Scene();
   // Doom uses a 90-degree horizontal FOV on its 640 by 400 logical frame.
   const camera = new PerspectiveCamera(
@@ -76,6 +77,8 @@ export async function landing(canvas, gpu, lost, { capture = false } = {}) {
     deck?.dispose();
     for (const mesh of new Set([...sets.values()].flat())) mesh.dispose();
     sets.clear();
+    for (const fence of fences) gl.deleteSync(fence);
+    fences.length = 0;
     painter?.dispose();
     renderer.dispose();
   }
@@ -171,10 +174,20 @@ export async function landing(canvas, gpu, lost, { capture = false } = {}) {
     let pending = 0;
     function settled() { --pending; }
     function present(...pose) {
+      // WebGL has no work-done promise. Check only the oldest fence,
+      // and let the next frame supply a fresher pose if it is still busy.
+      if (fences.length >= 2) {
+        if (gl.clientWaitSync(fences[0], 0, 0) === gl.TIMEOUT_EXPIRED) return false;
+        gl.deleteSync(fences.shift());
+      }
       if (pending >= 2 || !draw(...pose)) return false;
       if (queue) {
         ++pending;
         queue.onSubmittedWorkDone().then(settled, settled);
+      } else if (!capture && gl) {
+        const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+        if (fence) fences.push(fence);
+        gl.flush();
       }
       return true;
     }

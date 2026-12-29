@@ -103,7 +103,26 @@ Each [SPZ v3](https://github.com/nianticlabs/spz) stores oriented ellipsoids, ba
 
 Choose **Options → Gaussian splats → 4K** to hold the full 4,096 × 2,560 grid on hardware while moving. The same setting scales the distant river, coats, the hand, duel sprites and portal views. The 640 × 400 native clip masks still determine who can see whom. You can change the setting in the menu without leaving the server. The browser remembers it on this device. Software splat renderers stay within 960 × 600.
 
-On New Game the [deck loader](../web/lantern/boarding.js) prepares the first tile while the native engines start. A dedicated worker handles rendering on browsers with transferable canvases. The live WebGPU painter keeps at most two draws in flight per canvas. If both are occupied, the next frame samples the current camera. The recorder waits for every pose. The browser checks for a painted frame before revealing the layer. Append `?renderer=splat` for Doom with splats, `?renderer=build` for JFBuild or `?renderer=classic` for the native Doom view. [Renderer notices](../web/lantern/splat-NOTICE.txt)
+On New Game the [deck loader](../web/lantern/boarding.js) prepares the first tile while the native engines start. A dedicated worker handles rendering on browsers with transferable canvases. Each live WebGPU or WebGL2 painter keeps at most two draws in flight per canvas. If both are occupied, the next frame samples the current camera. The recorder waits for every pose. The browser checks for a painted frame before revealing the layer. Append `?renderer=splat` for Doom with splats, `?renderer=build` for JFBuild or `?renderer=classic` for the native Doom view. [Renderer notices](../web/lantern/splat-NOTICE.txt)
+
+<details>
+<summary>Measuring how far the splats trail a turn</summary>
+
+The [WebGL2 test](../research/scaling/turns.mjs) supplies a new heading about every 10 ms for 2.8 seconds at the boarding spot. It checks a fence before the next draw and counts work still pending at the end. The delay starts when the test submits the pose and ends when it observes completion. It includes the polling interval and excludes screen presentation. The rate counts completed draws, including time to finish the queue. These are medians of four pairs in alternating order on a Quadro P4000 with all 834,007 visible deck splats and all four lighting bands above the base colour.
+
+| Grid | Median delay, ms | 95th percentile delay, ms | Completed draws/s | Time to drain, ms |
+| --- | ---: | ---: | ---: | ---: |
+| 1,280 × 800 | 9.3 → 9.3 | 9.6 → 9.5 | 106.6 → 106.8 | 5 → 5 |
+| 4,096 × 2,560 | 117.0 → 18.6 | 198.9 → 28.8 | 100.5 → 97.2 | 196 → 7.5 |
+
+The first number uses the painter from [74b4b4c](https://github.com/Spaceghost/mmo-server-challenge/commit/74b4b4ccd6bb27136149bd7785381e59fb9f2682). The second limits outstanding draws to two. At 4K the painter declined some intermediate poses, leaving the next draw free to use the latest heading. To repeat from the submission directory with the local bridge running, use the same Chromium and Playwright Core as the [boarding test](#time-to-load-the-boarding-view).
+
+```sh
+git show 74b4b4c:submissions/hell-casino-spaceghost/web/lantern/paint.js > build/prior-paint.js
+CASINO_VULKAN=1 node research/scaling/turns.mjs http://127.0.0.1:8090/ build/prior-paint.js 4
+```
+
+</details>
 
 The shipping SPZ set has 5,532,994 Gaussians in 107 files (51,997,546 bytes compressed). The previous set had 437,150 across nine files, with a single colour per Gaussian. The [saloon carvings](lantern/saloon.py) include a raised compass rose on each of the six returns over the pilot glass. On the two counters, each leather cushion has a darker hollow under the brass stud and two raised seams. The browser streams the current view and the rooms the player visits. The [deck check](../checks/glass.mjs) decodes the tiles and verifies floor splats at the BSP floor height in each of MAP01’s 28,785 walkable cells, including the four brass destination inlays. 2,625,557 Gaussians have nonzero fourth-order coefficients. The [lighting check](../checks/lighting.mjs) renders the same scene three times, zeroing just the fourth band for the middle frame. It checks the pixel changes against the two matching renders.
 
@@ -147,7 +166,11 @@ From the moonlight promenade, face east for the moonlit bayou and west for the l
 
 [The WebGL2 shader](../web/lantern/waterline.js) projects each ray onto the cylinder behind either deck renderer. It combines the pixel footprint with each splat’s elliptical covariance, filters a 4 × 4 neighbourhood and blends into a prefiltered image as details become smaller than a pixel. The [lossless texture](../web/lantern/waterline.webp) packs colour into RGB and the ellipse orientation and strength into the fourth byte. It costs 3.98 MB on the first open view of the river.
 
-Moonlight moves on the water in both engines. The shader intersects the eye ray with the river 96 units below the main deck. Four travelling waves tilt the surface normal under the disc at 63.4° east of north. The wave filter integrates over each projected pixel to avoid shimmer in the distance. The town, clouds, sky and posts stay still. The river repaints at up to 30 Hz while standing still and stops on software graphics, when the moon is behind you or when reduced motion is enabled.
+Moonlight moves on the water in both engines. The shader intersects the eye ray with the river 96 units below the main deck. Twelve travelling waves tilt the surface under the disc at 63.4° east of north. The town, clouds, sky and posts stay still. The river repaints at up to 30 Hz while standing still and stops on software graphics, when the moon is behind you or when reduced motion is enabled.
+
+A bright crest can vanish when its slope is averaged with a trough. The shader estimates the spread of slopes across each pixel, including the way neighbouring waves reinforce or cancel each other. It filters both Gaussian highlights with this covariance and preserves their integrated brightness. At grazing angles a single pixel covers many crests. The shader then samples up to seven slices along the long axis of the footprint.
+
+The [moonlight check](../checks/moon.mjs) draws a black bank to isolate the reflection. It compares each bright water pixel at 640 × 400 with the mean of 36 samples from the same view at 3,840 × 2,400. On a Quadro P4000 the red channel’s RMS difference across three camera poses fell from 2.12–2.80 levels to 0.31–0.34 out of 255. This measures agreement between resolutions. Run `CASINO_VULKAN=1 node checks/moon.mjs http://127.0.0.1:8090/` with hardware WebGL2.
 
 Doom supplies a separate 640 × 400 mask of sky columns. Later floors, rail tops and masked walls cut into that mask. People, tips and the glove remain in front. The game keeps the native backdrop in classic mode, while loading and if the download or WebGL context fails. [The browser check](../checks/waterline.mjs) compares every alpha sample with the mask, checks a full turn and exercises both failure paths. It also compares a fixed exposure across two camera positions and times, then restores the still image and checks every byte.
 

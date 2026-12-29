@@ -209,7 +209,7 @@ try {
       view.draw(...pose);
       resting = [canvas.width, canvas.height];
       // Wait for a submitted frame. The streaming deck may still have
-      // two WebGPU draws in flight when a slow adapter finishes sorting.
+      // two draws in flight when a slow adapter finishes sorting.
       for (let i=0; ; ++i) {
         if (view.draw(0,-82,41,.001,w,h,1)) break;
         if (i >= 120) throw Error("No frame available for "+place);
@@ -223,7 +223,7 @@ try {
     try {
       await view.select("boiler-ring", pose);
       // This burst runs in a single message, before a GPU completion
-      // callback can make room for another submission.
+      // can make room for another submission.
       const burst = Array.from({ length: 16 }, (_, i) =>
         view.draw(0, -82, 41, .01 * (i + 1), w, h, 1)).filter(Boolean).length;
       const first = await sample("boiler-ring");
@@ -268,7 +268,7 @@ try {
   }, backend === "webgpu");
   console.log(result);
   assert.equal(result.backend, backend);
-  assert.equal(result.burst, backend === "webgpu" ? 2 : 16);
+  assert.equal(result.burst, 2);
   assert.equal(result.splats, splats);
   assert.equal(result.degree, 4);
   assert.deepEqual(result.moving, [640, 400]);

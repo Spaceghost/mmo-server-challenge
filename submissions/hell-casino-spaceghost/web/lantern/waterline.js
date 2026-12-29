@@ -98,6 +98,54 @@ vec3 lanterns(vec3 water, vec2 hit, vec3 incident, vec2 slope, float pixel) {
   return sqrt(diffuse + (fresnel*vec3(.84,.79,.73))*ship.rgb);
 }
 
+// Symmetric slope covariance packed as xx, xy, yy.
+vec3 outerSlope(vec2 v) { return v.xxy * v.xyy; }
+
+// Convolve exp(-k |d|^2) with the pixel's Gaussian slope distribution.
+// The determinant keeps the total light constant as the spot widens.
+float sheen(vec2 d, vec3 sigma, float k) {
+  vec3 m = vec3(1.,0.,1.) + 2.*k*sigma;
+  float inv = 1./(m.x*m.z - m.y*m.y);
+  float r = dot(m.zx,d*d) - 2.*m.y*d.x*d.y;
+  return sqrt(inv)*exp(-k*r*inv);
+}
+
+vec2 wavesAt(vec2 hit, vec2 right, vec2 dir, vec2 span, bool lunar, out vec3 sigma) {
+  // Integrate each sinusoid over the projected pixel footprint. At
+  // grazing angles an unfiltered wave can cross many crests per pixel.
+  const int groups = ${waves.length/4};
+  const vec4 kx[groups] = vec4[](${spectrum(0)});
+  const vec4 ky[groups] = vec4[](${spectrum(1)});
+  const vec4 height[groups] = vec4[](${spectrum(2)});
+  vec2 gradient = vec2(0.);
+  vec2 slopeX = vec2(0.), slopeY = vec2(0.);
+  vec3 residual = vec3(0.);
+  for (int i=0; i<groups; ++i) {
+    vec4 dx = (right.x*kx[i]+right.y*ky[i])*span.x;
+    vec4 dy = (dir.x*kx[i]+dir.y*ky[i])*span.y;
+    vec4 spread = (dx*dx+dy*dy)/12.;
+    vec4 phaseAtHit = hit.x*kx[i]+hit.y*ky[i]-phase[i];
+    vec4 filterWidth = exp(-.5*spread);
+    vec4 a = filterWidth*cos(phaseAtHit)*height[i];
+    gradient += vec2(dot(kx[i],a),dot(ky[i],a));
+    if (lunar) {
+      // The waves share a footprint. Sum the derivatives before taking
+      // their covariance so crossing crests can reinforce or cancel.
+      vec4 d = filterWidth*sin(phaseAtHit)*height[i];
+      slopeX += vec2(dot(kx[i],d*dx),dot(ky[i],d*dx));
+      slopeY += vec2(dot(kx[i],d*dy),dot(ky[i],d*dy));
+      // Keep the rest of each sinusoid's variance independently. Even
+      // when its mean and derivatives vanish it still scatters light.
+      vec4 lost = 1.-filterWidth*filterWidth;
+      vec4 tail = lost*height[i];
+      vec4 rest = max(vec4(0.), .5*tail*tail + (lost-spread)*d*d);
+      residual += vec3(dot(kx[i]*kx[i],rest),dot(kx[i]*ky[i],rest),dot(ky[i]*ky[i],rest));
+    }
+  }
+  sigma = residual + (outerSlope(slopeX)+outerSlope(slopeY))/12.;
+  return gradient;
+}
+
 vec3 glints(vec3 bank, vec2 ray, float row) {
   bool boat = stair.w > 1.5;
   bool model = salon >= 1 && salon <= 3;
@@ -109,34 +157,38 @@ vec3 glints(vec3 bank, vec2 ray, float row) {
   vec2 dir = f + ray.x*right;
   vec3 v = normalize(vec3(dir,ray.y));
   vec3 h = normalize(moon-v);
-  if (!boat && h.z < .82) return bank;
+  bool lunar = !model && viewer.z > 0. && h.z >= .82;
+  if (!boat && !lunar) return bank;
 
   float reach = (boat ? stair.z + 136. : viewer.z)/-ray.y;
-  vec2 hit = (boat ? stair.xy : viewer.xy)+reach*dir;
-  // Integrate each sinusoid over the projected pixel footprint. At
-  // grazing angles an unfiltered wave can cross many crests per pixel.
-  const int groups = ${waves.length/4};
-  const vec4 kx[groups] = vec4[](${spectrum(0)});
-  const vec4 ky[groups] = vec4[](${spectrum(1)});
-  const vec4 height[groups] = vec4[](${spectrum(2)});
+  vec2 origin = boat ? stair.xy : viewer.xy;
+  // Near the horizon the pixel can span many crests along its length.
+  // Split that axis into seven equal slices, easing them apart while
+  // preserving variance. The seven centres contribute 4*offset^2 to
+  // the pixel's variance of 1/12 along that axis.
+  float width = viewer.w*reach;
+  float offset = lunar ? smoothstep(4.,12.,width*length(dir)/-ray.y)/7. : 0.;
+  float scale = sqrt(1. - 48.*offset*offset);
+  int radius = offset > 0. ? 3 : 0;
+  float weight = 1./float(2*radius+1);
   vec2 gradient = vec2(0.);
-  for (int i=0; i<groups; ++i) {
-    vec4 dx = (right.x*kx[i]+right.y*ky[i])*(viewer.w*reach);
-    vec4 dy = (dir.x*kx[i]+dir.y*ky[i])*(viewer.w*reach/-ray.y);
-    vec4 filterWidth = exp(-(dx*dx+dy*dy)/24.);
-    vec4 wave = filterWidth*cos(hit.x*kx[i]+hit.y*ky[i]-phase[i]);
-    vec4 a = wave*height[i];
-    gradient += vec2(dot(kx[i],a),dot(ky[i],a));
+  float strength = 0.;
+  for (int j=-radius; j<=radius; ++j) {
+    float y = ray.y + float(j)*offset*viewer.w;
+    float reachAtY = reach*(ray.y/y);
+    vec2 span = viewer.w*reachAtY*vec2(1.,scale/-y);
+    vec3 sigma;
+    vec2 slope = wavesAt(origin+reachAtY*dir, right, dir, span, lunar, sigma);
+    gradient += weight*slope;
+    if (lunar) {
+      // Two reflection lobes about the half vector in the tangent plane.
+      vec3 halfRay = moon - normalize(vec3(dir,y));
+      vec2 d = halfRay.xy/halfRay.z + slope;
+      strength += weight*(.72*sheen(d,sigma,142.) + .155*sheen(d,sigma,43.));
+    }
   }
-  if (boat) {
-    bank = lanterns(bank, hit, v, gradient*.49, reach*viewer.w);
-    if (model || viewer.z <= 0. || h.z < .82) return bank;
-  }
-  // Half-vector deviation in the tangent plane. Resolve a narrow
-  // glitter lobe and a broader, faint sheen from the smaller ripples.
-  vec2 d = h.xy/h.z + gradient;
-  float d2 = dot(d,d);
-  float strength = .72*exp(-d2*142.) + .155*exp(-d2*43.);
+  if (boat) bank = lanterns(bank, origin+reach*dir, v, gradient*.49, width);
+  if (!lunar) return bank;
   float fade = smoothstep(494.,520.,row);
   return bank + (1.-bank)*vec3(1.,.83,.54)*strength*fade;
 }
