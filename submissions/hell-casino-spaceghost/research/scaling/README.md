@@ -375,7 +375,16 @@ All trials used the same terrain, stock referee, seeds and CPU assignments as th
 
 The same configuration at **5,750** failed the five-minute test at 123 / 528 ms jitter and 89 / 131 ms input latency. The referee reported five late USEs and 15 unexpected rejections. It passed all 30,402,633 visibility checks and saw no missed ticks or disconnects. [Raw results including failures and binary digests](receive.json) · [Archive checks](../../checks/traffic.py)
 
-To repeat the last row, use the two commands [above](#five-minutes-with-5000-live-clients) with `FANOUT_ADVANCE_US=10500` on the server and `--mode hold --count 5500 --secs 300` on the referee. Omit `--warmup instant` for gradual admission. Leave `TICK_END_SKIP` off.
+To repeat the gradual 5,500-player hold, use the two commands [above](#five-minutes-with-5000-live-clients) with `FANOUT_ADVANCE_US=10500` on the server and `--mode hold --count 5500 --secs 300` on the referee. Omit `--warmup instant` for gradual admission. Leave `TICK_END_SKIP` off.
+
+I then repeated the 5,500-player hold four times with instant admission on the same new binary. In run order, the table shows how far clock jitter varied even with the same lead time. Only the first control passed. Both controls and both early reads passed all **115,273,683** visibility checks with zero missed ticks and zero failed move acknowledgements. One USE was late on the second run. These trials do not establish a latency benefit from starting the read early, so the option stays off by default.
+
+| Run | Early read, ms | Jitter p95 / p99 ms | Input p95 / p99 ms | B/player/s | Verdict |
+| ---: | ---: | ---: | ---: | ---: | --- |
+| 1 | 0 | 47 / 98 | 79 / 103 | 21,215 | Pass |
+| 2 | 10.5 | 48 / 104 | 79 / 99 | 21,225 | Fail |
+| 3 | 10.5 | 56 / 99 | 78 / 101 | 21,226 | Fail |
+| 4 | 0 | 65 / 123 | 80 / 105 | 20,854 | Fail |
 
 #### Two runs per build at 5,000
 

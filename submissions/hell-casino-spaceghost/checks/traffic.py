@@ -337,10 +337,11 @@ def check_receive():
         assert data[k] == prior[k]
     trials = data["trials"]
     assert [t["advance_us"] for t in trials[:6]] == [0, 0, 10500, 18500, 5500, 10500]
+    assert [t["advance_us"] for t in trials[7:11]] == [0, 10500, 10500, 0]
     for i, trial in enumerate(trials):
         assert trial["server"] == ("baseline" if i == 0 else "candidate")
         short = 1 <= i <= 4
-        assert trial["warmup"] == ("instant" if short else "ramp")
+        assert trial["warmup"] == ("instant" if short or 7 <= i <= 10 else "ramp")
         assert trial["seconds"] == (120 if short else 300)
         report = trial["report"]
         assert report["mode"] == "hold" and report["valid"]
@@ -357,6 +358,13 @@ def check_receive():
             assert step["players"] == 5500
             assert result == ("pass" if i in (2, 3, 5) else "fail")
             assert step["missed"] == c["use_late"] == c["use_noreply"] == 0
+        if 7 <= i <= 10:
+            assert step["players"] == 5500 and c["use_noreply"] == step["missed"] == 0
+    repeats = [t["report"]["steps"][0] for t in trials[7:11]]
+    assert [(s["tick_p95"], s["tick_p99"], s["verdict"]) for s in repeats] == [
+        (47, 98, "pass"), (48, 104, "fail"), (56, 99, "fail"), (65, 123, "fail")]
+    assert sum(s["counters"]["use_late"] for s in repeats) == 1
+    assert sum(s["counters"][k] for s in repeats for k in ("vis_near", "vis_far")) == 115273683
     upper, = trials[6]["report"]["steps"]
     assert trials[6]["advance_us"] == 10500 and upper["players"] == 5750
     assert (upper["tick_p95"], upper["tick_p99"], upper["verdict"]) == (123, 528, "fail")
@@ -365,7 +373,7 @@ def check_receive():
     assert (held["tick_p95"], held["tick_p99"], held["bytes_per_player_s"]) == (42, 87, 21405)
     c = held["counters"]
     assert (c["vis_near"] + c["vis_far"], c["move_checks"], c["uses"]) == (29188816, 32973159, 233055)
-    print("Verified early receive and the five-minute hold at 5,500.")
+    print("Verified early receive, the 5,500-player hold and four repeats.")
 
 
 def check_census(program):
