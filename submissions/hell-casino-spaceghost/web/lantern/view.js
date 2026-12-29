@@ -92,7 +92,7 @@ export async function openLantern(lost, place = "lantern", signal) {
         if (inWorker) return await offscreen(canvas, gpu, lost, place, signal);
         const { landing } = await import("./paint.js");
         signal?.throwIfAborted();
-        const view = await landing(canvas, gpu, lost);
+        const view = await landing(canvas, gpu, lost, { signal });
         async function select(key) {
           await view.select(key, initialPose(key));
           stats(canvas, view.stats());

@@ -32,7 +32,7 @@ async function openBackend(canvas, gpu, lost) {
   }
 }
 
-export async function landing(canvas, gpu, lost, { capture = false } = {}) {
+export async function landing(canvas, gpu, lost, { capture = false, signal } = {}) {
   let software = false;
   if (gpu) {
     const adapter = await navigator.gpu?.requestAdapter();
@@ -256,7 +256,7 @@ export async function landing(canvas, gpu, lost, { capture = false } = {}) {
           if (initial.error) throw initial.error;
           return makeMesh(name, initial.bytes);
         }, () => { dirty = true; }, software);
-        await deck.prime(pose[0], pose[1]);
+        await deck.prime(pose[0], pose[1], signal);
         // Missing scenery affects just this tile. The next occupied tile
         // can initialize on the same device without a page reload.
         if (deck.ready()) await prime(pose);

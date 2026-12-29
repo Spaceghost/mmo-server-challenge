@@ -111,10 +111,20 @@ export function promenade(scene, makeMesh, invalidate, software) {
     mesh.dispose();
   }
   return {
-    async prime(x, y) {
+    async prime(x, y, signal) {
+      signal?.throwIfAborted();
       wanted = neighborhood(x, y, reach);
       if (!wanted.length) throw Error("Outside deck");
-      await load(wanted[0]);
+      // On the main thread there is no renderer worker to terminate
+      // when the WAD fails. Release the pending tile immediately.
+      const abort = () => keepPending([]);
+      signal?.addEventListener("abort", abort);
+      try {
+        await load(wanted[0]);
+        signal?.throwIfAborted();
+      } finally {
+        signal?.removeEventListener("abort", abort);
+      }
     },
     update(x, y, yaw = 0) {
       if (disposed) return;

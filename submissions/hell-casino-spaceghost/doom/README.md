@@ -38,7 +38,7 @@ On hardware the [deck loader](../web/lantern/sight.js) traces 577 rays along ope
 
 The [streamer](../web/lantern/stream.js) keeps nearby tiles decoded for the return trip. It can also hold up to 300,000 recently hidden splats when there’s room within a total of 1,200,000. A file that finishes decoding mid-turn can use that space without appearing behind the player. On a jump the streamer cancels downloads outside the new view. It reserves the first slot for the floor underfoot even if every old tile is still visible down the corridor. Requests for the new view reserve their full counts and take priority over the cache. Software adapters use a smaller radius and fetch the nearest tiles first.
 
-The [jump check](../checks/jump.mjs) holds the old server responses open and jumps to the north stair. It checks that the browser closes the old requests, lights the stair and can fetch the floor again on the way back. Run `node checks/jump.mjs` for one software slot. On a Vulkan host with Chromium, run `CASINO_VULKAN=1 node checks/jump.mjs webgl2` and repeat with `webgpu` for four slots.
+The [jump check](../checks/jump.mjs) holds the old server responses open and jumps to the north stair. It checks that the browser closes the old requests, lights the stair and can fetch the floor again on the way back. A second page disables the worker and stalls the initial tile. Aborting boarding must close that request, return `AbortError` and start no further downloads. Run `node checks/jump.mjs` for one software slot. On a Vulkan host with Chromium, run `CASINO_VULKAN=1 node checks/jump.mjs webgl2` and repeat with `webgpu` for four slots.
 
 <details>
 <summary>How much of the view arrives first</summary>

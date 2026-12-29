@@ -13,7 +13,7 @@ const origin = new URL("../web/lantern/", import.meta.url);
 const pending = [];
 const cancelled = [];
 const arrivals = [];
-let holding = true;
+let holding = true, stallFloor = false, stalled = 0, released = 0;
 const server = http.createServer(async (req, res) => {
   if (req.url === "/") {
     res.setHeader("Content-Type", "text/html");
@@ -22,6 +22,11 @@ const server = http.createServer(async (req, res) => {
   if (!/^\/([\w-]+\.js|deck\/-?\d+_-?\d+\.spz)$/.test(req.url))
     return res.writeHead(404).end();
   const file = req.url.slice(1), js = file.endsWith(".js");
+  if (stallFloor && file === "deck/0_0.spz") {
+    ++stalled;
+    res.on("close", () => ++released);
+    return;
+  }
   if (!js && holding && file !== "deck/0_0.spz") {
     pending.push(file);
     res.on("close", () => cancelled.push(file));
@@ -101,6 +106,34 @@ try {
   assert.equal(arrivals.filter(t => t === "deck/0_0.spz").length, 2);
   assert.deepEqual(errors, []);
   await page.evaluate(() => glass.dispose());
+  await page.close();
+
+  // Some browsers run the painter on the page. Abort its first tile
+  // while the HTTP response is still open, as on a failed WAD load.
+  const direct = await browser.newPage({ viewport: { width:800, height:500 } });
+  await direct.addInitScript(() => {
+    Object.defineProperty(HTMLCanvasElement.prototype, "transferControlToOffscreen", {value:undefined});
+  });
+  await direct.goto("http://127.0.0.1:" + server.address().port);
+  stallFloor = true;
+  await direct.evaluate(async () => {
+    const { openLantern } = await import("/view.js");
+    const controller = window.attempt = new AbortController();
+    openLantern(() => {}, "promenade", controller.signal).then(deck => {
+      deck.dispose();
+      window.outcome = "opened";
+    }, error => { window.outcome = error.name; });
+  });
+  for (let i = 0; !stalled && i < 600; ++i) await direct.waitForTimeout(50);
+  assert.equal(stalled, 1);
+  await direct.evaluate(() => attempt.abort());
+  for (let i = 0; !released && i < 120; ++i) await direct.waitForTimeout(50);
+  assert.equal(released, 1, "Cancelling the direct renderer should release its first tile");
+  await direct.waitForFunction(() => window.outcome, null, { timeout: 6000 });
+  assert.equal(await direct.evaluate(() => window.outcome), "AbortError");
+  stallFloor = false;
+  assert.equal(stalled, 1, "Aborted boarding should not retry another backend");
+  await direct.close();
 } finally {
   server.close();
   server.closeAllConnections();
