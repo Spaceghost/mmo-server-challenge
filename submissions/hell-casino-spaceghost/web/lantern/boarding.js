@@ -15,16 +15,19 @@ export function splatRatio(width, height) {
 let opening;
 export function startDeck() {
   if (!useGlass || opening) return;
-  const slot = opening = {};
+  const slot = opening = { controller: new AbortController() };
+  const { signal } = slot.controller;
   slot.ready = import("./view.js")
-    .then(({ openLantern }) => openLantern(() => slot.lost?.(), "promenade"))
+    .then(({ openLantern }) => openLantern(() => slot.lost?.(), "promenade", signal))
     .then(view => {
       // A device can disappear between the first draw and the first
       // server update. A failed adapter during selection can still retry.
       slot.lost = () => { slot.failed = true; };
       return view;
     })
-    .catch(error => console.warn("Using the native deck", error.message));
+    .catch(error => {
+      if (!signal.aborted) console.warn("Using the native deck", error.message);
+    });
 }
 
 export async function takeDeck(lost) {
@@ -41,5 +44,7 @@ export async function takeDeck(lost) {
 }
 
 export async function cancelDeck() {
+  // A failed map load must release the worker even if its first tile stalls.
+  opening?.controller.abort();
   (await takeDeck(null))?.dispose();
 }

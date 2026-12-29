@@ -15,7 +15,7 @@ function stats(canvas, { splats, degree, ready }) {
   if (canvas.dataset.ready !== String(ready)) canvas.dataset.ready = String(ready);
 }
 
-async function offscreen(canvas, gpu, lost, place) {
+async function offscreen(canvas, gpu, lost, place, signal) {
   const output = canvas.transferControlToOffscreen();
   const worker = new Worker(new URL("./worker.js", import.meta.url), { type: "module" });
   let resolveSelection, rejectSelection, busy = false, latest;
@@ -64,34 +64,43 @@ async function offscreen(canvas, gpu, lost, place) {
       resolveSelection = rejectSelection = null;
     } else fatal(Error(data.error || "Graphics context lost"));
   };
+  const abort = () => rejectSelection?.(signal.reason);
+  signal?.addEventListener("abort", abort);
   try {
     const backend = await select(place, true);
     return { canvas, backend, draw, select, dispose };
   } catch (error) {
     dispose();
     throw error;
+  } finally {
+    signal?.removeEventListener("abort", abort);
   }
 }
 
-export async function openLantern(lost, place = "lantern") {
+export async function openLantern(lost, place = "lantern", signal) {
+  signal?.throwIfAborted();
   const threaded = !!HTMLCanvasElement.prototype.transferControlToOffscreen && typeof Worker !== "undefined";
   const nativeGPU = !!(navigator.gpu && (await navigator.gpu.requestAdapter().catch(() => null)));
   let failure;
   for (const inWorker of threaded ? [true, false] : [false]) {
     for (const gpu of nativeGPU ? [true, false] : [false]) {
+      signal?.throwIfAborted();
       const canvas = document.createElement("canvas");
       canvas.setAttribute("aria-hidden", "true");
       canvas.className = place === "promenade" ? "deck-glass" : "lantern-glass";
       try {
-        if (inWorker) return await offscreen(canvas, gpu, lost, place);
+        if (inWorker) return await offscreen(canvas, gpu, lost, place, signal);
         const { landing } = await import("./paint.js");
+        signal?.throwIfAborted();
         const view = await landing(canvas, gpu, lost);
         async function select(key) {
           await view.select(key, initialPose(key));
           stats(canvas, view.stats());
         }
         try {
+          signal?.throwIfAborted();
           await select(place);
+          signal?.throwIfAborted();
         } catch (error) {
           view.dispose();
           throw error;

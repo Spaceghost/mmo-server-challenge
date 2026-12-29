@@ -14,18 +14,22 @@ try {
   // Delay the map until the deck worker requests its first tile. Nothing
   // should start before New Game, and a failed map must release the worker.
   const interrupted = await browser.newPage({ reducedMotion: "reduce" });
-  let workers = 0;
+  let workers = 0, started = 0;
   interrupted.on("worker", w => {
     if (w.url().endsWith("/lantern/worker.js")) {
+      ++started;
       ++workers;
       w.on("close", () => --workers);
     }
   });
   await interrupted.goto(url.href);
   await interrupted.locator("#boardPacket").waitFor();
-  assert.equal(workers, 0);
+  assert.equal(started, 0);
   let release;
   await interrupted.route("**/maps/hellcasino.wad", r => release(r));
+  // Hold the download until the page closes. Cancellation cannot depend
+  // on the first mesh, or fail over to another backend on a failed map.
+  await interrupted.context().route("**/deck/0_0.spz", () => {});
   const tile = interrupted.context().waitForEvent("request", {
     predicate: r => r.url().endsWith("/deck/0_0.spz"), timeout: 60000,
   });
@@ -39,8 +43,9 @@ try {
   assert.equal(workers, 1);
   await request.fulfill({ status: 503, body: "" });
   await interrupted.getByText("The gangway could not open.", { exact: false }).waitFor();
-  for (let i = 0; workers && i < 600; ++i) await interrupted.waitForTimeout(100);
+  for (let i = 0; workers && i < 100; ++i) await interrupted.waitForTimeout(100);
   assert.equal(workers, 0, "The failed boarding left a deck renderer running");
+  assert.equal(started, 1, "Cancelled boarding tried another backend");
   await interrupted.close();
 
   const page = await browser.newPage({ viewport: { width: 800, height: 500 } });
