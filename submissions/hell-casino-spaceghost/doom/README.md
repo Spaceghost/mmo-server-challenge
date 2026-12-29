@@ -412,7 +412,12 @@ The skull cursor, red lettering and switch sounds come from Freedoom Phase 2 v0.
 
 ### Recording the browser tour
 
-The [H.264](../web/art/menu/riverboat-demo.mp4) and [VP9](../web/art/menu/riverboat-demo.webm) versions each use about 48 MB for the full tour. Both encoders make two passes at a target of 8 Mbit/s. Sampling every sixth output frame against the master with the same frame rate and Lanczos scaling gave a mean SSIM of 0.998 for both versions (240 frames each, FFmpeg `libvmaf` with `float_ssim`).
+Both menu films use the new glove, painted costume poses and moving reflections from the gallery. Both encoders make two passes at a target of 8 Mbit/s. The master decoded to 2,880 frames and each menu film to 1,440, with no dropped or duplicated frames. The comparison below uses every sixth menu frame and its matching frame in the master after resizing, 240 pairs per codec.
+
+| Menu film | Bytes | Mean SSIM | Lowest SSIM | Mean VMAF | Lowest VMAF |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| [H.264](../web/art/menu/riverboat-demo.mp4) | 47,988,477 | 0.99800 | 0.99652 | 99.98 | 95.84 |
+| [VP9](../web/art/menu/riverboat-demo.webm) | 48,009,562 | 0.99809 | 0.99420 | 99.98 | 95.79 |
 
 Serve `web/` at the root of a local origin. From the submission directory, use Node with Playwright Core and a WebGPU-capable Chromium. `PLAYWRIGHT_MODULE` and `CHROME_BIN` can specify installations outside the project. On Linux, set `CASINO_VULKAN=1` with a working Vulkan driver to use the [same ANGLE settings](../checks/graphics.mjs) as the hardware WebGPU checks. The camera track samples the original engine clock at 60 frames per second. The [two scripted duels](lantern/duel.c) send footwork, aim and fire through the [20 Hz combat simulation](../arena.h). Each seat’s 48-byte snapshot supplies the other player’s facing direction. The recorder interpolates positions between ticks and draws the poses, shots and lighting through the same [ring painter](../web/arena/paint.js) as a live match. The recorder checks both scenery layers before emitting each frame. A 60 fps take has 2,880 frames at 3,840 × 2,400. Pass `-` to stream the PNGs to FFmpeg. The recorder waits for the encoder to drain its input, and sends progress to standard error. The menu serves silent 1,920 × 1,200 copies at 30 fps.
 
@@ -449,6 +454,17 @@ ffmpeg -y -i "$master" -vf scale=1920:1200:flags=lanczos \
 ```
 
 To reproduce all eighteen [gallery](../web/compare.html) views as numbered PNGs, set `GALLERY=1` and pass an empty output directory in place of `-`. This samples one exact frame in each shot at 60 fps regardless of the `FPS` setting. Omit `GALLERY` to save every frame. In either mode, set `PICK=0,1,2` to record only the saloon, the tip and the stained glass. The [shot list](lantern/record.mjs) starts at zero. To record in smaller batches, use `0,1,2`, `3,4,5`, `6,7,8,9,10`, `11,12`, `13,14` and `15,16,17` for six separate masters, then join them in order with FFmpeg’s concat demuxer and `-c:v copy`.
+
+To measure fidelity after encoding, use an FFmpeg build with `libvmaf`. The JSON reports give the minimum and mean under `pooled_metrics`. Keep both inputs on the same time base so the WebM time stamps line up with the master.
+
+```bash
+for ext in mp4 webm; do
+  sample="select='not(mod(n,6))',settb=AVTB,setpts=PTS-STARTPTS"
+  ffmpeg -nostdin -xerror -i "$out/riverboat-demo.$ext" -i "$master" -filter_complex \
+    "[1:v]$filter,$sample[ref];[0:v]$sample[film];[film][ref]libvmaf=log_fmt=json:log_path=build/score-$ext.json:feature=name=float_ssim|name=psnr" \
+    -an -f null /dev/null
+done
+```
 
 ### Native demo loop
 
