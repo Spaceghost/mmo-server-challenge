@@ -406,7 +406,10 @@ function view(capture) {
     const width = Math.min(software ? 960 : 4096, Math.max(640,Math.ceil(target/16)*16));
     // A recorded frame is consumed synchronously. The next read may
     // happen after presentation and must not see an empty swap buffer.
-    if (!capture && !moved && canvas.width === width && (!running || now < nextWave)) return;
+    // A moving needle invalidates the reflected view without resetting
+    // the still-camera supersampling timer or the lamp maps.
+    if (!capture && !moved && canvas.width === width && (!running || now < nextWave) &&
+        !(floor && floor.mirrorChanged(camera.image))) return;
     nextWave = now + 1000/30;
     if (i < last.length) {
       last.set(words);

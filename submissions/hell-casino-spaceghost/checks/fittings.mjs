@@ -224,7 +224,8 @@ try {
     ["boat", 16, 1808, 3104, 0, 90, 0],
   ];
   async function approach(row) {
-    await page.evaluate(([kind, bit, x, y, h, face, d]) => {
+    await page.evaluate(async ([kind, bit, x, y, h, face, d]) => {
+      const { standFrame } = await import("/lantern/stand-frame.js");
       const yaw = (face * Math.PI) / 180;
       const canvas = document.querySelector("canvas");
       const s = { kind, x, y, h, face };
@@ -243,6 +244,9 @@ try {
         if (window.lost) throw Error("Lost device");
         const drawn = view.draw(...pose, t, undefined, add ? [s] : undefined);
         const state = view.stats();
+        const mirror = standFrame(canvas, kind);
+        if (!add && mirror) throw Error("Stale floor model " + kind);
+        if (add && kind !== "boat" && !mirror) return false;
         return drawn && state.ready && (!add ? !state.stands : !!(state.stands & bit));
       };
       window.still = async () => {
@@ -261,9 +265,20 @@ try {
           ctx.drawImage(canvas, 0, 0, 960, 600);
           return ctx.getImageData(0, 0, 960, 600).data;
         };
-        const idle = await frame(null),
-          running = await frame(1.75),
-          again = await frame(null);
+        const idle = await frame(null);
+        const first = standFrame(canvas, kind);
+        const running = await frame(1.75);
+        const next = standFrame(canvas, kind);
+        const again = await frame(null);
+        if (kind !== "boat") {
+          const last = standFrame(canvas, kind);
+          if (first.vertices !== next.vertices || next.vertices !== last.vertices ||
+              first.vertices.length % 24 || first.vertices.length < 30000*24)
+            throw Error("Incomplete or repeated reflection buffer for " + kind);
+          if (!first.pose.some((v, i) => v !== next.pose[i]) ||
+              first.pose.some((v, i) => v !== last.pose[i]))
+            throw Error("Mirror and motion diverged for " + kind);
+        }
         let moving = 0,
           rest = 0;
         for (let i = 0; i < idle.length; i += 4) {

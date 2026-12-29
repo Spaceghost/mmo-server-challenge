@@ -11,6 +11,7 @@ import {
 import { pavilions } from "./pavilions.js";
 import { tide, floatHull, modelBoat, modelScale } from "./mooring.js";
 import { bandstand } from "./bandstand.js";
+import { receiveStand } from "./stand-frame.js";
 import { clipDoor } from "./clip.js";
 
 // The deck and all four parlor games share the same renderer settings.
@@ -90,7 +91,9 @@ export function ellipses(renderer, onDirty) {
   });
 }
 
-export async function landing(canvas, gpu, lost, { capture = false, signal } = {}) {
+export async function landing(canvas, gpu, lost, {
+  capture = false, signal, reflect = frame => receiveStand(canvas,frame),
+} = {}) {
   const device = await openBackend(canvas, gpu, lost);
   const { renderer, software } = device;
   const scene = new Scene();
@@ -308,7 +311,7 @@ export async function landing(canvas, gpu, lost, { capture = false, signal } = {
         releaseWalls = partition(scene);
         // Consume this request once, even on failure. A later visit
         // must be able to request the tile again.
-        revue = bandstand(scene, makeMesh, () => { dirty = true; }, capture, software);
+        revue = bandstand(scene, makeMesh, () => { dirty = true; }, capture, software, reflect);
         deck = promenade(scene, name => {
           const initial = first;
           first = null;

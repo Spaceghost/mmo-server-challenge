@@ -55,10 +55,10 @@ try {
     async function tour() {
       const anchor = document.createElement("canvas"), plate = waterline({capture:true});
       document.body.append(anchor);
-      async function take(x, yaw, layer = 3, gleam) {
+      async function take(x, yaw, layer = 3, gleam, image) {
         facets[4] = layer;
         for (let i=0;i<250;++i) {
-          plate.draw(anchor,mask,yaw,640,{facets,finishes:1<<(layer-1),camera:{x,y:0,h:48,gleam},sky:false});
+          plate.draw(anchor,mask,yaw,640,{facets,finishes:1<<(layer-1),camera:{x,y:0,h:48,gleam,image},sky:false});
           if (plate.ready()) {
             const gl = anchor.previousElementSibling.getContext("webgl2");
             const pixels = new Uint8Array(640*200*4);
@@ -124,8 +124,46 @@ try {
       if (before.some((v,i) => v !== blocked[i] || v !== gone[i])) throw Error("Stray reflections");
       let reflections = 0;
       for (let i=1; i<before.length; i+=4) if (withCart[i]-before[i] >= 8) ++reflections;
+      // Hold everything fixed except the 4th-order red coefficient.
+      // One 8 x 2 x 2 Gaussian sits 64 units above the floor. A quarter
+      // turn around Z must swap its long and short axes in the mirror.
+      async function probe(x, spin, band) {
+        const vertices = new Int32Array(24);
+        const bytes = new Uint8Array(vertices.buffer);
+        vertices[1] = 64*1024;
+        vertices[3] = (3<<30) | (spin ? 511 : 0);
+        bytes.set([127,105,105,255,130,128,128,0],16);
+        bytes.fill(128,24);
+        bytes[24+19*3] = band;
+        const pose = new Float32Array(40);
+        pose.set([0,0,-280,1,0,0,0,1]);
+        return take(x,0,3,undefined,{vertices,pose});
+      }
+      const mirror = [];
+      for (const [x,spin] of [[0,false],[64,true]]) {
+        const dark = await probe(x,spin,128);
+        const bright = await probe(x,spin,255);
+        let ox=0,oy=0,xx=0,yy=0,mass=0, peak=0;
+        for (let i=0;i<bright.length;++i) {
+          const gain = bright[i]-dark[i];
+          if (!gain) continue;
+          if (gain<0 || i%4) throw Error("A red harmonic affected another channel");
+          const a=(i/4)%640+.5, b=Math.floor(i/2560)+.5;
+          mass+=gain;
+          ox+=gain*a;
+          oy+=gain*b;
+          xx+=gain*a*a;
+          yy+=gain*b*b;
+          peak=Math.max(peak,gain);
+        }
+        ox/=mass;
+        oy/=mass;
+        mirror.push({x:ox,y:oy,xx:xx/mass-ox*ox,yy:yy/mass-oy*oy,mass,peak});
+      }
+      const bare = await take(64,0);
+      if (bare.some((v,i)=>v!==right[i])) throw Error("Departed stand still visible");
       plate.hide();
-      return {start,right,carpet,draws,reflections,posts};
+      return {start,right,carpet,draws,reflections,posts,mirror};
     }
     const lit = await tour(), plain = await tour();
     if (lit.carpet.some((v,i) => v !== plain.carpet[i])) throw Error("Gloss on carpet");
@@ -146,11 +184,19 @@ try {
     }
     return {first:focus(lit.start,plain.start), second:focus(lit.right,plain.right),
       moved:lit.draws, unlit:plain.draws, reflections:[lit.reflections,plain.reflections],
-      posts:[...lit.posts,...plain.posts]};
+      posts:[...lit.posts,...plain.posts],mirror:[lit.mirror,plain.mirror]};
   });
   console.log(JSON.stringify(result));
   assert.deepEqual(errors,[]);
   assert.equal(visits,2);
+  for (const pair of result.mirror) {
+    for (const [j,spot] of pair.entries()) {
+      assert(spot.peak>5 && spot.mass>500);
+      assert(Math.abs(spot.x-(320-320*64*j/280))<4);
+      assert(Math.abs(spot.y-(200-320*112/280))<5);
+      assert(j ? spot.yy>2*spot.xx : spot.xx>2*spot.yy);
+    }
+  }
   assert.equal(warnings.length,1);
   assert.equal(result.moved,1);
   assert.equal(result.unlit,0);

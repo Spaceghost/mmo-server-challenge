@@ -117,7 +117,7 @@ function choreography({ kind, x, y, h, face }, [body, ...moving]) {
   };
 }
 
-export function bandstand(scene, create, invalidate, capture, software) {
+export function bandstand(scene, create, invalidate, capture, software, reflect) {
   const live = new Map();
   let mask = 0,
     count = 0;
@@ -132,18 +132,20 @@ export function bandstand(scene, create, invalidate, capture, software) {
   function remove(kind, entry) {
     live.delete(kind);
     release(entry);
+    if (entry.frame) reflect({ kind });
     invalidate();
   }
   async function load(part, entry) {
     const { kind } = part,
       { controller, parts } = entry;
     const { signal } = controller;
+    let wad;
     try {
       if (kind === "boat") parts.push(create("belle"));
       else {
         const data = await get("revue/" + kind + "-stand.wad", signal);
         if (signal.aborted) return;
-        const wad = new WadParser(data);
+        wad = new WadParser(data);
         for (const key of ["BODY", ...fittings[kind]])
           parts.push(create(key, lumpBytes(wad, key)));
       }
@@ -152,6 +154,23 @@ export function bandstand(scene, create, invalidate, capture, software) {
       checkLighting(parts);
       entry.pose = choreography(part, parts);
       invalidate();
+      if (wad && reflect && typeof DecompressionStream === "function") {
+        // Finish the main model first. Keep a missing reflection local
+        // to this visit, just like a missing lamp or fabric on the deck.
+        try {
+          entry.pose(0);
+          const heights = parts.map(p => 64*(p.position.y-parts[0].position.y));
+          const { mirrorCloud, transforms } = await import("./mirror-cloud.js");
+          if (signal.aborted) return;
+          const vertices = await mirrorCloud(wad, fittings[kind], heights);
+          if (signal.aborted) return;
+          entry.frame = transforms;
+          entry.vertices = vertices;
+          invalidate();
+        } catch (e) {
+          if (!signal.aborted) console.warn("Keeping a matte stand", e.message);
+        }
+      }
     } catch (error) {
       if (signal.aborted) return;
       release(entry);
@@ -186,11 +205,19 @@ export function bandstand(scene, create, invalidate, capture, software) {
   }
   function presented() {
     mask = count = 0;
-    for (const [kind, { parts }] of live)
-      if (parts[0]?.parent) {
-        mask |= stand[kind];
-        for (const mesh of parts) count += mesh.numSplats;
+    for (const [kind, entry] of live) {
+      const { parts } = entry;
+      if (!parts[0]?.parent) continue;
+      mask |= stand[kind];
+      for (const mesh of parts) count += mesh.numSplats;
+      if (entry.frame && entry.at !== entry.shown) {
+        // Reflect the pose the player sees, even if the worker missed
+        // a beat. Transfer the cloud only on the first such frame.
+        reflect({ kind, pose: entry.frame(parts), vertices: entry.vertices });
+        entry.shown = entry.at;
+        entry.vertices = null;
       }
+    }
   }
   return {
     arrange,

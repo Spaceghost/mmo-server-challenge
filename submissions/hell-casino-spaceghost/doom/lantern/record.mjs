@@ -23,8 +23,8 @@ if (!Number.isInteger(frames) || frames <= 0 || !Number.isInteger(width) ||
 // walkable MAP01 floor and the lens level with a standing passenger.
 const revueShots = [
   ["promenade", 3, [-1876, 868, -1.27], [-1930, 978, -1.87], null, "music"],
-  ["promenade", 3, [1682, 886, 1.91], [1730, 799, 1.26], "build", "lights"],
-  ["promenade", 3, [-60, -2353, 2.70], [25, -2381, 3.39], null, "engine"],
+  ["promenade", 3, [1568, 883, 1.765], [1730, 799, 1.26], "build", "lights"],
+  ["promenade", 3, [97, -2256, 3.55], [-21, -2374, 2.94], null, "engine"],
   ["promenade", 2.5, [-114, 2838, .25], [53, 2958, -.17], "build", "river"],
   ["promenade", 2.5, [68, 3065, -.45], [-24, 3098, .24], null, "river"],
   ["promenade", 4, [1664, 3036, 1.40], [1900, 3168, 1.59], "build", "boat"],
@@ -199,11 +199,12 @@ try {
         const bouts = duels.map(playback);
         // Ask the live scenery for the models and their occlusion shapes.
         // The final stop is a completed playbill, so the Belle is afloat.
-        let scenery, subject, stand, spot;
+        let scenery, subject, stand, standFrame, spot;
         if (revue) {
           const { revueActs } = await import("/revue-acts.js");
           const { revueScenery } = await import("/revue-world.js");
           ({ stand } = await import("/lantern/bandstand.js"));
+          ({ standFrame } = await import("/lantern/stand-frame.js"));
           const pins = revueActs(deck).map(act => ({ act, where: act.place }));
           scenery = revueScenery(deck, { pins, shipAfloat: () => true }, p => {
             const dx = p.x - spot.x, dy = p.y - spot.y;
@@ -224,7 +225,8 @@ try {
           pose.push(0, undefined, seconds, undefined, models);
         }
         function ready(state) {
-          return state.complete && (!scenery || (state.stands & stand[subject]));
+          return state.complete && (!scenery || ((state.stands & stand[subject]) &&
+            (subject === "boat" || standFrame(canvas,subject))));
         }
         let room, arena, mode, key, clock, bout;
         function camera([x, y, yaw]) {
@@ -321,6 +323,7 @@ try {
           // simulation still and draw both layers in the same event turn.
           for (let i=0; ; ++i) {
             view.draw(...pose);
+            if (scenery && subject !== "boat") surfaceView.camera.image = standFrame(canvas,subject);
             if (layered) surfaces.draw(canvas,spans,yaw,width,surfaceView);
             if (ready(view.stats()) && (!layered || surfaces.ready()) && glassDrawn()) break;
             if (i >= 240) {

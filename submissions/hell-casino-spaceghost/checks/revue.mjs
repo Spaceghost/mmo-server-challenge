@@ -66,11 +66,17 @@ async function board(ctx, name) {
 }
 async function standReady(p, flag) {
   await p.waitForFunction(
-    (bit) => {
+    async (bit) => {
       const canvas = document.querySelector(".deck-glass:not([hidden])");
-      return (
-        canvas?.dataset.ready === "true" && Number(canvas.dataset.stands) & bit
-      );
+      if (canvas?.dataset.ready !== "true" || !(Number(canvas.dataset.stands) & bit))
+        return false;
+      if (bit === 16) return true;
+      // Read the frame from the page, even when a worker owns the
+      // canvas. This catches detached buffers or lost pose messages.
+      const { standFrame } = await import("/lantern/stand-frame.js");
+      const kind = { 1: "music", 2: "lights", 4: "engine", 8: "river" }[bit];
+      const frame = standFrame(canvas, kind);
+      return !!frame && frame.pose.length === 40 && frame.vertices.length >= 30000 * 24;
     },
     flag,
     { timeout: 45000 },

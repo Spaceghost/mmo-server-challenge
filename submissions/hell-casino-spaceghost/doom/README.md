@@ -554,6 +554,12 @@ The original salon illustration depicts an 1878 Creole vampire hostess in black-
 
 [The builder](lantern/bandstand.py) packs 197,030 Gaussians into nine SPZ lumps with 16 fractional bits and fourth-order lighting. Each instrument has its own WAD. The four together take 2,586,018 bytes. [The renderer](../web/lantern/bandstand.js) places them at their WAD coordinates as they come into view. The pointer and Doom’s foreground mask use the same projected outlines. [The fittings check](../checks/fittings.mjs) walks around the models, checks motion against a still frame and interrupts downloads.
 
+Walk toward the heron on the blue tile. Its gold reeds appear under the pedestal, then slip toward you as you back away. The [floor renderer](../web/lantern/silver.js) projects the actual ellipsoids from a virtual eye below the boards, including their rotated axes, opacity and all 24 RGB harmonics. Tile, brushed iron and wood each have a different gloss. The carpet stays dry.
+
+The [worker](../web/lantern/mirror-cloud.js) unpacks the same WAD it just drew and sends one buffer per visit. Later frames send only the poses of the fixed and moving parts. The renderer can reuse the reflection while turning in place, and releases the buffer on departure. If the extra pass is unavailable the instrument still plays.
+
+[Check the optics](../checks/varnish.mjs) by changing only one fourth-order red coefficient, shifting the eye and turning an elongated Gaussian through a quarter turn. The check measures the centre and spread of the reflected light both with and without the room lighting.
+
 Hail the [Belle from the starboard rail](proof/sighting.webp). The packet from the moon deck drifts broadside beyond MAP01’s gunwale. The hull and its reflection follow the same crossing. Classic keeps the painted instruments and packet shown below. The paintings also cover a missing model.
 
 | Answer the Orpheum pianist | Hail the packet at the moonlight rail |

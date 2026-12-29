@@ -5,6 +5,7 @@
 import { wallCharts } from "./charts.js";
 import { pavilionShader } from "./pavilions.js";
 import { floorLights, gloss } from "./varnish.js";
+import { silver, reflected } from "./silver.js";
 import { gallery } from "./gallery.js";
 import { weight } from "./ellipse.js";
 import { bay, left, right, bottom, aisles } from "./tiles.js";
@@ -164,6 +165,7 @@ vec3 lighting(vec3 world, int axis, bool overhead) {
 }
 
 ${gloss}
+${reflected}
 ${gallery}
 ${pavilionShader}
 
@@ -215,7 +217,10 @@ void main() {
   // Keep a little native paint behind the gilt and the skylights.
   float alpha = axis < 2 ? .76 : (face.y == 3u ? .87 : .92);
   if (quay.x > 0. && (axis < 2 || lift)) alpha = .984;
-  if (face.y == 2u) fabric = coat(fabric,world.xy,dx,dy,layer);
+  if (face.y == 2u) {
+    fabric = coat(fabric,world.xy,dx,dy,layer);
+    fabric = lacquer(fabric,world,dx,dy,layer);
+  }
   color = vec4(fabric*alpha,alpha);
 }`;
 
@@ -349,6 +354,7 @@ export async function surfaceGlass(gl, link, bitmap, software) {
   gl.uniform1i(gl.getUniformLocation(light, "field"),2);
   const point = gl.getUniformLocation(light,"eye");
   const floor = link(gl, material);
+  const mirror = silver(gl,link,floor,software);
   gl.uniform1i(gl.getUniformLocation(floor,"openings"),1);
   gl.uniform1i(gl.getUniformLocation(floor,"finishes"),3);
   gl.uniform1i(gl.getUniformLocation(floor,"glass"),8);
@@ -412,7 +418,7 @@ export async function surfaceGlass(gl, link, bitmap, software) {
     return false;
   }
   let x0, y0, h0, lastRegion, lastGleam;
-  function draw({x,y,h, landing: aboard, hall, gleam, horizon = 0}, yaw, layers, facets) {
+  function draw({x,y,h, landing: aboard, hall, gleam, image, horizon = 0}, yaw, layers, facets) {
     if (aboard) h -= 40;
     if (facets && changed(facets,gleam)) {
       gl.activeTexture(gl.TEXTURE5);
@@ -438,9 +444,11 @@ export async function surfaceGlass(gl, link, bitmap, software) {
       gl.bindFramebuffer(gl.FRAMEBUFFER,null);
       x0=x; y0=y; h0=h;
     }
+    mirror.draw(x,y,h,image);
     const { width: w, height: v } = gl.canvas;
     gl.viewport(0,0,w,v);
     gl.useProgram(floor);
+    mirror.bind();
     gl.uniform1i(landing,aboard ? 1 : 0);
     const walls = local.get(hall)?.walls || deckWalls;
     gl.activeTexture(gl.TEXTURE6);
@@ -456,5 +464,5 @@ export async function surfaceGlass(gl, link, bitmap, software) {
     gl.uniform2f(resolution,w,v);
     gl.drawArrays(gl.TRIANGLES,0,3);
   }
-  return { prepare, changed, draw, revisit, ready: sheen.ready };
+  return { prepare, changed, draw, revisit, ready: sheen.ready, mirrorChanged: mirror.changed };
 }

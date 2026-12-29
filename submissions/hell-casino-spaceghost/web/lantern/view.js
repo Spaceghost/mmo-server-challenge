@@ -1,4 +1,5 @@
 import { splatRatio } from "./boarding.js";
+import { receiveStand } from "./stand-frame.js";
 
 // Compile shaders and sort splats off the socket and input thread when available.
 function initialPose(place) {
@@ -96,7 +97,8 @@ async function offscreen(canvas, gpu, lost, place, signal) {
   }
   worker.onerror = (e) => fatal(Error(e.message || "Renderer worker failed"));
   worker.onmessage = ({ data }) => {
-    if (data.backend) {
+    if (data.frame) receiveStand(canvas, data.frame);
+    else if (data.backend) {
       screen.receive(data.stats, initial);
       resolveSelection(data.backend);
       resolveSelection = rejectSelection = null;

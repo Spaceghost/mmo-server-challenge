@@ -17,6 +17,7 @@ import { createCrowd } from "./doom/crowd.js";
 import { coinSound } from "./doom/resources.js";
 import { deck } from "./map.js";
 import { stand } from "./lantern/bandstand.js";
+import { standFrame } from "./lantern/stand-frame.js";
 import { revueScenery } from "./revue-world.js";
 import { separate, tableRoom } from "./lobby.js";
 import { tableRooms, tableSouth, tableDepth, nearestTable, closestChair } from "./table-rooms.js";
@@ -977,6 +978,8 @@ export function createWorld(canvas, interact, revue, arena, [doom, iwad]) {
     }
     const stands = withProps && litDeck && !glass ? Number(deckGlass.canvas.dataset.stands) : 0;
     if (stands & stand.boat) surfaceCamera.crossing = true;
+    const instruments = scenery.instruments(stands);
+    if (instruments?.length) surfaceCamera.image = standFrame(deckGlass.canvas,instruments[0].kind);
     const shore = river?.draw(deckGlass?.canvas ?? lantern?.canvas, mask && new Uint8Array(memory, mask, 640*400),
       yaw, viewWidth * pixelRatio, {
         sky: !!sky || onLanding || tableGlass,
@@ -1024,7 +1027,7 @@ export function createWorld(canvas, interact, revue, arena, [doom, iwad]) {
     const cast = wardrobe?.draw(clothes, lights,
       lightKey, tableGlass ? room : null, yaw, viewWidth * pixelRatio,
       tableGlass ? {x:east,y:northing,h:seated ? 34 : eye,fade:opacity} :
-        litDeck && { ...deckCamera, instruments: scenery.instruments(stands),
+        litDeck && { ...deckCamera, instruments,
           fittings: Number(deckGlass.canvas.dataset.fittings) });
     if (cast) showCast(cast);
     const packetVisible =

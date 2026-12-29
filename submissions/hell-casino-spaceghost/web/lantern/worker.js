@@ -24,7 +24,9 @@ self.onmessage = async ({ data }) => {
         import("./paint.js"), import("./library.js"),
         ...(first ? [import("./stream.js"), import("./bulkheads.js")] : []),
       ]);
-      view = await landing(data.canvas, data.gpu, () => self.postMessage({ lost: true }));
+      view = await landing(data.canvas, data.gpu, () => self.postMessage({ lost: true }), {
+        reflect: frame => self.postMessage({ frame }, frame.vertices ? [frame.vertices.buffer] : []),
+      });
     }
     if (data.place) {
       await view.select(data.place, data.pose, await first);
