@@ -26,13 +26,27 @@ const server = http.createServer(async (req, res) => {
     res.setHeader("Content-Type", "text/html");
     return res.end("<!doctype html><title>Boarding</title><body>");
   }
-  const match = req.url.match(/^\/(\d+)\/lantern\/([\w-]+\.js|deck\/-?\d+_-?\d+\.spz)$/);
+  const match = req.url.match(/^\/(\d+)\/(gzip\.js|lantern\/(?:[\w-]+\.js|renderer\.js\.gz|deck\/-?\d+_-?\d+\.spz))$/);
   if (!match || +match[1] !== samples.length) return res.writeHead(404).end();
-  const file = match[2], js = file.endsWith(".js");
-  if (!js) sample.tiles.push(file);
+  const file = match[2].replace(/^lantern\//, ""), js = file.endsWith(".js");
+  if (file.endsWith(".spz")) sample.tiles.push(file);
+  if (file === "renderer.js" || file === "renderer.js.gz") sample.renderers.push(file);
   const old = sample.version === "before" && scripts.includes(file);
   try {
-    const body = await readFile(old ? resolve(prior, file) : new URL(file, origin));
+    const path = old ? resolve(prior, file) : new URL("../" + match[2], origin);
+    let body = await readFile(path);
+    // Reproduce the original scheduling experiment with the same raw
+    // renderer on both sides. A standalone run uses the shipping loader.
+    if (prior && js && file !== "renderer.js") {
+      body = Buffer.from(body.toString().replaceAll('"./library.js"', '"./renderer.js"'));
+    }
+    if (old && file === "worker.js" && body.includes("painted: true,")) {
+      // 968410e acknowledged a request as "painted" even for a static
+      // camera. Adapt that reply to the current view.js message format.
+      body = Buffer.from(body.toString()
+        .replace("view.draw(...data.pose);", "const rendered = view.draw(...data.pose);")
+        .replace("painted: true,", "rendered,"));
+    }
     setTimeout(() => {
       if (res.destroyed) return;
       res.writeHead(200, {
@@ -82,12 +96,13 @@ try {
   // Alternate order within a browser. The driver may cache compiled shaders.
   for (let i = 0; i < +repeats; ++i) {
     for (const version of i % 2 ? [...versions].reverse() : versions) {
-      sample = { version, tiles: [] };
+      sample = { version, tiles: [], renderers: [] };
       const page = await browser.newPage({ viewport: { width: 960, height: 600 } });
       await page.goto(url, { timeout: 90000 });
       const data = await page.evaluate(measure, { prefix: "/" + samples.length, total });
       assert.equal(data.backend, mode);
       assert.deepEqual(sample.tiles.sort(), files);
+      assert.deepEqual(sample.renderers, [prior ? "renderer.js" : "renderer.js.gz"]);
       console.log(version, JSON.stringify(data));
       samples.push({ version, ...data });
       await page.close();

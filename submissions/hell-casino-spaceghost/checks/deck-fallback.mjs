@@ -26,13 +26,14 @@ try {
   await interrupted.locator("#boardPacket").waitFor();
   assert.equal(started, 0);
   let release;
-  await interrupted.route("**/maps/hellcasino.wad", r => release(r));
+  await interrupted.route("**/maps/hellcasino.wad.gz", r => release(r));
+  await interrupted.route("**/maps/hellcasino.wad", r => r.fulfill({status:503, body:""}));
   // Both downloads should start independently. Hold both open to
   // exercise worker cancellation when the map request fails.
   await interrupted.context().route("**/deck/0_0.spz", () => {});
-  await interrupted.context().route("**/lantern/renderer.js", () => {});
+  await interrupted.context().route("**/lantern/renderer.js.gz", () => {});
   const renderer = interrupted.context().waitForEvent("request", {
-    predicate: r => r.url().endsWith("/lantern/renderer.js"), timeout: 60000,
+    predicate: r => r.url().endsWith("/lantern/renderer.js.gz"), timeout: 60000,
   });
   const tile = interrupted.context().waitForEvent("request", {
     predicate: r => r.url().endsWith("/deck/0_0.spz"), timeout: 60000,

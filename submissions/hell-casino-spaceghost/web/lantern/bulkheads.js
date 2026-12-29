@@ -1,7 +1,7 @@
 // A ray can admit a tile through the nearest doorway even when most of
 // its lights are behind a solid wall. Use MAP01 to write depth once before
 // blending those splats. Doom keeps its own colours and sprite clipping.
-import { Mesh, BufferGeometry, Float32BufferAttribute, MeshBasicMaterial } from "./renderer.js";
+import { Mesh, BufferGeometry, Float32BufferAttribute, MeshBasicMaterial } from "./library.js";
 import { bay, barriers } from "./tiles.js";
 
 export function partition(scene, walls = barriers) {

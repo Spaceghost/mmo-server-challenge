@@ -6,7 +6,9 @@ import { graphicsArgs } from "../../checks/graphics.mjs";
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || "playwright-core");
 const [base, prior, repeats = "2"] = process.argv.slice(2);
 assert(base && Number.isInteger(+repeats) && +repeats > 0);
-const before = prior && await readFile(prior, "utf8");
+// Make the comparison and the depth pass share one instance of Three.
+const before = prior && (await readFile(prior, "utf8"))
+  .replace('"./renderer.js"', '"./library.js"');
 const versions = before ? ["before", "now"] : ["now"];
 
 async function measure() {

@@ -113,6 +113,9 @@ try {
       return covered > 100;
     }, backend, { timeout: 45000 });
     assert(requests.some(u => u.endsWith("/deck/0_0.spz")));
+    // A silent fallback would buy the entire library a second time.
+    assert(requests.some(u => u.endsWith("/lantern/renderer.js.gz")));
+    assert(!requests.some(u => u.endsWith("/lantern/renderer.js")));
     await checkBackingSize(".deck-glass");
     assert(!requests.some(u => /\/deck\/0_-[4-6]\.spz$/.test(u)), "unseen aft deck was loaded on boarding");
     if (pictures) {

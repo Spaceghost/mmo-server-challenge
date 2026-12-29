@@ -153,7 +153,7 @@ try {
   assert.equal(sockets, 0);
   assert(
     !requests.some((path) =>
-      /\/(?:game\.js|engine\.wasm|freedoom-base\.gz|hellcasino\.wad|deployment\.json|[^/]+\.spz)$/.test(
+      /\/(?:game\.js|engine\.wasm|freedoom-base\.gz|hellcasino\.wad(?:\.gz)?|renderer\.js(?:\.gz)?|deployment\.json|[^/]+\.spz)$/.test(
         path,
       ),
     ),
@@ -165,7 +165,8 @@ try {
   await p.locator("#boardPacket").click();
   await opened(p);
   assert(sheets.every(name => count(name) === 1), "Missing or repeated game styles");
-  const engine = ["doom/freedoom-base.gz", "doom/engine.wasm", "maps/hellcasino.wad"];
+  const engine = ["doom/freedoom-base.gz", "doom/engine.wasm", "maps/hellcasino.wad.gz"];
+  assert.equal(count("maps/hellcasino.wad"), 0);
   assert(engine.every(name => count(name) === 1), "Missing or repeated game data");
   assert(await p.evaluate(() => Array.from(document.querySelectorAll("link[rel=stylesheet]"))
     .every(link => !!link.sheet)));
@@ -193,7 +194,8 @@ try {
   )));
   let release;
   const blocked = new Promise(resolve => { release = resolve; });
-  await p.route("**/maps/hellcasino.wad", route => release(route), { times: 1 });
+  await p.route("**/maps/hellcasino.wad.gz", route => release(route), { times: 1 });
+  await p.route("**/maps/hellcasino.wad", route => route.fulfill({status:503, body:""}), {times:1});
   await p.getByRole("button", { name: "New Game" }).click();
   const [map] = await Promise.all([blocked, started]);
   assert.equal(sockets, 1);

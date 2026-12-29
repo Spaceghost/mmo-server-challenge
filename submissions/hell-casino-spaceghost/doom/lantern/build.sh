@@ -19,6 +19,7 @@ JS
 mkdir -p "$web"
 "$tmp/node_modules/.bin/esbuild" "$tmp/renderer.mjs" --bundle --format=esm --minify \
   --supported:template-literal=false --legal-comments=inline --outfile="$web/renderer.js"
+python3 "$here/../pack_web.py"
 cp "$tmp/node_modules/three/LICENSE" "$web/three-LICENSE.txt"
 cp "$tmp/node_modules/gaussian-splat-lite/LICENSE" "$web/splat-LICENSE.txt"
 cp "$tmp/node_modules/gaussian-splat-lite/NOTICE" "$web/splat-NOTICE.txt"

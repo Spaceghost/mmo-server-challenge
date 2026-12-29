@@ -158,6 +158,33 @@ These local Chromium runs selected 4K and used the stock UDP bridge. Frame rate 
 | JFBuild, promenade | WebGL 2 | 48 | 59.4 | 21.1 ms | 995 | 0 | 1 |
 | Doom, Crown Keep | WebGPU | 111 | 60.0 | 19.5 ms | 1,073 | 0 | 1 |
 
+### Downloading the map and the Gaussian renderer
+
+The stock bridge sends files as written. The browser now requests [the map](../web/map.js) and [the Gaussian renderer](../web/lantern/library.js) as gzip files. MAP01 takes 377,885 bytes instead of 1,356,548. The shared Three and Gaussian Splat Lite module takes 1,052,565 bytes instead of 3,281,221. Together those two files cost **69.2% less**. The map and renderer both decompress byte for byte to the original files.
+
+The browser verifies the renderer against the generated SHA-384 digest before importing it. The original files remain available for native play, missing archives and hosts that disallow blob modules. The [archive checks](../checks/archives.mjs) exercise the normal and fallback paths and serve damaged copies of both files.
+
+[Cold imports](../research/scaling/imports.mjs) measured how long Chromium took to import `map.js` and `lantern/paint.js` together, including dependencies and decompression. Two stock bridges served the same scene on loopback. With a fresh browser context and HTTP caching disabled, the test ran each build six times in ABBA order. This measurement excludes the title, engines, tile requests, GPU setup and joining the server.
+
+| Download / added latency | [9825e4c](https://github.com/Spaceghost/mmo-server-challenge/commit/9825e4caf0a967fd615e052a5ad9d280f81216be) median | With gzip | Time saved |
+| --- | ---: | ---: | ---: |
+| 12 Mbit/s / 80 ms | 3,545 ms | 1,520.5 ms | 57% |
+| 100 Mbit/s / 40 ms | 692 ms | 495 ms | 28% |
+
+<details>
+<summary>Rebuild and test the packed downloads</summary>
+
+Building the map or bundling the renderer refreshes the relevant archives. To pack the checked-in originals directly, run the first two commands below. Start a stock bridge for the updated web directory on port 8090 and another for the earlier checkout on 8091.
+
+```sh
+python3 -B doom/pack_web.py
+node checks/deck.mjs
+node checks/archives.mjs http://127.0.0.1:8090/
+node research/scaling/imports.mjs http://127.0.0.1:8091/ http://127.0.0.1:8090/
+```
+
+</details>
+
 ### Time to load the boarding view
 
 On New Game the worker starts the renderer, deck geometry and tile underfoot together. After that tile decodes, up to four visible tiles can load at once on hardware. Software keeps one request at a time. Cancelling a failed boarding terminates the worker even if the renderer and tile are both still downloading. A failed tile uses the native view until a different tile is ready. Coming back retries it.

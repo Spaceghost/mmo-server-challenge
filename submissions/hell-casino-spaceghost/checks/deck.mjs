@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { gunzipSync } from "node:zlib";
+import integrity from "../web/lantern/renderer-hash.js";
 import { WadParser } from "../web/vendor/wad-parser.js";
 import { decodeDeck } from "../web/deck.js";
 import { blitSprite } from "../web/revue-world.js";
@@ -9,6 +12,12 @@ import { doors } from "../web/rooms.js";
 const file = await readFile(
   new URL("../web/maps/hellcasino.wad", import.meta.url),
 );
+const packedMap = await readFile(new URL("../web/maps/hellcasino.wad.gz", import.meta.url));
+const packedRenderer = await readFile(new URL("../web/lantern/renderer.js.gz", import.meta.url));
+assert.equal(integrity, "sha384-" + createHash("sha384").update(packedRenderer).digest("base64"));
+assert.deepEqual(gunzipSync(packedMap), file);
+assert.deepEqual(gunzipSync(packedRenderer),
+  await readFile(new URL("../web/lantern/renderer.js", import.meta.url)));
 const deck = decodeDeck(
   file.buffer.slice(file.byteOffset, file.byteOffset + file.byteLength),
 );

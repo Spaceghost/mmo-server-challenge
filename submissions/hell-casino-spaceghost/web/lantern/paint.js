@@ -7,7 +7,7 @@ import {
   Scene,
   WebGLRenderer,
   WebGPURenderer,
-} from "./renderer.js";
+} from "./library.js";
 import { pavilions } from "./pavilions.js";
 import { tide, floatHull, modelBoat, modelScale } from "./mooring.js";
 import { clipDoor } from "./clip.js";

@@ -21,7 +21,7 @@ self.onmessage = async ({ data }) => {
       // The module map shares these downloads with paint.js. Other rooms
       // need neither the promenade sector map nor its walls.
       const [{ landing }] = await Promise.all([
-        import("./paint.js"), import("./renderer.js"),
+        import("./paint.js"), import("./library.js"),
         ...(first ? [import("./stream.js"), import("./bulkheads.js")] : []),
       ]);
       view = await landing(data.canvas, data.gpu, () => self.postMessage({ lost: true }));

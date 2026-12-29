@@ -22,6 +22,7 @@ from furnishings import (
 )
 from parlors import cabinet_patch, gaming_felt
 from palace import palace, geometry, navigation
+from pack_web import pack
 
 
 def name(value):
@@ -162,6 +163,7 @@ def main():
         subprocess.run(
             [args.builder, "-R", "-o", str(args.output), str(raw)], check=True
         )
+    pack(args.output)
     args.navigation.write_bytes(nav)
     # The register needs locations and collision plans before either native engine loads.
     write_wad(
