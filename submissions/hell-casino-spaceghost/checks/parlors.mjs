@@ -29,7 +29,6 @@ try {
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
   await page.addInitScript(() => {
-    localStorage.setItem("hellcasino-splats", "4k");
     Object.defineProperty(navigator, "share", {
       value: async (invite) => {
         window.capturedInvite = invite.url;
@@ -41,6 +40,10 @@ try {
   url.searchParams.set("renderer", glass ? "splat" : "classic");
   url.searchParams.set("name", "Dealer");
   await boardPacket(page, url.href);
+  if (glass) {
+    assert(await page.locator("#splatSetting").isChecked(), "Full resolution from a fresh desktop profile");
+    assert.equal(await page.evaluate(() => localStorage.getItem("hellcasino-splats")), null);
+  }
   await page.waitForFunction(() => document.querySelector("#bank").textContent === "100");
   for (const [kind, title, parlor] of [
     ["slots", "River Bells", 0],

@@ -22,12 +22,19 @@ let page = "main",
   reloadToBoard = false,
   idleTimer,
   motionChoice = null,
+  splatChoice = null,
   loadedReel = false;
 const autoMotion = () => !reduced.matches && !navigator.connection?.saveData;
 try {
   motionChoice = localStorage.getItem("hellcasino-menu-demo");
-  splats.checked = localStorage.getItem("hellcasino-splats") === "4k";
+  splatChoice = localStorage.getItem("hellcasino-splats");
 } catch {}
+// Offer full detail on the first desktop visit without probing a GPU
+// or downloading any game assets on the title screen.
+const wide = matchMedia("(min-width: 1024px) and (pointer: fine)");
+splats.checked = splatChoice === null
+  ? wide.matches && !navigator.connection?.saveData
+  : splatChoice === "4k";
 motion.checked = motionChoice === null ? autoMotion() : motionChoice === "on";
 function clack(name) {
   if (!soundEnabled() || !navigator.userActivation?.hasBeenActive) return;

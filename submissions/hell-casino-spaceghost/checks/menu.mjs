@@ -95,11 +95,13 @@ try {
   await p.keyboard.press("ArrowRight");
   await moving(p);
   const splats = p.getByRole("checkbox", { name: "4K Gaussian splats" });
-  assert(!(await splats.isChecked()));
+  assert(await splats.isChecked(), "First desktop visit should use 4K");
   await motion.focus();
   await p.keyboard.press("ArrowDown");
   assert.equal(await focus(p), "splatSetting");
   await p.keyboard.press("Enter");
+  assert(!(await splats.isChecked()));
+  await p.keyboard.press("ArrowRight");
   assert(await splats.isChecked());
   assert.equal(await p.evaluate(() => localStorage.getItem("hellcasino-splats")), "4k");
   await photo(p, "options");
@@ -186,6 +188,7 @@ try {
   await p.locator("#openMenu").click();
   await p.reload();
   await p.getByRole("button", { name: "New Game" }).waitFor();
+  assert(!(await p.locator("#splatSetting").isChecked()), "Saved Auto should override the desktop default");
   assert.equal(sockets, 1);
   // Hold the ship's WAD while the base archive and WASM start. Joining
   // before all three succeed would leave a ghost behind the title screen.
@@ -225,6 +228,7 @@ try {
   assert(await m.locator("video").evaluate((v) => v.paused));
   await m.locator("#menuOptions").tap();
   const quality = m.getByRole("checkbox", { name: "4K Gaussian splats" });
+  assert(!(await quality.isChecked()), "Touch screens start in Auto");
   await quality.tap();
   assert(await quality.isChecked());
   await m.reload();

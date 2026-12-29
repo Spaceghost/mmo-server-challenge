@@ -122,7 +122,7 @@ TIDE_SERVER=127.0.0.1:7100 ./target/release/tide-bridge \
 
 Open `http://127.0.0.1:8090` to play. The title and film load before the table, revue and arena styles. Choosing **New Game** opens the packet with the official bridge.
 
-For the most detail on a fast GPU, set **Options → Gaussian splats → 4K**. This keeps the high resolution as you move, including through doorways between Doom and JFBuild. **Auto** restores display resolution in motion and sharpens the view when you stop. You can switch during a visit.
+**Options → Gaussian splats → 4K** keeps fine detail in motion and through doorways between Doom and JFBuild. The first visit starts in 4K on a desktop with a fine pointer and at least 1,024 pixels of window width. Small screens, coarse pointers and Data Saver start in **Auto**, which uses display resolution in motion and sharpens the view when you stop. You can switch during a visit. Your choice carries over to the next one.
 
 Choose **Read This! → Before & after** to open the gallery in a separate tab. You can also open [the comparison](web/compare.html) directly from disk or visit `http://127.0.0.1:8090/compare.html` on the running bridge. Bookmark [River Bells](web/compare.html#river-bells) or [High Card](web/compare.html#high-card) to jump straight to a table. Drag the divider across matched views of the old and new ship. Press **Z** to zoom, **F** to fill the window and **↑** or **↓** to change rooms. Boarding never downloads the comparison images.
 
