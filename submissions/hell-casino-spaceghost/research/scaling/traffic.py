@@ -12,26 +12,30 @@ ORANGE = "#ba451c"
 GREEN = "#006c61"
 
 
+def read_trial(path):
+    with path.open() as f:
+        rows = list(csv.DictReader(f))
+    if len(rows) != 6000 or any(int(r["tick"]) != int(rows[0]["tick"]) + i
+                                for i, r in enumerate(rows)):
+        raise ValueError(f"{path}: expected 6,000 consecutive measured ticks")
+    # The per-tick timer stops before the order histogram and
+    # pair audit run. Both sides must use the instrumented driver.
+    timings = [(int(r["elapsed_ns"]), int(r["process_ns"]),
+                int(r["input_ns"]), int(r["decode_ns"])) for r in rows]
+    return {
+        "nanoseconds": timings,
+        "first": int(rows[0]["tick"]),
+        "traffic": [(int(r["payload_bytes"]), int(r["datagrams"])) for r in rows],
+    }
+
+
 def read_trials(fixed, gradual):
     runs = {}
     for _, seed in ROUTES:
         for mode, folder in (("fixed", fixed), ("gradual", gradual)):
             for build in ("before", "after"):
                 path = folder/f"{seed}-{build}.csv"
-                with path.open() as f:
-                    rows = list(csv.DictReader(f))
-                if len(rows) != 6000 or any(int(r["tick"]) != int(rows[0]["tick"]) + i
-                                            for i, r in enumerate(rows)):
-                    raise ValueError(f"{path}: expected 6,000 consecutive measured ticks")
-                # The per-tick timer stops before the order histogram and
-                # pair audit run. Both sides must use the instrumented driver.
-                timings = [(int(r["elapsed_ns"]), int(r["process_ns"]),
-                            int(r["input_ns"]), int(r["decode_ns"])) for r in rows]
-                runs[f"{seed}-{mode}-{build}"] = {
-                    "nanoseconds": timings,
-                    "first": int(rows[0]["tick"]),
-                    "traffic": [(int(r["payload_bytes"]), int(r["datagrams"])) for r in rows],
-                }
+                runs[f"{seed}-{mode}-{build}"] = read_trial(path)
     return runs
 
 

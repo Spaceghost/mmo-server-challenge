@@ -441,6 +441,22 @@ On AVX2 the [circle test](../../aoi.h) checks eight coordinates for a short edge
 
 With 4,096 guests and every 23rd guest reconnecting, the previous and new builds matched on position, reliable and tip digests, payload bytes and datagram counts. The independent audit checked 111,487,651 pairs. The smaller [visibility test](../../checks/visibility.c) checked 136,964,520 pairs with both GCC and Clang, including a Clang run under AddressSanitizer and UndefinedBehaviorSanitizer.
 
+#### Measuring the smaller scans
+
+I replayed four fixed routes on [c0098cb](https://github.com/Spaceghost/mmo-server-challenge/commit/c0098cbb664f8dea2f2dfa56ee842b46a515dc66) and [c7af745](https://github.com/Spaceghost/mmo-server-challenge/commit/c7af7451fff556756e0765a99093b26dab9829cc). Each pair ran in both orders. The table shows the average for each build and seed, with the earlier build on the left. Both builds used four workers and 28,000 guests with varied name lengths. Each run had 2,400 warmup ticks and 6,000 timed ticks. The busiest second is the 20 consecutive ticks with the most IPv4 traffic.
+
+| Seed | CPU ms/tick | CPU p99 ms | CPU ms/tick in busiest second | Elapsed p99 ms |
+| ---: | ---: | ---: | ---: | ---: |
+| 321857849 | 30.122 → 28.705 | 35.634 → 34.444 | 31.481 → 29.499 | 97.94 → 116.45 |
+| 718494030 | 31.739 → 28.081 | 38.410 → 33.364 | 33.670 → 30.108 | 140.22 → 94.57 |
+| 627183023 | 28.953 → 28.523 | 34.619 → 34.198 | 32.557 → 31.605 | 55.64 → 102.86 |
+| 390247388 | 31.068 → 28.968 | 37.405 → 35.121 | 34.163 → 31.475 | 109.26 → 99.68 |
+| Mean | 30.470 → 28.569 | 36.517 → 34.282 | 32.968 → 30.672 | 100.77 → 103.39 |
+
+Mean server CPU fell **6.2%** and CPU in the busiest second fell **7.0%**. Elapsed p99 rose 2.6% on average on the shared host. It rose on two routes and fell on the other two. Elapsed time includes input generation and decoding. Server CPU excludes both. Each in-memory run delivered all 168 million tick markers with zero gaps, incomplete snapshots or decoding errors.
+
+To check a pair, save each [fixed-load replay](#four-routes-at-fixed-load) as a JSON report and a tick CSV with the same stem. Set `CROWD_NAMES=1` for both. Run `python3 -B research/scaling/cost.py build/before.json build/after.json`. The [comparison](cost.py) requires matching counts of STATE records and USE results. It also compares payload bytes and datagram counts for every tick. All eight pairs matched.
+
 #### Packing along the crowd
 
 The chasers often approach a cashier in a long column. Cutting across that column breaks the same circle into many short runs. Every tick the server samples every fourth entry in the active list and compares the sum of squared occupancies of the 32-unit rows and columns. Each sum counts pairs sharing a strip. The larger sum chooses the direction for the entire tick. Ties use rows. Positions come from the previous tick and unoccupied slots are ignored.

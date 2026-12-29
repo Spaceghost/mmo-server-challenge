@@ -10,6 +10,7 @@ import tempfile
 
 scaling = Path(__file__).resolve().parents[1] / "research/scaling"
 sys.path.insert(0, str(scaling))
+import cost  # noqa: E402
 import traffic  # noqa: E402
 
 
@@ -103,6 +104,48 @@ def check_openwater_peak(run):
     assert floor < sum(data[peak:peak+20]) and round(floor*8e-9, 2) == 38.42
 
 
+def check_cpu():
+    with tempfile.TemporaryDirectory() as tmp:
+        a, b = (Path(tmp) / f"{name}.json" for name in ("a", "b"))
+        report = dict(transport="memory", players=1000, online=1000, warm_ticks=2400,
+                      sample_ticks=6000, tick_ends=6000000, tick_gaps=0, errors=0,
+                      incomplete=0, state_records=15000000, use_results=110,
+                      peak_ipv4_gbps=0.016, work_p99_ms=0.0005)
+        for path, base in ((a, 200), (b, 100)):
+            report["server_cpu_ms_per_tick"] = (base + 10/300) * 1e-6
+            path.write_text(json.dumps(report))
+            with path.with_suffix(".csv").open("w") as f:
+                f.write("tick,payload_bytes,datagrams,elapsed_ns,process_ns,decode_ns,input_ns\n")
+                for i in range(6000):
+                    # The last possible window has the largest IPv4 total.
+                    tail = i >= 5980
+                    packets = 2000 if tail else 1000
+                    cpu = base + 30 + 10 * tail
+                    f.write(f"{2400+i},44000,{packets},500,{cpu},20,10\n")
+        start, peak, old, new = cost.compare(a, b)
+        assert start == 8380 and peak == 0.016
+        assert old[1:] == (200, 210, 500) and new[1:] == (100, 110, 500)
+        assert abs(old[0] - (200 + 10/300)) < 1e-10
+        for field in ("server_cpu_ms_per_tick", "work_p99_ms", "warm_ticks"):
+            b.write_text(json.dumps(dict(report, **{field: report[field] + 1})))
+            try:
+                cost.compare(a, b)
+            except ValueError as e:
+                assert "disagree" in str(e)
+            else:
+                raise AssertionError(f"Accepted a mismatched {field}")
+        b.write_text(json.dumps(report))
+        path = b.with_suffix(".csv")
+        path.write_text(path.read_text().replace("44000,1000", "44028,999", 1))
+        try:
+            cost.compare(a, b)
+        except ValueError as e:
+            assert "tick 2400" in str(e)
+        else:
+            raise AssertionError("An equal-sized IPv4 tick can have a different packet count")
+    print("Matched CPU costs and caught timing, payload and packet count mismatches.")
+
+
 def check_holds():
     # The stock referee counts overloaded, under-budget runs as void even
     # when jitter would pass. Keep these and the failures in the archive.
@@ -179,5 +222,6 @@ if __name__ == "__main__":
     check_archive()
     check_openwater()
     check_holds()
+    check_cpu()
     if len(sys.argv) > 1:
         check_census(sys.argv[1])
