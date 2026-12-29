@@ -26,7 +26,7 @@ Look past the clock at the Belle. The [second packet](lantern/nightboat.py) lies
 
 ## Gaussian splats across the packet
 
-[Through the glass](../web/compare.html) compares eighteen views with the [earlier ship](https://github.com/Spaceghost/mmo-server-challenge/commit/f71818acbacae0d2a418f5d96a9b2f5d9d22c208). Choose **Read This! → Before & after**, open the file locally or visit `/compare.html` on the bridge. Each pair uses the same camera at 3,840 × 2,400. Move the divider with the mouse, touch or arrow keys. **Z** cycles through 1×, 2× and 4×. At higher magnification you can pan both views together. Only the selected pair and small previews load.
+[Through the glass](../web/compare.html) compares 24 views with the [earlier ship](https://github.com/Spaceghost/mmo-server-challenge/commit/f71818acbacae0d2a418f5d96a9b2f5d9d22c208). Choose **Read This! → Before & after**, open the file locally or visit `/compare.html` on the bridge. Each pair uses the same camera at 3,840 × 2,400. Move the divider with the mouse, touch or arrow keys. **Z** cycles through 1×, 2× and 4×. At higher magnification you can pan both views together. Only the selected pair and small previews load. Bookmark the current room to open it directly. [The gallery check](../checks/compare.mjs) tests all 24 pairs offline and checks layout at six window sizes.
 
 | The passenger cabin | The paddlewheel gallery |
 | --- | --- |
@@ -134,13 +134,15 @@ Take **Passage register → Gambling parlors** to a seat in the Furnace Club or 
 
 | River Bells in Doom | Single-zero roulette in Doom |
 | --- | --- |
-| [![Red lacquered cabinet with a star, bell and seven](proof/river-bells.webp)](proof/river-bells.webp) | [![Tilting roulette display and brass supports](proof/single-zero.webp)](proof/single-zero.webp) |
+| [![Red lacquered cabinet with a star, bell and seven](../web/comparison/river-bells-now.webp)](../web/comparison/river-bells-now.webp) | [![Tilting roulette display and brass supports](../web/comparison/single-zero-now.webp)](../web/comparison/single-zero-now.webp) |
 
 | Over and Under in JFBuild | High Card in Doom |
 | --- | --- |
-| [![Ivory and red dice in the Glasshouse](proof/over-under.webp)](proof/over-under.webp) | [![A pair of aces above the baize](proof/high-card.webp)](proof/high-card.webp) |
+| [![Ivory and red dice in the Glasshouse](../web/comparison/over-under-now.webp)](../web/comparison/over-under-now.webp) | [![A pair of aces above the baize](../web/comparison/high-card-now.webp)](../web/comparison/high-card-now.webp) |
 
 [Each machine or table](lantern/reels.py) has its own cloud, lit by the room’s lamps and ambient probes. The [streamer](../web/lantern/stream.js) loads it on approach. Its culling radius includes the widest visible Gaussian tail after quantization, plus room for a step and turn between camera updates. The floor underfoot has first priority. None of the 30 fittings is requested at the boarding desk.
+
+The foreground keeps Doom’s native column clips. The raised keys, lever, chip stacks and table pieces extend beyond the low walls. [Their silhouettes](../web/lantern/parlor-clip.js) use the dimensions in the baker. The painter reports which of the 30 models it actually drew. For each visible guest the foreground clips those solids against the guest’s depth and clears their projected outlines from the costume layer. The next guest closer to the camera can still cover the lever. [The browser test](../checks/fittings.mjs) checks both sides of all 30 models and stalls a download to check that no invisible machine cuts a hole in a guest.
 
 I measured cold views at all 30 seats, using each seat’s heading and the hardware view distance. An earlier build streamed banks of three machines with the deck’s large bounding boxes. The mean for fittings alone fell from 466,700 to **168,975 Gaussians** and from 4,297,359 to **1,619,036 compressed bytes**. Sampling 26 equally spaced headings at each seat reduced the mean from 569,813 to 311,502 Gaussians. These are selected model totals. A return visit can reuse decoded models.
 
@@ -479,7 +481,7 @@ ffmpeg -y -i "$master" -vf scale=1920:1200:flags=lanczos \
   -frames:v 1 -c:v libwebp -quality 92 "$out/attract-poster.webp"
 ```
 
-To reproduce all eighteen [gallery](../web/compare.html) views as numbered PNGs, set `GALLERY=1` and pass an empty output directory in place of `-`. This samples one exact frame in each shot at 60 fps regardless of the `FPS` setting. Omit `GALLERY` to save every frame. In either mode, set `PICK=0,1,2` to record only the saloon, the tip and the stained glass. The [shot list](lantern/record.mjs) starts at zero. To record in smaller batches, use `0,1,2`, `3,4,5`, `6,7,8,9,10`, `11,12`, `13,14` and `15,16,17` for six separate masters, then join them in order with FFmpeg’s concat demuxer and `-c:v copy`.
+To reproduce all 24 [gallery](../web/compare.html) views as numbered PNGs, set `GALLERY=1` and pass an empty output directory in place of `-`. This samples one exact frame in each shot at 60 fps regardless of the `FPS` setting. The last six views (`PICK=18,19,20,21,22,23`) are stationary portraits of the four parlor games, taken half a second into each shot. Omit `GALLERY` to save every frame of the 18 film shots. In either mode, set `PICK=0,1,2` to record only the saloon, the tip and the stained glass. The [shot list](lantern/record.mjs) starts at zero. To record in smaller batches, use `0,1,2`, `3,4,5`, `6,7,8,9,10`, `11,12`, `13,14` and `15,16,17` for six separate masters, then join them in order with FFmpeg’s concat demuxer and `-c:v copy`.
 
 To measure fidelity after encoding, use an FFmpeg build with `libvmaf`. The JSON reports give the minimum and mean under `pooled_metrics`. Keep both inputs on the same time base so the WebM time stamps line up with the master.
 

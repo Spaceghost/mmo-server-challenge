@@ -2,6 +2,11 @@ import { sight } from "./sight.js";
 import { parlors } from "./fittings.js";
 import { size, tiles } from "./tiles.js";
 
+// Match fittingClip's index in fittings.js. A missing or still-loading
+// model must never erase part of a guest on the native floor.
+const bits = new Map(parlors.flatMap(([, , rows]) => rows)
+  .map(([name], i) => [name, 1 << i]));
+
 // Use distance to the nearest point of the square. In particular, all four
 // tiles at a corner need to be ready before the player crosses the boundary.
 export function neighborhood(x, y, reach, distant) {
@@ -210,6 +215,12 @@ export function promenade(scene, makeMesh, invalidate, software) {
     },
     ready: () => wanted.some(t => t.distance === 0 && resident.has(t.key)),
     complete: () => wanted.length > 0 && wanted.every(t => resident.has(t.key)),
+    fittings() {
+      let value = 0;
+      for (const tile of wanted)
+        if (tile.half && resident.has(tile.key)) value |= bits.get(tile.key);
+      return value;
+    },
     meshes: () => [...resident.values()].filter(m => m.visible !== false),
     dispose() {
       disposed = true;

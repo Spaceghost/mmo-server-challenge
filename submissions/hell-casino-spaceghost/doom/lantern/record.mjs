@@ -41,6 +41,21 @@ const shots = [
 // Sample the same shutter centres as the before/after gallery. These are
 // local, zero-based offsets on the 60 fps camera track, independent of PICK.
 const plates = [85, 118, 72, 72, 64, 54, 56, 54, 54, 109, 61, 35, 127, 77, 64, 64, 77, 82];
+// The six stationary parlor portraits belong to the gallery. Preserve
+// timing and shot numbers in the 48-second film.
+if (gallery) {
+  for (const [pose, mode] of [
+    [[-1600, -823, Math.PI]], // River Bells
+    [[-1536, -744, 0]], // Single Zero
+    [[-1552, -821, 3.66], "build"], // The Lever
+    [[1088, 852, 0], "build"], // Under Glass
+    [[1536, 632, 0], "build"], // Over and Under
+    [[1376, 696, 0]], // High Card
+  ]) {
+    shots.push(["promenade", 1, pose, pose, mode]);
+    plates.push(29);
+  }
+}
 if (gallery && (plates.length !== shots.length ||
     plates.some((p, i) => p < 0 || p >= Math.round(shots[i][1] * frames))))
   throw Error("A gallery pose no longer fits its shot.");
@@ -287,7 +302,7 @@ try {
             video.drawImage(ink, 0, 0, width, height);
           } else if (!arena) {
             const cast = wardrobe.draw(clothes, lights, key, room, yaw, width,
-              {x:pose[0],y:pose[1],h:eye});
+              {x:pose[0],y:pose[1],h:eye,fittings:view.stats().fittings});
             plate.putImageData(front, 0, 0);
             groundActors(cast || plate, mask,
               { x: xx, y: yy, h: eye, yaw, horizon: 0, lights, key, origin: room, clothes }, layer, deck);

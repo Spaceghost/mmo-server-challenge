@@ -11,7 +11,7 @@ async function download(name) {
   }
 }
 
-let view, deck, count, ready, cartSplats;
+let view, deck, count, ready, cartSplats, fittings;
 self.onmessage = async ({ data }) => {
   try {
     let first;
@@ -33,17 +33,19 @@ self.onmessage = async ({ data }) => {
       count = stats.splats;
       ready = stats.ready;
       cartSplats = stats.cartSplats;
+      fittings = stats.fittings;
       self.postMessage({ backend: view.backend, stats });
     } else {
       const rendered = view.draw(...data.pose);
       const stats = (deck || view.cartSplats !== cartSplats) && view.stats();
       const changed = stats && (stats.splats !== count || stats.ready !== ready ||
-        stats.cartSplats !== cartSplats);
+        stats.cartSplats !== cartSplats || stats.fittings !== fittings);
       self.postMessage({ rendered, stats: changed ? stats : null });
       if (changed) {
         count = stats.splats;
         ready = stats.ready;
         cartSplats = stats.cartSplats;
+        fittings = stats.fittings;
       }
     }
   } catch (error) {

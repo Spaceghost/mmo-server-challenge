@@ -270,7 +270,8 @@
       }
       nav {
         display: grid;
-        grid-template-columns: repeat(18, minmax(64px, 1fr));
+        grid-auto-flow: column;
+        grid-auto-columns: minmax(64px, 1fr);
         gap: 7px;
         overflow: auto;
         padding: 5px 2px;
@@ -401,6 +402,7 @@
       }
       @media (max-width: 600px) {
         nav {
+          grid-auto-flow: row;
           grid-template-columns: repeat(4, minmax(0, 1fr));
           gap: 8px;
         }
@@ -668,6 +670,54 @@
           b: "comparison/dead-letter-quay-now.webp",
           preview: "comparison/dead-letter-quay-preview.webp",
         },
+        {
+          title: "River Bells",
+          note: "Watch the two pointers frame the star, bell and seven. Zoom in to see the brass around the five keys.",
+          engine: "Doom",
+          a: "comparison/river-bells-first.webp",
+          b: "comparison/river-bells-now.webp",
+          preview: "comparison/river-bells-preview.webp",
+        },
+        {
+          title: "Single Zero",
+          note: "Follow the numbers around the wheel to the green zero. The brass cradle presents the pockets to a seated player.",
+          engine: "Doom",
+          a: "comparison/single-zero-first.webp",
+          b: "comparison/single-zero-now.webp",
+          preview: "comparison/single-zero-preview.webp",
+        },
+        {
+          title: "The Lever",
+          note: "Look along the carved end panel to the narrow brass flutes. The steel lever leans out from the case beside the seven.",
+          engine: "JFBuild",
+          a: "comparison/the-lever-first.webp",
+          b: "comparison/the-lever-now.webp",
+          preview: "comparison/the-lever-preview.webp",
+        },
+        {
+          title: "Under Glass",
+          note: "The conservatory roof casts a cool light across the cabinet. Look beyond the red handle to the flowers and leaves.",
+          engine: "JFBuild",
+          a: "comparison/under-glass-first.webp",
+          b: "comparison/under-glass-now.webp",
+          preview: "comparison/under-glass-preview.webp",
+        },
+        {
+          title: "Over and Under",
+          note: "Compare the red and ivory dice, then follow the chip stacks to the machines along the far wall.",
+          engine: "JFBuild",
+          a: "comparison/over-under-first.webp",
+          b: "comparison/over-under-now.webp",
+          preview: "comparison/over-under-preview.webp",
+        },
+        {
+          title: "High Card",
+          note: "Two aces mark the table. Look for the gold line along the felt and the light caught in the tiles overhead.",
+          engine: "Doom",
+          a: "comparison/high-card-first.webp",
+          b: "comparison/high-card-now.webp",
+          preview: "comparison/high-card-preview.webp",
+        },
       ];
       const el = (id) => document.getElementById(id),
         stage = el("stage"),
@@ -707,6 +757,11 @@
             ? "Drag the divider or use ← →. Use ↑ ↓ to visit other rooms."
             : "Drag to pan. Use the divider or ← → to compare.";
       };
+      const slug = row => row.title.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+      function openRoom() {
+        const index = collection.findIndex(row => "#" + slug(row) === location.hash);
+        show(Math.max(index, 0));
+      }
       const show = async (n) => {
         requested = (n + collection.length) % collection.length;
         const index = requested,
@@ -738,6 +793,11 @@
           pair[j].alt = row.title + " · " + (j ? "new build" : "PR #3");
           prev.replaceWith(pair[j]);
         }
+        // Each comparison can be bookmarked, including the single-file
+        // edition. Keep navigating in place on a restricted local viewer.
+        try {
+          history.replaceState(null, "", "#" + slug(row));
+        } catch {}
         el("title").textContent = row.title;
         el("engine").textContent = row.engine;
         el("note").textContent = row.note;
@@ -822,7 +882,8 @@
         e.preventDefault();
       });
       split(38);
-      show(0);
+      window.addEventListener("hashchange", openRoom);
+      openRoom();
     </script>
   </body>
 </html>

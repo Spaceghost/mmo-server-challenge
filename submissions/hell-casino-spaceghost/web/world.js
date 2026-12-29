@@ -668,7 +668,8 @@ export function createWorld(canvas, interact, revue, arena, [doom, iwad]) {
         const clothes = glass && wardrobe?.prepare(doom);
         lightActors(rgba, actors, mask, 1, glass ? lights : null, "promenade", x, y, h, camera.yaw, clothes);
         lens.cast = glass && wardrobe?.draw(clothes, lights, "promenade",
-          null, camera.yaw, viewWidth * pixelRatio);
+          null, camera.yaw, viewWidth * pixelRatio,
+          { x, y, h, horizon: camera.horizon, fittings: Number(deckGlass?.canvas.dataset.fittings) });
         lens.publicView.putImageData(lens.composite,0,0);
         if (glass) {
           groundActors(lens.cast || lens.publicView, mask, { ...camera, x, y, h, clothes, lights, key: "promenade" }, 1, deck, passengers);
@@ -1019,7 +1020,8 @@ export function createWorld(canvas, interact, revue, arena, [doom, iwad]) {
     }
     const cast = wardrobe?.draw(clothes, lights,
       lightKey, tableGlass ? room : null, yaw, viewWidth * pixelRatio,
-      tableGlass ? {x:east,y:northing,h:seated ? 34 : eye,fade:opacity} : null);
+      tableGlass ? {x:east,y:northing,h:seated ? 34 : eye,fade:opacity} :
+        litDeck && { ...deckCamera, fittings: Number(deckGlass.canvas.dataset.fittings) });
     if (cast) showCast(cast);
     const packetVisible =
       withProps &&

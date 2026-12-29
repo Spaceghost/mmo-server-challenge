@@ -1,4 +1,5 @@
 import { tableClip } from "./pavilions.js";
+import { fittingClip } from "./parlor-clip.js";
 import { dyeCache } from "./dye.js";
 import { fabricLight } from "./bounce.js";
 
@@ -156,8 +157,13 @@ export async function loadWardrobe() {
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
     ctx.clearRect(0,0,width,height);
     const clip = origin?.width && eye ? tableClip(origin,eye,yaw) : null;
+    const trim = key === "promenade" && eye?.fittings
+      ? fittingClip(eye, yaw, eye.fittings) : null;
     for (let j = 0; j < n; ++j) {
-      if (visible[j+1]) actor(rows, j*stride, fields, key, origin, yaw, clip);
+      if (!visible[j+1]) continue;
+      const i = j*stride;
+      actor(rows, i, fields, key, origin, yaw, clip);
+      trim?.(ctx, 320*unit/rows[i+5], rows[i+1], rows[i+2]);
     }
     if (canvas.hidden) canvas.hidden = false;
     return ctx;

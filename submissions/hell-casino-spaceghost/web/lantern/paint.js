@@ -167,6 +167,7 @@ export async function landing(canvas, gpu, lost, { capture = false, signal } = {
       if (!cart.parent) scene.add(cart);
       dirty = true;
     }
+    let fittings = 0;
     function draw(x, y, eye, yaw, width, height, pixelRatio, horizon = 0, doorY, seconds, stop) {
       if (deck || table) carriage(stop);
       deck?.update(x, y, yaw);
@@ -227,6 +228,9 @@ export async function landing(canvas, gpu, lost, { capture = false, signal } = {
       );
       camera.rotation.set(0, -yaw, 0);
       renderer.render(scene, camera);
+      // Report only models submitted with this frame. A transfer may
+      // finish while the device is still busy with the previous view.
+      fittings = deck ? deck.fittings() : 0;
       return true;
     }
     // OffscreenCanvas can accept many camera changes before the GPU
@@ -372,6 +376,7 @@ export async function landing(canvas, gpu, lost, { capture = false, signal } = {
         const cartSplats = cartSize();
         return {
           cartSplats,
+          fittings,
           ready: deck ? deck.ready() : true,
           complete: deck ? deck.complete() : true,
           splats: clouds.reduce((n, m) => n + m.numSplats, cartSplats),
