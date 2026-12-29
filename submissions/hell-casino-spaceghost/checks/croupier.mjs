@@ -200,12 +200,18 @@ try {
       framesDrawn.length = dealt.length = 0;
       art.reveal(...values);
     }, pair);
-    await page.waitForFunction(() =>
-      framesDrawn.some(
-        (row) =>
-          row.length === 2 &&
-          row.every((card) => card.ink.length === 1 && card.ink[0] > 0 && card.m[10] > 0.97),
-      ),
+    const detailed = pair.map((id) => process.env.CASINO_VULKAN === "1" && id % 13 >= 9 && id % 13 < 12);
+    await page.waitForFunction(
+      (required) =>
+        framesDrawn.some(
+          (row) =>
+            row.length === 2 &&
+            row.every(
+              (card, n) =>
+                card.ink.length === 1 && card.ink[0] > (required[n] ? 200000 : 0) && card.m[10] > 0.97,
+            ),
+        ),
+      detailed,
     );
     assert.deepEqual(
       await page.evaluate(() => dealt),
@@ -216,26 +222,30 @@ try {
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.evaluate(() => {
     framesDrawn.length = 0;
+    dealt.length = 0;
     art.reveal(9, 50);
   });
   await page.waitForFunction(() => framesDrawn.some(([a]) => a.m[10] < -0.4));
   await page.waitForFunction(() => framesDrawn.at(-1)?.every((a) => a.m[10] > 0.99));
+  if (process.env.CASINO_VULKAN === "1")
+    assert.deepEqual(await page.evaluate(() => dealt), [], "Use both cached portraits directly");
+  // Remove a number card. A court card may still have a full portrait.
   // Missing ink must leave the right cards visible on the felt, even
   // when the blank was decoded and a previous hand already showed.
-  const missing = page.waitForEvent("console", (m) => m.text().includes("Missing FACE49"));
+  const missing = page.waitForEvent("console", (m) => m.text().includes("Missing FACE46"));
   await page.evaluate(async () => {
     const { WadParser } = await import("./vendor/wad-parser.js");
     const lookup = WadParser.prototype.getLumpByName;
     WadParser.prototype.getLumpByName = function (name) {
-      if (name !== "FACE49") return lookup.call(this, name);
+      if (name !== "FACE46") return lookup.call(this, name);
     };
-    art.reveal(2, 49);
+    art.reveal(2, 46);
   });
   await missing;
   await page.locator("#parlorHands").waitFor();
   assert.deepEqual(await page.locator(".hand").evaluateAll((rows) => rows.map((r) => r.dataset.hand)), [
     "2",
-    "49",
+    "46",
   ]);
   await page.evaluate(() => art.stop());
   assert.equal(await pieces.count(), 0);

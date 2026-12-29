@@ -52,6 +52,20 @@ try {
     if (decks === 1) await pending;
     return failModel ? route.fulfill({ status: 404 }) : route.continue();
   });
+  const hardware = process.env.CASINO_VULKAN === "1";
+  const plates = [];
+  let releaseQueen;
+  const delayed = new Promise((resolve) => {
+    releaseQueen = resolve;
+  });
+  await page.route("**/lantern/court/*.spz", async (route) => {
+    const id = Number(/face-(\d+)\.spz$/.exec(route.request().url())[1]);
+    plates.push(id);
+    if (id === 10) await delayed;
+    if (id === 24) return route.fulfill({ status: 404 });
+    if (id === 35) return route.fulfill({ path: "web/lantern/play-pearl.spz" });
+    return route.continue();
+  });
   async function setup() {
     await page.goto(url);
     await page.evaluate(async (gpu) => {
@@ -104,6 +118,49 @@ try {
   assert.equal(await display.locator("figcaption strong").textContent(), "Q of clubs");
   const [width, height] = await live.evaluate((node) => [node.width, node.height]);
   if (process.env.CASINO_VULKAN) assert.equal(height, 4096);
+  if (hardware) {
+    const choose = async (index) => page.locator("#caseCollection button").nth(index).focus();
+    const count = () => live.evaluate((node) => Number(node.dataset.splats));
+    const compact = () =>
+      page.waitForFunction(() => {
+        const n = Number(document.querySelector("#casePortrait canvas")?.dataset.splats);
+        return n > 0 && n < 200000;
+      });
+    // The queen should be completely playable before the large download.
+    await compact();
+    const queen = await count();
+    await choose(0);
+    await page.waitForFunction(
+      (n) => Number(document.querySelector("#casePortrait canvas")?.dataset.splats) < n - 8000,
+      queen,
+    );
+    const three = await count();
+    const arrived = page.waitForResponse("**/court/face-10.spz");
+    releaseQueen();
+    await (await arrived).finished();
+    await page.evaluate(
+      () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+    );
+    assert.equal(await count(), three);
+    assert.equal(await display.locator("figcaption strong").textContent(), "3 of clubs");
+    const warn = () =>
+      page.waitForEvent("console", {
+        predicate: (m) => m.text().includes("Keeping the compact portrait"),
+      });
+    // Both a missing plate and a valid SPZ with the wrong subject
+    // should keep the self-contained model already on the table.
+    for (const index of [2, 3]) {
+      const fallback = warn();
+      await choose(index);
+      await fallback;
+      await compact();
+    }
+    await choose(1);
+    await page.waitForFunction(
+      () => Number(document.querySelector("#casePortrait canvas")?.dataset.splats) > 200000,
+    );
+    assert.deepEqual(plates, [10, 24, 35]);
+  } else releaseQueen();
   const shot = async (name) => {
     if (photos) await page.screenshot({ path: photos + "/" + name + ".png" });
   };

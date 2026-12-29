@@ -9,45 +9,54 @@ import subprocess
 
 import optics
 from carve import BRASS, CREAM, GILT, shade
-from reels import DIGITS, INK
+from reels import INK
+from ranks import impression
 from turntable import subject
 from build_map import write_wad
 
-PAPER = (244, 228, 186)
+PAPER = (225, 211, 178)
 SUITS = [(19, 43, 44), (181, 30, 39), (177, 22, 36), (30, 22, 42)]
 # In each suit the court is jack, queen, king.
 COURT = [(0, 1, 2), (3, 7, 4), (5, 9, 8), (10, 6, 11)]
-CAMEO = 192
-RANKS = {
-    "J": [[(0, 2), (1, 2), (0.8, 2), (0.8, 0.32), (0.64, 0.06), (0.41, 0), (0.15, 0.1), (0, 0.4)]],
-    "Q": [
-        [
-            (0.5, 0),
-            (0.17, 0.13),
-            (0, 0.49),
-            (0, 1.51),
-            (0.17, 1.87),
-            (0.5, 2),
-            (0.83, 1.87),
-            (1, 1.51),
-            (1, 0.49),
-            (0.83, 0.13),
-            (0.5, 0),
-        ],
-        [(0.53, 0.44), (1.06, -0.1)],
-    ],
-    "K": [[(0, 0), (0, 2)], [(0, 0.71), (1, 2)], [(0.34, 1.15), (1, 0)]],
-    "A": [[(0, 0), (0.5, 2), (1, 0)], [(0.17, 0.67), (0.83, 0.67)]],
-}
+PROOF = 128
+CAMEO = 512
 
 
 def ruling(c, path, width, dye, depth=0.38, material=optics.STAIN):
+    """Set the long axis of the ink along the stroke. Maintain overlap
+    even on short curves and flatten the drop against the paper.
+    """
     for (x, y), (u, v) in zip(path, path[1:]):
-        c.rod((x, y, -depth), (u, v, -depth), width, dye, material, (0, 0, -1), pitch=1.48 * width)
+        dx, dy = u - x, v - y
+        length = math.hypot(dx, dy)
+        if not length:
+            continue
+        count = max(1, math.ceil(length / (1.16 * width)))
+        axis = max(0.74 * width, 1.13 * length / count)
+        heading = math.atan2(dy, dx)
+        rotation = (0, 0, math.sin(math.remainder(heading, math.pi) / 2))
+        for i in range(count):
+            t = (i + 0.5) / count
+            c.dot(
+                (x + t * dx, y + t * dy, -depth),
+                (axis, 0.69 * width, 0.022),
+                dye,
+                quat=rotation,
+                normal=(0, 0, -1),
+                material=material,
+            )
+
+
+def new_card():
+    # The cards are less than half an SPZ unit across. At this scale
+    # the usual 12 fractional bits would visibly quantize the faces.
+    c = subject()
+    c.position_bits = 16
+    return c
 
 
 def blank():
-    c = subject()
+    c = new_card()
     for side in (-1, 1):
         for i in range(170):
             h = (i - 84.5) * 27 / 170
@@ -57,7 +66,7 @@ def blank():
                 edge = min(reach - abs(u), 13.5 - abs(h))
                 if edge < 0.19:
                     dye, finish = BRASS, optics.GOLD
-                elif abs(edge - 0.61) < 0.095:
+                elif side == -1 and abs(edge - 0.61) < 0.095:
                     dye, finish = GILT, optics.GOLD
                 elif side == 1:
                     # Sized paper and ink share a thin coat of varnish. Use
@@ -72,14 +81,35 @@ def blank():
                 else:
                     dye, finish = (113, 16, 37), optics.VELVET
                 c.dot(
-                    (u, h, -0.16 * side), (0.117, 0.117, 0.052), dye, material=finish, normal=(0, 0, -side)
+                    (u, h, -0.16 * side),
+                    (0.141, 0.141, 0.041),
+                    dye,
+                    material=finish,
+                    normal=(0, 0, -side),
                 )
+    # Fine line and broken inner frame on the face. One-quarter turns
+    # carry the gilt edge around the corners without clipping the page.
+    for inset, thickness, metal, depth in (
+        (0.34, 0.042, BRASS, 0.278),
+        (0.45, 0.029, GILT, 0.301),
+    ):
+        path = []
+        for k in range(4):
+            a = k * math.pi / 2
+            for j in range(10):
+                t = a + j * math.pi / 18
+                x = (8.48 if k in (0, 3) else -8.48) + (1.02 - inset) * math.cos(t)
+                y = (12.48 if k < 2 else -12.48) + (1.02 - inset) * math.sin(t)
+                path.append((x, y))
+        ruling(c, path + path[:1], thickness, metal, depth, optics.GOLD)
     # The back carries a gilt compass rose over a field of damask.
     for i in range(300):
         a = math.tau * i / 300
         u, v = math.sin(a), math.cos(a)
         for r in (5.11, 5.45):
-            c.dot((u * r, v * r, 0.31), (0.085, 0.085, 0.04), GILT, material=optics.GOLD, normal=(0, 0, 1))
+            c.dot(
+                (u * r, v * r, 0.31), (0.085, 0.085, 0.04), GILT, material=optics.GOLD, normal=(0, 0, 1)
+            )
     for i in range(16):
         angle = math.tau * i / 16
         r = 4.9 if i % 2 == 0 else 3.36
@@ -141,13 +171,13 @@ def pip(c, suit, x, h, r, side=1):
                 span = (right - left) * r
                 if span < 0.025:
                     continue
-                count = math.ceil(span / 0.163)
+                count = math.ceil(span / 0.108)
                 for j in range(count):
                     u = left * r + (j + 0.5) * span / count
                     tint = shade(dye, 0.87 + 0.13 * v - 0.08 * u / r)
                     c.dot(
                         (x + u, h + v * r * side, -0.365),
-                        (0.78 * span / count, 0.77 * delta, 0.032),
+                        (0.88 * span / count, 0.87 * delta, 0.028),
                         tint,
                         material=optics.STAIN,
                         normal=(0, 0, -1),
@@ -179,47 +209,75 @@ def layout(number):
 
 
 def portrait(c, sheet, suit, rank):
+    size, pixels = sheet
     index = COURT[suit][rank - 9]
     rx = 5.81
     ry = 8.53
     dye = (19, 68, 61) if suit in (0, 3) else (104, 25, 37)
-    for i in range(CAMEO):
-        v = 1 - (i + 0.5) * 2 / CAMEO
-        for j in range(CAMEO):
-            u = (j + 0.5) * 2 / CAMEO - 1
+    for i in range(size):
+        v = 1 - (i + 0.5) * 2 / size
+        for j in range(size):
+            u = (j + 0.5) * 2 / size - 1
             if u * u + v * v > 1:
                 continue
-            offset = 4 * ((i + index // 4 * CAMEO) * 4 * CAMEO + j + index % 4 * CAMEO)
-            alpha = sheet[offset + 3] / 255
-            tint = tuple(round(alpha * sheet[offset + k] + dye[k] * (1 - alpha)) for k in range(3))
+            offset = 4 * ((i + index // 4 * size) * 4 * size + j + index % 4 * size)
+            alpha = pixels[offset + 3] / 255
+            tint = tuple(round(alpha * pixels[offset + k] + dye[k] * (1 - alpha)) for k in range(3))
             c.dot(
                 (rx * u, ry * v, -0.358),
-                (0.044, 0.065, 0.024),
+                (1.65 * rx / size, 1.65 * ry / size, 0.016),
                 tint,
                 material=optics.STAIN,
                 normal=(0, 0, -1),
             )
-    for distance, metal in ((0.01, INK), (0.23, GILT), (0.56, BRASS)):
+    # Beaded outside rim and fine radial cuts in the setting.
+    for i in range(168):
+        a = math.tau * i / 168
+        x, y = math.cos(a), math.sin(a)
+        r = 0.52 + 0.10 * math.cos(12 * a)
+        dot = 0.050 if i % 3 else 0.078
+        c.dot(
+            ((rx + r) * x, (ry + r) * y, -0.469),
+            (dot, dot, 0.024),
+            CREAM if i % 3 else GILT,
+            material=optics.GOLD,
+            normal=(0, 0, -1),
+        )
+        ruling(
+            c,
+            [((rx + 0.20) * x, (ry + 0.20) * y), ((rx + r) * x, (ry + r) * y)],
+            0.027,
+            BRASS,
+            0.423,
+            optics.GOLD,
+        )
+    for distance, metal in ((0.01, INK), (0.18, GILT), (0.34, BRASS)):
         contour = [
-            ((rx + distance) * math.cos(i * math.tau / 232), (ry + distance) * math.sin(i * math.tau / 232))
+            (
+                (rx + distance) * math.cos(i * math.tau / 232),
+                (ry + distance) * math.sin(i * math.tau / 232),
+            )
             for i in range(233)
         ]
-        ruling(c, contour, 0.102, metal, 0.437, optics.GOLD)
+        ruling(c, contour, 0.068, metal, 0.437, optics.GOLD)
     for side in (-1, 1):
-        pip(c, suit, 0, 10.64 * side, 1.187, side)
+        pip(c, suit, 0, 10.84 * side, 1.123, side)
 
 
 def face(sheet, number):
     suit, rank = divmod(number, 13)
     label = "JQKA"[rank - 9] if rank >= 9 else str(rank + 2)
-    c = subject()
+    c = new_card()
     for side in (-1, 1):
-        for j, ch in enumerate(label):
-            paths = [DIGITS[int(ch)]] if ch.isdigit() else RANKS[ch]
-            for path in paths:
-                start, width = (-7.63 + 1.53 * j, 1.22) if rank == 8 else (-6.98, 1.91)
-                pts = [((start + (x - 0.5) * width) * side, (9.41 + y * 1.38) * side) for x, y in path]
-                ruling(c, pts, 0.158, SUITS[suit])
+        for ch in label:
+            for x, h, rx, ry in impression(rank + 2, ch):
+                c.dot(
+                    (x * side, h * side, -0.38),
+                    (rx, ry, 0.018),
+                    SUITS[suit],
+                    material=optics.STAIN,
+                    normal=(0, 0, -1),
+                )
         pip(c, suit, -6.98 * side, 7.86 * side, 0.962, side)
     if rank == 12:
         # Ace. A narrow radial engraving surrounds a single large suit.
@@ -243,7 +301,7 @@ def pack(c):
     return optics.encode("cards", c)[0]
 
 
-if __name__ == "__main__":
+def artwork(size):
     sheet = subprocess.check_output(
         [
             "magick",
@@ -251,13 +309,23 @@ if __name__ == "__main__":
             "-filter",
             "Lanczos",
             "-resize",
-            f"{4 * CAMEO}x{3 * CAMEO}",
+            f"{4 * size}x{3 * size}",
             "-depth",
             "8",
             "rgba:-",
         ]
     )
-    assert len(sheet) == 4 * 12 * CAMEO**2
+    assert len(sheet) == 4 * 12 * size**2
+    return size, sheet
+
+
+if __name__ == "__main__":
+    # Keep every hand playable from the compact pack. The dealer and
+    # the case can replace a court proof with the full engraving later.
+    sheet = artwork(PROOF)
+    full = artwork(CAMEO)
+    directory = optics.OUT / "court"
+    directory.mkdir(exist_ok=True)
     cover = blank()
     lumps = [("STOCK", pack(cover))]
     total = len(cover.alphas)
@@ -265,6 +333,10 @@ if __name__ == "__main__":
         card = face(sheet, i)
         lumps.append((f"FACE{i}", pack(card)))
         total += len(card.alphas)
+        if 9 <= i % 13 < 12:
+            plate = face(full, i)
+            (directory / f"face-{i}.spz").write_bytes(pack(plate))
+            total += len(plate.alphas)
     wad = optics.OUT / "cards.wad"
     write_wad(wad, lumps)
-    print(f"High Card: {total:,} degree-four splats, {wad.stat().st_size:,} bytes")
+    print(f"High Card: {total:,} degree-four splats, {wad.stat().st_size:,} bytes in the opening pack")

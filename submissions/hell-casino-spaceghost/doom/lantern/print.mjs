@@ -1,5 +1,5 @@
 // Make the compact card fans from the actual SH4 meshes and camera.
-// Run against a local bridge with the freshly generated cards.wad.
+// Run against a local bridge with the freshly generated pack and plates.
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { graphicsArgs } from "../../checks/graphics.mjs";
@@ -25,7 +25,7 @@ try {
   );
   await page.goto(url);
   const { bytes, width, height } = await page.evaluate(async (backend) => {
-    const { openPieces } = await import("./lantern/croupier.js");
+    const { openPieces, loadPlate } = await import("./lantern/croupier.js");
     const abort = new AbortController();
     let fault;
     const view = await openPieces("album", backend, abort.signal, (error) => {
@@ -47,9 +47,12 @@ try {
       // for a face-down card. It occupies the slot after the last spade.
       const tile = index === 0 ? 52 : index - 1;
       const id = tile === 52 ? 255 : tile;
+      await loadPlate(id, abort.signal);
       await view.draw({ id });
       await view.draw({ id });
       if (fault) throw fault;
+      if (id < 52 && id % 13 >= 9 && id % 13 < 12 && Number(canvas.dataset.splats) < 200000)
+        throw Error("Missing full portrait at " + id);
       const x = (tile % 7) * w,
         y = Math.floor(tile / 7) * h;
       ctx.drawImage(

@@ -160,7 +160,7 @@ def pack_cloud(raw):
 def encode(name, cloud):
     count = len(cloud.alphas)
     colors, harmonics = bake(name, cloud)
-    header = struct.pack("<4sIIBBBB", b"NGSP", 3, count, 4, 12, 1, 0)
+    header = struct.pack("<4sIIBBBB", b"NGSP", 3, count, 4, cloud.position_bits, 1, 0)
     raw = b"".join((header, cloud.positions, cloud.alphas, colors,
                     cloud.scales, cloud.rotations, harmonics))
     assert len(raw) == 16 + 92 * count

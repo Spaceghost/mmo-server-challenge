@@ -126,7 +126,7 @@ CASINO_VULKAN=1 node research/scaling/turns.mjs http://127.0.0.1:8090/ build/pri
 
 </details>
 
-The shipping SPZ set has 8,100,170 Gaussians in 197 clouds (71,455,697 bytes including the card archive). The original PR had 437,150 across nine files, with a single colour per Gaussian. The [saloon carvings](lantern/saloon.py) include a raised compass rose on each of the six returns over the pilot glass. On the two counters, each leather cushion has a darker hollow under the brass stud and two raised seams. The browser streams the current view and the rooms the player visits. The [deck check](../checks/glass.mjs) decodes the tiles and verifies floor splats at the BSP floor height in each of MAP01’s 28,785 walkable cells, including the four brass destination inlays. 4,567,999 Gaussians have nonzero fourth-order coefficients. The [lighting check](../checks/lighting.mjs) renders the same scene three times, zeroing just the fourth band for the middle frame. It checks the pixel changes against the two matching renders.
+The shipping SPZ set has 10,695,872 Gaussians in 209 clouds (80,516,285 bytes including the card archive). The original PR had 437,150 across nine files, with a single colour per Gaussian. The [saloon carvings](lantern/saloon.py) include a raised compass rose on each of the six returns over the pilot glass. On the two counters, each leather cushion has a darker hollow under the brass stud and two raised seams. The browser streams the current view and the rooms the player visits. The [deck check](../checks/glass.mjs) decodes the tiles and verifies floor splats at the BSP floor height in each of MAP01’s 28,785 walkable cells, including the four brass destination inlays. 6,363,806 Gaussians have nonzero fourth-order coefficients. The [lighting check](../checks/lighting.mjs) renders the same scene three times, zeroing just the fourth band for the middle frame. It checks the pixel changes against the two matching renders.
 
 ### Playing in the parlors
 
@@ -148,13 +148,17 @@ I measured cold views at all 30 seats, using each seat’s heading and the hardw
 
 [![The reels, roulette, dice and a king against a queen](proof/wagers.webp)](proof/wagers.webp)
 
-At the seat the [croupier](../web/lantern/croupier.js) animates a second set of [movable pieces](lantern/turntable.py). The three reels share the same cylinder, the wheel has all 37 pockets and both dice have six fully marked sides. [High Card](lantern/cardcase.py) deals from a small PWAD containing a double-sided blank and 52 sets of ink. It decodes the paper once and only the faces seen in play. The 12 court portraits come from the ship’s gallery. **4K** gives the pieces a 4,096 × 1,510 drawing surface on hardware. The latest wager always keeps its final pose when the GPU queue fills.
+At the seat the [croupier](../web/lantern/croupier.js) animates a second set of [movable pieces](lantern/turntable.py). The three reels share the same cylinder, the wheel has all 37 pockets and both dice have six fully marked sides. [High Card](lantern/cardcase.py) deals from a small PWAD containing a double-sided blank and 52 sets of ink. It decodes the paper once and only the faces seen in play. **4K** gives the pieces a 4,096 × 1,510 drawing surface on hardware. The latest wager always keeps its final pose when the GPU queue fills.
+
+The 2.17 MB deck includes a complete set of cards, with 128 × 128 studies of the ship’s crew for the twelve court faces. The [rank outlines](lantern/ranks.py) use cubic curves. A scan across the outline fills the ink with flattened Gaussians. The card positions use 16 fractional bits per axis, since the paper is less than half a scene unit tall. The ship uses twelve.
+
+After showing a jack, queen or king, the hardware renderer fetches that portrait at its original 512 × 512 resolution. It replaces the ink only if the card is still on display. A failed download leaves the smaller image in place. The [deck check](../checks/glass.mjs) verifies that each pair of models has identical indices in the corners.
 
 The [card case](../web/album.js) borrows the compressed deck from High Card. It keeps just the blank and the inspected face on the GPU. Enlarge moves the same canvas into a dialog. Turning a card shows the reverse of the paper, with its own relief and lighting. Closing the case releases the models and graphics context. The [album check](../checks/album.mjs) also exercises keyboard navigation, small screens and a missing deck.
 
 Poker, blackjack and the other small hands use [prints](../web/lantern/impressions.webp) of the same degree-four Gaussians. The back always uses a single tile. A hidden hand exposes no face index. A failed print download leaves the original pip and rank art in place. Classic keeps that art throughout.
 
-To reprint after baking `cards.wad`, start the bridge and run the [press](lantern/print.mjs) from the submission directory with the same Chromium and Playwright setup as the browser checks. Use a hardware adapter. Each of the 53 images must cover the card, be distinct and start at 2,882 × 4,096 pixels. The final sheet has 304 × 432 pixels per impression.
+To reprint after baking `cards.wad` and `court/*.spz`, start the bridge and run the [press](lantern/print.mjs) from the submission directory with the same Chromium and Playwright setup as the browser checks. Use a hardware adapter. Each of the 53 images must cover the card, be distinct and start at 2,882 × 4,096 pixels. The press waits for every full portrait. The final sheet has 304 × 432 pixels per impression.
 
 ```sh
 CASINO_VULKAN=1 node doom/lantern/print.mjs http://127.0.0.1:8090/ web/lantern/impressions.webp webgpu

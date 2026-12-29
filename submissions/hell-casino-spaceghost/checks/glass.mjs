@@ -452,7 +452,12 @@ for (let i = -1; i < 52; ++i) {
   files.set(name,null);
 }
 assert.equal(distinct.size, 53);
-for (const prefix of ["", "deck/"]) {
+assert(cards.length < 2500000, "Keep the opening deck small");
+for (let i = 0; i < 52; ++i) {
+  if (i % 13 >= 9 && i % 13 < 12) files.set("court/face-" + i, null);
+}
+const courtPrints = new Set();
+for (const prefix of ["", "deck/", "court/"]) {
   const local = readdirSync(new URL(prefix, directory)).filter(name => name.endsWith(".spz"));
   for (const name of local) assert(files.has(prefix + name.slice(0, -4)), "Stale cloud " + name);
 }
@@ -470,7 +475,9 @@ for (const [name, expected] of files) {
   const count = data.readUInt32LE(8);
   assert.equal(data.toString("ascii", 0, 4), "NGSP", name);
   assert.equal(data.readUInt32LE(4), 3);
-  assert.deepEqual([...data.subarray(12, 16)], [4, 12, 1, 0]);
+  const plate = name.startsWith("court/");
+  const bits = inks.has(name) || plate ? 16 : 12;
+  assert.deepEqual([...data.subarray(12, 16)], [4, bits, 1, 0]);
   assert.equal(data.length, 16 + 92 * count, name);
   if (expected != null) assert.equal(count, expected, name);
   const origin = origins.get(name);
@@ -558,7 +565,7 @@ for (const [name, expected] of files) {
       }
     }
   }
-  const point = (i, axis) => data.readIntLE(16 + 9*i + 3*axis, 3) / 64;
+  const point = (i, axis) => data.readIntLE(16 + 9*i + 3*axis, 3) * 64 / (1 << bits);
   if (name.startsWith("FACE")) {
     const id = Number(name.slice(4));
     const rank = id % 13, suit = Math.floor(id / 13);
@@ -581,8 +588,24 @@ for (const [name, expected] of files) {
     } else if (rank === 12) {
       assert(count > 3000, name + " needs the ace engraving");
     } else {
-      assert(count > 25000, name + " needs a court portrait");
+      assert(count > 12000 && count < 35000, name + " needs a compact portrait");
     }
+  }
+  if (plate) {
+    // The full engraving keeps the exact rank and corner pips of its
+    // matching proof. They precede the painted oval in both models.
+    const id = Number(name.slice("court/face-".length));
+    assert(count > 200000, "Missing full portrait on " + name);
+    const proof = gunzipSync(inks.get("FACE" + id));
+    const n = proof.readUInt32LE(8);
+    let corner = 0;
+    while (corner < n && Math.abs(proof.readIntLE(16 + 9*corner,3)) > 5.8 * 1024) ++corner;
+    assert(corner > 300, name + " has no index");
+    for (const [prefix,width] of [[0,9], [9,1], [10,3], [13,3], [16,4]]) {
+      const start = 16 + count*prefix, small = 16 + n*prefix;
+      assert(data.subarray(start, start+corner*width).equals(proof.subarray(small, small+corner*width)), name);
+    }
+    courtPrints.add(packed.toString("base64"));
   }
   if (name === "play-reel") {
     // Every payoff needs enamel raised above the full cylinder.
@@ -926,4 +949,5 @@ try {
   interrupted.dispose();
 }
 assert.equal(allocated.size, 0);
+assert.equal(courtPrints.size, 12);
 console.log({ clouds: files.size, total, fourthOrder, bytes, walkable });

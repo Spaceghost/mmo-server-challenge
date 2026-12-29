@@ -39,19 +39,42 @@ function ink(wad, key) {
   return new Uint8Array(view.buffer, view.byteOffset, view.byteLength).slice();
 }
 
-// One stock mesh per visible card. The High Card hand and the card case
-// share the same ink, ordering and lifetime rules, including cancellation.
+// The small, self-contained WAD is enough to play a complete hand.
+// Only the twelve court faces have a second plate at source resolution.
+const plates = new Map();
+function isCourt(id) {
+  return id >= 0 && id < 52 && id % 13 >= 9 && id % 13 < 12;
+}
+export async function loadPlate(id, signal) {
+  if (!isCourt(id) || plates.has(id)) return;
+  const encoded = await get("court/face-" + id + ".spz", signal);
+  signal.throwIfAborted();
+  plates.set(id, new Uint8Array(encoded));
+}
+
 function printing(card, wad, make, release, signal) {
   let printed;
-  return async (id) => {
-    if (printed?.id === id) return;
-    const mesh = make(ink(wad, "FACE" + id));
-    await mesh.initialized;
-    signal.throwIfAborted();
-    checkLighting([mesh]);
+  return async function print(id) {
+    const plate = plates.get(id);
+    if (printed?.id === id && printed.plate === plate) return;
+    let mesh;
+    try {
+      mesh = make(plate ? plate.slice() : ink(wad, "FACE" + id));
+      await mesh.initialized;
+      signal.throwIfAborted();
+      checkLighting([mesh]);
+      if (plate && mesh.numSplats < 200000) throw Error("Incomplete portrait");
+    } catch (error) {
+      if (!plate || signal.aborted) throw error;
+      if (mesh) release(mesh);
+      if (plates.get(id) === plate) plates.delete(id);
+      console.warn("Keeping the compact portrait", error.message);
+      // An invalid high-resolution plate must not spoil a valid deal.
+      return print(id);
+    }
     if (printed) release(printed.mesh);
     card.add(mesh);
-    printed = { id, mesh };
+    printed = { id, mesh, plate };
   };
 }
 
@@ -236,6 +259,13 @@ export async function openPieces(game, backend, signal, lost) {
         const rgba = sample.getImageData(0, 0, 18, 8).data;
         if (!rgba.some((alpha, i) => i % 4 === 3 && alpha > 155)) throw Error("Empty parlor instrument");
       }
+      if (wad) {
+        let rows = 0;
+        scene.traverse((mesh) => {
+          if (mesh instanceof SplatMesh) rows += mesh.numSplats;
+        });
+        if (+canvas.dataset.splats !== rows) canvas.dataset.splats = String(rows);
+      }
       device.submitted();
     }
     await paint(
@@ -248,13 +278,30 @@ export async function openPieces(game, backend, signal, lost) {
     signal.throwIfAborted();
     if (closed) throw Error("Lost the table");
     canvas.dataset.degree = "4";
-    canvas.dataset.splats = String(scene.children.reduce((n, m) => n + (m.numSplats || 0), 0));
+    if (!wad) canvas.dataset.splats = String(scene.children.reduce((n, m) => n + (m.numSplats || 0), 0));
     signal.addEventListener("abort", dispose, { once: true });
     let busy = false,
       pending;
+    // Never wait for a portrait before playing. A late plate may refine
+    // the current pose but must never put an old card back on the table.
+    const requested = new Set();
+    let current;
+    function refine(id) {
+      if (!isCourt(id) || requested.has(id) || plates.has(id)) return;
+      requested.add(id);
+      loadPlate(id, signal)
+        .then(() => {
+          if (!closed && (current.id === id || current.values?.[0] === id || current.values?.[1] === id))
+            draw(current);
+        })
+        .catch((error) => {
+          if (!closed) console.warn("Keeping the compact portrait", error.message);
+        });
+    }
     async function draw(next) {
-      pending = next;
-      if (busy || closed) return;
+      if (closed) return;
+      current = pending = next;
+      if (busy) return;
       busy = true;
       try {
         while (pending && !closed) {
@@ -265,6 +312,13 @@ export async function openPieces(game, backend, signal, lost) {
           const state = pending;
           pending = null;
           await paint(state);
+          if (!closed && current === state && wad && !software) {
+            if (portrait) refine(state.id);
+            else if (state.values) {
+              refine(state.values[0]);
+              refine(state.values[1]);
+            }
+          }
         }
       } catch (error) {
         fail(error);
