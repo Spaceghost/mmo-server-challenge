@@ -34,7 +34,32 @@ Look past the clock at the Belle. The [second packet](lantern/nightboat.py) lies
 
 Both engines supply the camera, collision geometry and native frame. The same [deck carver](lantern/promenade.py) follows the WAD floors, walls and fixtures, with separate [furnishings](lantern/rooms.py) in the saloons. The stair, three pavilions, two fighting rings and two freight districts have dedicated models. The [streamer](../web/lantern/stream.js) brings in the rest of the packet in 640-unit tiles, starting with the floor underfoot. There are 97 deck tiles and ten separate models. Each uses a local origin for precision. Materials and light use map coordinates so that a board can cross a tile seam. The native view covers a missing or damaged tile.
 
-On hardware, [577 rays](../web/lantern/sight.js) follow open sectors in front of the camera. This keeps the north stair visible from the register without loading the far cabins behind the player. Nearby tiles behind the camera stay decoded for the return trip. The [streamer](../web/lantern/stream.js) can also retain up to 300,000 recently hidden splats when the current view leaves space for them. Each requested tile reserves its full count during transfer. Nearby tiles behind the camera consume no budget before their first appearance. The streamer only keeps extra tiles up to a combined 1,200,000 splats and always gives priority to the current view. Software adapters use a smaller local radius.
+On hardware the [deck loader](../web/lantern/sight.js) traces 577 rays along open sectors. It requests the tile underfoot first. After that, it estimates how much of the picture each tile covers. It projects the floors, ceilings and walls in each sightline and weights a third of the opening for furniture. This puts the hall and chandelier ahead of the closer side cabins when you board. Turning toward a cabin brings it forward in the queue. The ranking never removes a Gaussian from the finished view.
+
+The [streamer](../web/lantern/stream.js) keeps nearby tiles decoded for the return trip. It can also hold up to 300,000 recently hidden splats when there’s room within a total of 1,200,000. A file that finishes decoding mid-turn can use that space without appearing behind the player. A jump to a different room discards obsolete transfers. Requests for the new view reserve their full counts and take priority over the cache. Software adapters use a smaller radius and fetch the nearest tiles first.
+
+<details>
+<summary>How much of the view arrives first</summary>
+
+The [WebGPU comparison](../research/scaling/deck-loading.mjs) sampled 160 camera positions in open MAP01 cells. Each view uses Doom’s eye height and the same fourth-order splats for both loading orders. At each budget it draws the tiles that fit, in request order, then compares the image with the complete view. The numbers below are mean absolute differences across premultiplied red, green, blue and alpha channels at 1,024 × 640. Lower is better. The estimates cover the splat layer. They exclude transfer timing, native detail underneath and the foreground.
+
+| Loading budget | Views | Nearest first | Projected coverage | Improved | Unchanged | Worse |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| First 3 tiles | 153 | 9.239 | 5.409 | 109 | 42 | 2 |
+| First 5 tiles | 142 | 4.262 | 2.235 | 113 | 22 | 7 |
+| 25% of remaining bytes | 159 | 9.505 | 6.635 | 81 | 60 | 18 |
+| 50% of remaining bytes | 159 | 4.307 | 2.128 | 105 | 30 | 24 |
+| 75% of remaining bytes | 159 | 1.815 | 0.828 | 106 | 32 | 21 |
+
+Each row excludes views already complete within its budget. Byte budgets start after the tile underfoot and use compressed SPZ sizes. When a large tile comes first, fewer tiles may fit in the same number of bytes. At half the remaining bytes the average error dropped **50.6%**.
+
+With the [bridge running](../README.md#challenge-build), Playwright Core and a WebGPU-capable Chromium, run the comparison from the submission directory. For a Vulkan adapter set `CASINO_VULKAN=1`.
+
+```sh
+node research/scaling/deck-loading.mjs http://127.0.0.1:8090
+```
+
+</details>
 
 Even a narrow door can admit an entire tile. To keep a chandelier in the next room from shining through a solid panel, [the deck painter](../web/lantern/bulkheads.js) writes depth for **1,366 exposed wall spans** before blending the Gaussians. Each span faces the open bay and follows its true sill and lintel. A six-unit recess leaves room for the gilded trim on this side. The pass writes no colour, so the native wall and its clipped actors stay visible. The [browser check](../checks/lighting.mjs) covers half the camera with a test wall and reads back both halves in WebGL2 and WebGPU.
 

@@ -11,9 +11,12 @@ export function neighborhood(x, y, reach, distant) {
     const dy = Math.max(0, Math.abs(y - j * size) - size / 2);
     const distance = Math.hypot(dx, dy);
     if (distance > reach && !distant?.[index]) continue;
-    result.push({ key: i + "_" + j, x: i * size, y: j * size, count, distance });
+    // Finish the floor under the camera first, even at a corner.
+    // After that, prefer the tiles with the most projected coverage.
+    const priority = distance === 0 ? Number.MAX_VALUE : distant?.[index] ?? 0;
+    result.push({ key: i + "_" + j, x: i * size, y: j * size, count, distance, priority });
   }
-  return result.sort((a, b) => a.distance - b.distance);
+  return result.sort((a, b) => b.priority - a.priority || a.distance - b.distance);
 }
 
 const turn = .035;
@@ -43,26 +46,36 @@ export function promenade(scene, makeMesh, invalidate, software) {
   const reach = software ? 370 : 870;
   const resident = new Map(), loading = new Set(), failed = new Set();
   const hidden = new Map();
+  let visit = 0, spare = 0;
   let wanted = [], lastX, lastY, lastYaw, disposed = false;
   async function load(tile) {
+    const start = visit;
     loading.add(tile.key);
     let mesh;
     try {
       mesh = makeMesh("deck/" + tile.key);
       await mesh.initialized;
-      if (disposed || !wanted.some(t => t.key === tile.key)) {
+      const visible = wanted.some(t => t.key === tile.key);
+      if (disposed || (!visible && (start !== visit || tile.count > spare))) {
         mesh.dispose();
         return;
       }
       if (mesh.numSplats !== tile.count || mesh.splats.getNumSh() !== 4)
         throw Error("Unexpected deck tile " + tile.key);
       mesh.position.set(tile.x / 64, 0, -tile.y / 64);
+      // A turn can hide a tile while it is still decoding. Keep it
+      // within the same budget as tiles that finished before the turn.
+      if (!visible) {
+        mesh.visible = false;
+        hidden.set(tile.key, mesh);
+        spare -= mesh.numSplats;
+      }
       resident.set(tile.key, mesh);
       scene.add(mesh);
-      invalidate();
+      if (visible) invalidate();
     } catch (error) {
       mesh?.dispose();
-      if (disposed) return;
+      if (disposed || !wanted.some(t => t.key === tile.key)) return;
       failed.add(tile.key);
       console.warn("Using the native deck in tile", tile.key, error.message);
     } finally {
@@ -95,6 +108,7 @@ export function promenade(scene, makeMesh, invalidate, software) {
           Math.round(lastX / size) === Math.round(x / size) &&
           Math.round(lastY / size) === Math.round(y / size)) return;
       const jumped = Math.abs(lastX - x) > size / 2 || Math.abs(lastY - y) > size / 2;
+      if (jumped) ++visit;
       lastX = x;
       lastY = y;
       lastYaw = yaw;
@@ -133,6 +147,7 @@ export function promenade(scene, makeMesh, invalidate, software) {
         resident.delete(key);
         hidden.delete(key);
       }
+      spare = Math.max(0, limit - cached);
       // Retry an interrupted download on the next visit.
       for (const key of failed) if (!keep.some(t => t.key === key)) failed.delete(key);
       pump();

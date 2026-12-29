@@ -438,7 +438,17 @@ const lookingAcross = sight(0, -165, Math.PI / 2);
 const forwardStair = tiles.findIndex(([x,y]) => x === 0 && y === Math.round(3743/size));
 const aftStair = tiles.findIndex(([x,y]) => x === 0 && y === -Math.round(3743/size));
 assert(tiles.length < 128 && !(size % (2*bay)), "sight cell encoding");
-assert.equal(boarding[forwardStair], 1, "Open north sightline must reach the stair");
+assert(boarding[forwardStair] > 0, "Open north sightline must reach the stair");
+const centerTile = tiles.findIndex(([x,y]) => x === 0 && y === 0);
+assert(boarding[centerTile] > boarding[forwardStair]);
+assert(boarding.every(value => Number.isFinite(value) && value >= 0));
+assert(lookingAcross.every(value => Number.isFinite(value) && value >= 0));
+const facing = neighborhood(0, -165, 870, boarding).filter(t => inView(t, 0, -165, 0));
+assert.equal(facing[0].key, "0_0");
+assert.equal(facing[1].key, "0_1", "The hall ahead fills more of the screen than the closer wings");
+assert.equal(neighborhood(0, -165, 870, lookingAcross)[1].key, "1_0");
+const corner = neighborhood(320, 320, 870, sight(320, 320, .4));
+assert(corner.slice(0, 4).every(t => t.distance === 0));
 assert.equal(boarding[aftStair], 0);
 assert.equal(lookingAcross[forwardStair], 0);
 assert(!sight(0, 10000, 0).some(Boolean));
@@ -530,6 +540,36 @@ for (const finish of waiting.splice(0)) finish();
 await turn();
 assert.equal(allocated.size, 0);
 assert.equal(waiting.length, 0);
+// Turn around during the first transfer. A late tile must never draw
+// behind the eye. Only hardware keeps the decoded cloud for the return.
+for (const software of [false, true]) {
+  const ahead = [];
+  const glance = promenade(scene, key => {
+    const mesh = open(key);
+    if (key === "deck/0_1") ahead.push(mesh);
+    return mesh;
+  }, () => {}, software);
+  const boot = glance.prime(0, 64);
+  waiting.shift()();
+  await boot;
+  glance.update(0, 64, 0);
+  assert.equal(ahead.length, 1);
+  glance.update(0, 64, Math.PI);
+  for (const finish of waiting.splice(0)) finish();
+  await turn();
+  assert(!glance.meshes().includes(ahead[0]));
+  assert.equal(live.has(ahead[0]), !software);
+  glance.update(0, 64, 0);
+  while (waiting.length) {
+    for (const finish of waiting.splice(0)) finish();
+    await turn();
+  }
+  assert(glance.complete());
+  assert.equal(ahead.length, software ? 2 : 1);
+  assert(glance.meshes().includes(ahead.at(-1)));
+  glance.dispose();
+  assert.equal(allocated.size, 0);
+}
 // Repeatedly look past either side of the register. The extra tiles
 // disappear from the draw list, then return without a fresh download.
 const unseen = tiles.find(([x,y]) => x === 0 && y === -1);
