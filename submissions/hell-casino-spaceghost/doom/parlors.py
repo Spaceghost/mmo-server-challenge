@@ -2,6 +2,8 @@
 from furnishings import brass, stroke
 from art import Picture
 
+KEY_SHELF = 27
+
 
 def furnish(p, cabin, engine, garden):
     p.stations = []
@@ -30,10 +32,11 @@ def furnish(p, cabin, engine, garden):
             for n, dx in enumerate((-384, -256, -128, 128, 256, 384)):
                 cx, cy = x+dx, y+dy
                 skin = "MODWALL2" if (row+n+ring)%2 else "MODWALL1"
-                p.rect(cx-32, cy, cx+32, cy+32, wood.alter(wall=skin, step=85, floor="HCGILT", walk=False, light=236))
+                p.rect(cx-32, cy, cx+32, cy+32, wood.alter(wall=skin, step=85, floor="HCGILT",
+                                                          walk=False, light=236, key_shelf=KEY_SHELF))
                 # The low key shelf belongs to the cabinet, not to its walking aisle.
                 ledge = cy+32 if row == 0 else cy-32
-                p.rect(cx-32, ledge, cx+32, ledge+32, wood.alter(step=27, wall="PANEL3", floor="HCIRON", walk=False))
+                p.rect(cx-32, ledge, cx+32, ledge+32, wood.alter(step=KEY_SHELF, wall="PANEL3", floor="HCIRON", walk=False))
                 p.stations.append(dict(game="slots", parlor=title, x=cx, y=cy+(105 if row == 0 else -76), face=180 if row == 0 else 0))
         for game_id, dx, dy, cloth in [
             ("roulette", -320, 0, "HCWHEEL"), ("dice", 320, 0, "HCDICE"), ("war", 160, 64, "HCCARDS"),

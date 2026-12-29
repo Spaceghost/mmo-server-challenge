@@ -194,6 +194,28 @@ for(const [site,originY] of [["extraction",0],["hunt",2240]]) {
 assert.deepEqual(deck.basin.BOUNDS,[[-1024,-768,1024,768]]);
 assert.equal(deck.stations.length,30);
 assert.equal(deck.stations.filter(s=>s.game==="slots").length,24);
+// Each native cabinet has one complete instruction plate over its keys.
+// The remaining three faces must be wood, including the two narrow ends.
+const machineFronts = new Set();
+for (const line of deck.map.linedefs) {
+  if (line.leftSidedef < 0) continue;
+  const a = deck.map.vertices[line.startVertex], b = deck.map.vertices[line.endVertex];
+  const sides = [line.rightSidedef, line.leftSidedef].map(i => deck.map.sidedefs[i]);
+  for (let i = 0; i < 2; i++) {
+    if (deck.map.sectors[sides[1-i].sector].floorHeight !== 85) continue;
+    const {sector, xOffset, lowerTexture} = sides[i];
+    if (deck.map.sectors[sector].floorHeight === 27) {
+      assert.match(lowerTexture, /^MODWALL[12]$/);
+      assert.equal(xOffset, 0);
+      assert.equal(a.y, b.y);
+      assert.equal(Math.abs(b.x-a.x), 64);
+      machineFronts.add([(a.x+b.x)/2, a.y].join());
+    } else assert.equal(lowerTexture, "PANEL3");
+  }
+}
+assert.equal(machineFronts.size, 24);
+for (const {x,y,face,game} of deck.stations)
+  if (game === "slots") assert(machineFronts.has([x,y+(face === 180 ? -73 : 76)].join()));
 for(const station of deck.stations){
   assert(deck.nav.canWalk(station.x,station.y), JSON.stringify(station));
   assert(deck.nav.path({x:0,y:-165}, station).length, station.game+" has a route");

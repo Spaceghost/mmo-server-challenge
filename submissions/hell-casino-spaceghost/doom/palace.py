@@ -18,6 +18,7 @@ class Finish:
     tag: int = 0
     special: int = 0
     walk: bool = True
+    key_shelf: int | None = None
 
     def alter(self, **changes):
         return replace(self, **changes)
@@ -396,6 +397,14 @@ def geometry(p):
 
     def side(s, mid, other, offset):
         trim = sectors[other].wall if other is not None else "PANEL3"
+        # Only the riser above a machine's keyboard carries a reel face.
+        # Start it at the left jamb, independent of the texture phase on
+        # the rest of the wall. Both native maps use this same sidedef.
+        if other is not None and sectors[other].key_shelf is not None:
+            if sectors[s].step == sectors[other].key_shelf:
+                offset = 0
+            else:
+                trim = "PANEL3"
         sides.append((offset, 0, "PANEL8", trim, mid, s))
         return len(sides) - 1
 

@@ -31,7 +31,7 @@ class Cabinet(Cloud):
         super().tube(a, b, radius, color, material, max(sides, math.ceil(19*radius)))
 
 
-def turning(c, x, profile, color, material):
+def turning(c, x, profile, color, material, z=0):
     """Turn the bell and each foot on a lathe. Sample rings along the
     profile, with a distinct normal and tangent for every curved surface.
     """
@@ -48,7 +48,7 @@ def turning(c, x, profile, color, material):
                 u,v = math.cos(a),math.sin(a)
                 normal = (dh*u/length,-dr/length,dh*v/length)
                 dye = shade(color,.79+.27*normal[1]+.11*u)
-                c.dot((x+radius*u,h+t*dh,radius*v),(.19,.19,3.8*radius/sides),
+                c.dot((x+radius*u,h+t*dh,z+radius*v),(.19,.19,3.8*radius/sides),
                       dye,quat=yaw(a),material=material,normal=normal)
 
 

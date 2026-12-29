@@ -12,7 +12,16 @@ import { pavilions } from "./pavilions.js";
 import { tide, floatHull, modelBoat, modelScale } from "./mooring.js";
 import { clipDoor } from "./clip.js";
 
-async function openBackend(canvas, gpu, lost) {
+// The deck and all four parlor games share the same renderer settings.
+// Both live views can receive new poses faster than the device displays
+// them. Let each caller decide whether to drop or defer a busy frame.
+export async function openBackend(canvas, gpu, lost) {
+  let software = false;
+  if (gpu) {
+    const adapter = await navigator.gpu?.requestAdapter();
+    if (!adapter) throw Error("No WebGPU adapter");
+    software = adapter.info?.isFallbackAdapter;
+  }
   const options = { canvas, alpha: true, antialias: false };
   let renderer;
   try {
@@ -24,31 +33,65 @@ async function openBackend(canvas, gpu, lost) {
       renderer = new WebGLRenderer(options);
     }
     renderer.setClearColor(0, 0);
+    const gl = renderer.isWebGLRenderer ? renderer.getContext() : null;
+    const info = gl?.getExtension("WEBGL_debug_renderer_info");
+    if (info) software = /swiftshader|llvmpipe|software/i.test(gl.getParameter(info.UNMASKED_RENDERER_WEBGL));
     canvas.addEventListener("webglcontextlost", lost, { once: true });
-    return renderer;
+    const fences = [];
+    const queue = renderer.backend?.isWebGPUBackend && renderer.backend.device.queue;
+    let pending = 0;
+    function settled() { --pending; }
+    function busy() {
+      // WebGL has no work-done promise. Poll only the oldest fence.
+      if (fences.length >= 2) {
+        if (gl.clientWaitSync(fences[0], 0, 0) === gl.TIMEOUT_EXPIRED) return true;
+        gl.deleteSync(fences.shift());
+      }
+      return pending >= 2;
+    }
+    function submitted() {
+      if (queue) {
+        ++pending;
+        queue.onSubmittedWorkDone().then(settled, settled);
+      } else if (gl) {
+        const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+        if (fence) fences.push(fence);
+        gl.flush();
+      }
+    }
+    function dispose() {
+      canvas.removeEventListener("webglcontextlost", lost);
+      for (const fence of fences) gl.deleteSync(fence);
+      fences.length = 0;
+      renderer.dispose();
+    }
+    return { renderer, software, busy, submitted, dispose };
   } catch (error) {
     renderer?.dispose();
     throw error;
   }
 }
 
+export function ellipses(renderer, onDirty) {
+  return new GaussianSplatRenderer({
+    renderer,
+    // Keep every ellipse that can affect the eight-bit canvas. Extend
+    // opaque Gaussians to the half-step of the alpha channel. Fainter
+    // sources stop sooner at the same threshold in both backends.
+    minPixelRadius: 0,
+    minAlpha: 0.5 / 255,
+    maxStdDev: Math.sqrt(2 * Math.log(510)),
+    clipXY: 1.6,
+    fastSort: false,
+    preBlurAmount: 0,
+    blurAmount: 0.3,
+    onDirty,
+  });
+}
+
 export async function landing(canvas, gpu, lost, { capture = false, signal } = {}) {
-  let software = false;
-  if (gpu) {
-    const adapter = await navigator.gpu?.requestAdapter();
-    if (!adapter) throw Error("No WebGPU adapter");
-    software = adapter.info?.isFallbackAdapter;
-  }
-  const renderer = await openBackend(canvas, gpu, lost);
-  const gl = renderer.isWebGLRenderer ? renderer.getContext() : null;
-  if (gl) {
-    const info = gl.getExtension("WEBGL_debug_renderer_info");
-    if (info)
-      software = /swiftshader|llvmpipe|software/i.test(
-        gl.getParameter(info.UNMASKED_RENDERER_WEBGL),
-      );
-  }
-  const fences = [];
+  const device = await openBackend(canvas, gpu, lost);
+  const { renderer, software } = device;
   const scene = new Scene();
   // Doom uses a 90-degree horizontal FOV on its 640 by 400 logical frame.
   const camera = new PerspectiveCamera(
@@ -79,29 +122,12 @@ export async function landing(canvas, gpu, lost, { capture = false, signal } = {
     cart = null;
     for (const mesh of new Set([...sets.values()].flat())) mesh.dispose();
     sets.clear();
-    for (const fence of fences) gl.deleteSync(fence);
-    fences.length = 0;
     painter?.dispose();
-    renderer.dispose();
+    device.dispose();
   }
   try {
     let dirty = true;
-    painter = new GaussianSplatRenderer({
-      renderer,
-      // Keep every ellipse that can affect the eight-bit canvas. Extend
-      // opaque Gaussians to the half-step of the alpha channel. Fainter
-      // sources stop sooner at the same threshold in both backends.
-      minPixelRadius: 0,
-      minAlpha: 0.5 / 255,
-      maxStdDev: Math.sqrt(2 * Math.log(510)),
-      clipXY: 1.6,
-      fastSort: false,
-      preBlurAmount: 0,
-      blurAmount: 0.3,
-      onDirty: () => {
-        dirty = true;
-      },
-    });
+    painter = ellipses(renderer, () => { dirty = true; });
     scene.add(painter);
     let priorWidth = 0,
       priorHeight = 0;
@@ -207,26 +233,10 @@ export async function landing(canvas, gpu, lost, { capture = false, signal } = {
     // finishes one. Keep at most two scene draws in flight. Every live
     // frame supplies the newest pose, so an omitted turn needs no retry.
     // Selection probes and the frame-by-frame recorder must never skip.
-    const queue = !capture && renderer.backend?.isWebGPUBackend
-      ? renderer.backend.device.queue : null;
-    let pending = 0;
-    function settled() { --pending; }
     function present(...pose) {
-      // WebGL has no work-done promise. Check only the oldest fence,
-      // and let the next frame supply a fresher pose if it is still busy.
-      if (fences.length >= 2) {
-        if (gl.clientWaitSync(fences[0], 0, 0) === gl.TIMEOUT_EXPIRED) return false;
-        gl.deleteSync(fences.shift());
-      }
-      if (pending >= 2 || !draw(...pose)) return false;
-      if (queue) {
-        ++pending;
-        queue.onSubmittedWorkDone().then(settled, settled);
-      } else if (!capture && gl) {
-        const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
-        if (fence) fences.push(fence);
-        gl.flush();
-      }
+      if (!capture && device.busy()) return false;
+      if (!draw(...pose)) return false;
+      if (!capture) device.submitted();
       return true;
     }
     async function prime(pose) {

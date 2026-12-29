@@ -1,0 +1,244 @@
+// Full cylinders, cubes, cards and a single-zero wheel. A wager only supplies
+// the stopping positions. No random game state is generated here.
+import { WadParser } from "../vendor/wad-parser.js";
+import { Scene, PerspectiveCamera, SplatMesh } from "./library.js";
+import { ellipses, openBackend } from "./paint.js";
+
+const tau = 2 * Math.PI;
+const assets = {
+  slots: ["bezel", "reel"],
+  roulette: ["wheel", "pearl"],
+  dice: ["ivory", "ruby"],
+};
+
+// Read the same PWAD directory as MAP01. Each lump is an independent
+// gzip SPZ. Decode only the stock and the two faces the house dealt.
+function ink(wad, key) {
+  const lump = wad.getLumpByName(key);
+  if (!lump) throw Error("Missing " + key);
+  const view = wad.getLumpData(lump);
+  return new Uint8Array(view.buffer, view.byteOffset, view.byteLength).slice();
+}
+
+async function highCard(stock, wad, make, release, signal) {
+  const house = await borrow(stock);
+  const cards = [stock, house];
+  const printed = [];
+  return async ({ values, t }) => {
+    if (values) {
+      for (let i = 0; i < cards.length; i++) {
+        const old = printed[i];
+        if (old?.id === values[i]) continue;
+        const mesh = make(ink(wad, "FACE" + values[i]));
+        await mesh.initialized;
+        signal.throwIfAborted();
+        checkLighting([mesh]);
+        if (old) release(old.mesh);
+        cards[i].add(mesh);
+        printed[i] = { id: values[i], mesh };
+      }
+    }
+    for (let i = 0; i < 2; i++) {
+      const side = i ? 1 : -1;
+      const phase = values ? Math.min(1, Math.max(0, (t - 0.12 * i) / 0.88)) : 0;
+      const turn = (1 + Math.cos(Math.PI * phase)) * 0.5;
+      const lift = Math.sin(turn * Math.PI);
+      cards[i].position.set((side * 15.7) / 64, (-2.02 + 1.81 * lift) / 64, (4 * lift) / 64);
+      cards[i].rotation.set(-0.065 * lift, side * turn * Math.PI, side * 0.028, "ZXY");
+    }
+  };
+}
+
+function checkLighting(meshes) {
+  if (meshes.some((mesh) => !mesh.numSplats || mesh.splats.getNumSh() !== 4))
+    throw Error("Unlit parlor model");
+}
+
+async function borrow(original) {
+  const copy = new SplatMesh({ splats: original.splats, editable: false, raycastable: false, maxSh: 4 });
+  await copy.initialized;
+  original.parent.add(copy);
+  return copy;
+}
+
+// turntable.py paints 3, 1 and 5 on +X, +Y and map north (-Z).
+// Rotate the requested face towards the player, then cant the whole die.
+const pitch = [0, tau / 4, 0, 0, 0, 0, -tau / 4];
+const yaw = [0, 0, 0, -tau / 4, tau / 4, tau / 2, 0];
+
+async function assemble(game, camera, source, wad, make, release, signal) {
+  const [a, b] = source;
+  camera.position.z = 96 / 64;
+  if (game === "war") return highCard(a, wad, make, release, signal);
+  if (game === "roulette") {
+    camera.position.set(0, (96 + 38.5) / 64, 0);
+    camera.rotation.x = -Math.PI / 2;
+    // The result and table rules occupy the right side of the baize.
+    camera.setViewOffset(640, 236, 85, 0, 640, 236);
+    return ({ turn, ball }) => {
+      a.rotation.y = -turn;
+      b.visible = ball != null;
+      b.rotation.y = -(ball || 0);
+    };
+  }
+  if (game === "slots") {
+    const reels = [b];
+    // All three axles share one decode and the same local lighting.
+    for (let i = 1; i < 3; i++) reels.push(await borrow(b));
+    a.position.y = -52 / 64;
+    for (let i = 0; i < 3; i++)
+      reels[i].position.set(((i - 1) * 16) / 64, 0, (6 - (5 * 15.2) / tau) / 64);
+    return ({ reels: values }) => {
+      for (let i = 0; i < 3; i++) reels[i].rotation.x = (values[i] * tau) / 5;
+    };
+  }
+  return ({ before, values, t, hop }) => {
+    const u = 1 - (1 - t) ** 2;
+    for (let i = 0; i < 2; i++) {
+      const side = i ? 1 : -1,
+        start = before[i],
+        end = values[i];
+      const x = side * (9.2 + 3.1 * (1 - t) ** 2);
+      const y = hop - 0.5 + 0.75 * side;
+      const rx = pitch[start] + (pitch[end] - pitch[start] + tau * (2 + i)) * u;
+      const ry = yaw[start] + (yaw[end] - yaw[start] + side * tau) * u;
+      source[i].rotation.set(rx + 0.21, ry + side * 0.14, -0.16 * side * (1 + Math.sin(t * tau)), "ZXY");
+      source[i].position.set(x / 64, y / 64, hop / 64);
+    }
+  };
+}
+
+export async function openPieces(game, backend, signal, lost) {
+  const canvas = document.createElement("canvas");
+  canvas.className = "pieces";
+  const scene = new Scene();
+  const height = { slots: 35.6, roulette: 64, dice: 26, war: 36 }[game];
+  const camera = new PerspectiveCamera((360 / Math.PI) * Math.atan(height / 192), 640 / 236, 0.02, 8);
+  const owned = new Set();
+  function make(fileBytes) {
+    const mesh = new SplatMesh({
+      fileBytes,
+      fileName: "play.spz",
+      maxSh: 4,
+      editable: false,
+      raycastable: false,
+    });
+    owned.add(mesh);
+    return mesh;
+  }
+  function release(mesh) {
+    mesh.removeFromParent();
+    if (owned.delete(mesh)) mesh.dispose();
+  }
+  let device,
+    painter,
+    closed = false;
+  function dispose() {
+    if (closed) return;
+    closed = true;
+    canvas.remove();
+    painter?.dispose();
+    // The three axles and the two hands share their backing stores.
+    for (const mesh of owned) release(mesh);
+    scene.clear();
+    // Standing up releases this table's GL context, including on mobile
+    // browsers with low limits. Leave the deck and other tables alone.
+    device?.dispose();
+    device?.renderer.forceContextLoss?.();
+  }
+  function fail(error) {
+    if (closed || signal.aborted) return;
+    dispose();
+    lost(error);
+  }
+
+  try {
+    async function get(name) {
+      const response = await fetch(new URL(name, import.meta.url), { signal });
+      if (!response.ok) throw Error("Missing " + name);
+      return response.arrayBuffer();
+    }
+    const wad = game === "war" && new WadParser(await get("cards.wad"));
+    const bytes = wad
+      ? [ink(wad, "STOCK")]
+      : await Promise.all(
+          assets[game].map(async (name) => new Uint8Array(await get("play-" + name + ".spz"))),
+        );
+    signal.throwIfAborted();
+    const source = bytes.map(make);
+    scene.add(...source);
+    await Promise.all(source.map((mesh) => mesh.initialized));
+    checkLighting(source);
+    signal.throwIfAborted();
+    const pose = await assemble(game, camera, source, wad, make, release, signal);
+    signal.throwIfAborted();
+    device = await openBackend(canvas, backend === "webgpu", fail);
+    signal.throwIfAborted();
+    const { renderer, software } = device;
+    // Match the maximum width of the live deck even mid-roll.
+    const ratio = document.getElementById("splatSetting")?.checked ? 6.4 : 2 * devicePixelRatio;
+    const scale = Math.min(software ? 1.5 : 6.4, ratio);
+    renderer.setSize(Math.round(640 * scale), Math.round(236 * scale), false);
+    painter = ellipses(renderer);
+    painter.autoUpdate = false;
+    scene.add(painter);
+
+    // WebGL sorts asynchronously. Keep just the newest pending pose and
+    // always finish the last one, even when the user stops moving.
+    async function paint(state) {
+      await pose(state);
+      if (closed) return;
+      await painter.update({ scene, camera });
+      if (closed) return;
+      renderer.render(scene, camera);
+      if (!canvas.dataset.degree) {
+        // A lost device may successfully initialize yet submit no pixels.
+        // Keep the flat, fully usable table in that case.
+        const probe = document.createElement("canvas");
+        probe.width = 18;
+        probe.height = 8;
+        const sample = probe.getContext("2d");
+        sample.drawImage(canvas, 0, 0, 18, 8);
+        const rgba = sample.getImageData(0, 0, 18, 8).data;
+        if (!rgba.some((alpha, i) => i % 4 === 3 && alpha > 155)) throw Error("Empty parlor instrument");
+      }
+      device.submitted();
+    }
+    await paint(
+      game === "war"
+        ? { t: 1 }
+        : { reels: [0, 1, 2], turn: 0, before: [3, 4], values: [3, 4], t: 1, hop: 0 },
+    );
+    signal.throwIfAborted();
+    if (closed) throw Error("Lost the table");
+    canvas.dataset.degree = "4";
+    canvas.dataset.splats = String(scene.children.reduce((n, m) => n + (m.numSplats || 0), 0));
+    signal.addEventListener("abort", dispose, { once: true });
+    let busy = false,
+      pending;
+    async function draw(next) {
+      pending = next;
+      if (busy || closed) return;
+      busy = true;
+      try {
+        while (pending && !closed) {
+          // Keep only the last pose while the GPU catches up. A settled
+          // result must survive even when the animation has ended.
+          while (!closed && device.busy()) await new Promise(requestAnimationFrame);
+          if (closed) return;
+          const state = pending;
+          pending = null;
+          await paint(state);
+        }
+      } catch (error) {
+        fail(error);
+      } finally {
+        busy = false;
+      }
+    }
+    return { canvas, draw };
+  } catch (error) {
+    dispose();
+    throw error;
+  }
+}

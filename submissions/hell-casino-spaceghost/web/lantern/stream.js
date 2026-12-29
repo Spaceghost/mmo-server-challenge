@@ -1,4 +1,5 @@
 import { sight } from "./sight.js";
+import { parlors } from "./fittings.js";
 import { size, tiles } from "./tiles.js";
 
 // Use distance to the nearest point of the square. In particular, all four
@@ -16,10 +17,24 @@ export function neighborhood(x, y, reach, distant) {
     const priority = distance === 0 ? Number.MAX_VALUE : distant?.[index] ?? 0;
     result.push({ key: i + "_" + j, x: i * size, y: j * size, count, distance, priority });
   }
+  // The gaming wings share deck tiles with the boarding view. Open their
+  // close-up models only in the rooms and their approaches. A fitting can
+  // never stand in for the first tile beneath a visitor's feet.
+  for (const [east, north, groups] of parlors) {
+    if (Math.abs(x-east) > 656 || Math.abs(y-north) > 384) continue;
+    for (const [key, tx, ty, half, count, radius] of groups) {
+      const dx = Math.max(0, Math.abs(tx-x)-half);
+      const dy = Math.max(0, Math.abs(ty-y)-34);
+      const distance = Math.max(1, Math.hypot(dx,dy));
+      if (distance <= Math.min(reach, 640))
+        result.push({key, x:tx, y:ty, half, radius, count, distance, priority: 12000/(distance+16)});
+    }
+  }
   return result.sort((a, b) => b.priority - a.priority || a.distance - b.distance);
 }
 
-const turn = .035;
+const turn = .035, motion = 18;
+const viewCos = Math.cos(Math.PI/4 + turn), viewSin = Math.sin(Math.PI/4 + turn);
 const diagonal = Math.SQRT2 * Math.sin(turn);
 
 // Horizontal FOV is 90° in both engines. Test the two side planes against
@@ -29,6 +44,16 @@ export function inView(tile, x, y, yaw) {
   const s = Math.sin(yaw), c = Math.cos(yaw);
   const dx = tile.x - x, dy = tile.y - y;
   const forward = dx * s + dy * c, right = dx * c - dy * s;
+  if (tile.half) {
+    // A full deck tile is much wider than a cabinet. Use the distance
+    // to the cone of all headings until the next selection, enlarged by
+    // the diagonal of the movement tolerance. Include the cone's apex.
+    const lateral = Math.abs(right);
+    const radius = tile.radius + Math.SQRT2 * motion;
+    if (forward * viewCos + lateral * viewSin < 0)
+      return dx*dx + dy*dy <= radius*radius;
+    return lateral * viewCos - forward * viewSin <= radius;
+  }
   const extent = size / 2 + 128;
   // A tile behind the eye can straddle both side planes without
   // touching the view. All rays of a 90° field travel in the same
@@ -128,7 +153,7 @@ export function promenade(scene, makeMesh, invalidate, software) {
     },
     update(x, y, yaw = 0) {
       if (disposed) return;
-      if (Math.abs(lastX - x) < 18 && Math.abs(lastY - y) < 18 &&
+      if (Math.abs(lastX - x) < motion && Math.abs(lastY - y) < motion &&
           Math.abs(lastYaw - yaw) < turn &&
           Math.round(lastX / size) === Math.round(x / size) &&
           Math.round(lastY / size) === Math.round(y / size)) return;

@@ -294,6 +294,14 @@ def panels(c, grid):
         c.tile(pos(a,foot,.23),across,(0,high,0),11,color,
                optics.IRON if iron else optics.WALNUT,normal,
                .16 if wood in ("WOOD10","PANEL3","METAL2") else .42)
+        # Leave the key shelf and the gaming tables' apron to reels.py.
+        if wood == "WOOD10" and head in (32,34):
+            behind = (k-nx,a) if nx else (a,k-nz)
+            room = grid.get(tuple(n//BAY for n in behind))
+            if room and room.floor in ("HCBRASS","HCWHEEL","HCDICE","HCCARDS"):
+                continue
+        if head == 27 and wood == "PANEL3":
+            continue  # The slot machine carries its own bevel and return rail.
         for rise,r,tint in ((3,.87,BRASS),(7,.37,trim),(high-3,1.07,trim)):
             if 0<rise<high:
                 c.rod(pos(a,foot+rise,1.1),pos(b,foot+rise,1.1),r,tint,normal=normal)
@@ -623,46 +631,6 @@ def luminaires(c,ship):
             lamp(c,x,91,z,False,light=False)
 
 
-def cabinets(c,ship):
-    """Physical housings follow the reel and key-shelf footprints in parlors.py."""
-    for station in ship.stations:
-        x,z = station["x"],station["y"]
-        if station["game"]!="slots":
-            z += 72
-            curve(c,[(x+u,35,z+v) for u,v in [(-31,-31),(31,-31),(31,31),(-31,31),(-31,-31)]],.37,LEAF)
-            if station["game"]=="roulette":
-                for k in range(36):
-                    a = k*math.pi/18
-                    def pt(r):
-                        return (x+r*math.cos(a),36,z+r*math.sin(a))
-                    c.rod(pt(17),pt(24),1.62, WINE if k%2 else INK)
-                    c.rod(pt(11),pt(17),.33,GILT)
-                for r in (8,16,25,27):
-                    circlet(c,x,36,z,r,r,.66,LEAF)
-                c.rod((x,35,z),(x,41,z),1.12,BRASS)
-                for angle in (0,math.pi/2):
-                    dx, dz = math.cos(angle)*5,math.sin(angle)*5
-                    c.rod((x-dx,41,z-dz),(x+dx,41,z+dz),.48,GILT)
-            continue
-        inward = 1 if station["face"] == 180 else -1
-        z += -73 if inward==1 else 76
-        color = GLASS if station["parlor"]=="Glasshouse" else GILT
-        for side in (-1,1):
-            u = x+side*29
-            c.rod((u,28,z),(u,84,z),1.42,BRASS)
-            c.rod((u+side*2,28,z),(u+side*2,84,z),.49,color)
-            for h in range(32,82,7):
-                c.dot((u,h,z+inward*2),(.77,.77,.68),color,material=optics.LIGHT)
-        c.rod((x-30,82,z),(x+30,82,z),1.08,BRASS)
-        c.rod((x-30,27,z+31*inward),(x+30,27,z+31*inward),.88,BRASS)
-        for k in range(-2,3):
-            v = z+inward*18
-            circlet(c,x+9*k,28,v,3.2,3.2,.48,LEAF,count=16)
-            c.dot((x+9*k,29,v),(2.9,1.08,2.9),WINE if k else color,material=optics.ENAMEL)
-        c.rod((x+28,34,z),(x+28,62,z+14*inward),.79,PEWTER)
-        c.dot((x+28,62,z+14*inward),(2.63,2.63,2.63),WINE,material=optics.ENAMEL)
-
-
 def carve():
     ship = palace()
     grid = {p:s for p,s in ship.grid.items() if p not in ship.district_cells}
@@ -672,7 +640,7 @@ def carve():
     runner(c)
     transoms(c)
     luminaires(c, ship)
-    cabinets(c, ship)
+    # reels.py streams the table fittings separately from the deck.
     furnish(c,ship)
     veranda(c,grid)
     nave(c,ship)

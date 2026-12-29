@@ -126,7 +126,29 @@ CASINO_VULKAN=1 node research/scaling/turns.mjs http://127.0.0.1:8090/ build/pri
 
 </details>
 
-The shipping SPZ set has 5,642,988 Gaussians in 108 files (52,936,533 bytes compressed). The previous set had 437,150 across nine files, with a single colour per Gaussian. The [saloon carvings](lantern/saloon.py) include a raised compass rose on each of the six returns over the pilot glass. On the two counters, each leather cushion has a darker hollow under the brass stud and two raised seams. The browser streams the current view and the rooms the player visits. The [deck check](../checks/glass.mjs) decodes the tiles and verifies floor splats at the BSP floor height in each of MAP01’s 28,785 walkable cells, including the four brass destination inlays. 2,687,662 Gaussians have nonzero fourth-order coefficients. The [lighting check](../checks/lighting.mjs) renders the same scene three times, zeroing just the fourth band for the middle frame. It checks the pixel changes against the two matching renders.
+The shipping SPZ set has 8,100,170 Gaussians in 197 clouds (71,455,697 bytes including the card archive). The original PR had 437,150 across nine files, with a single colour per Gaussian. The [saloon carvings](lantern/saloon.py) include a raised compass rose on each of the six returns over the pilot glass. On the two counters, each leather cushion has a darker hollow under the brass stud and two raised seams. The browser streams the current view and the rooms the player visits. The [deck check](../checks/glass.mjs) decodes the tiles and verifies floor splats at the BSP floor height in each of MAP01’s 28,785 walkable cells, including the four brass destination inlays. 4,567,999 Gaussians have nonzero fourth-order coefficients. The [lighting check](../checks/lighting.mjs) renders the same scene three times, zeroing just the fourth band for the middle frame. It checks the pixel changes against the two matching renders.
+
+### Playing in the parlors
+
+Take **Passage register → Gambling parlors** to a seat in the Furnace Club or the Glasshouse. A player can visit either room in Doom or in JFBuild. In native mode each of the 24 cabinets has a single reel face above the five keys, with a wood panel on each side. The same 96 sidedefs feed both native engines. The collision, seating coordinates and scores are unchanged.
+
+| River Bells in Doom | Single-zero roulette in Doom |
+| --- | --- |
+| [![Red lacquered cabinet with a star, bell and seven](proof/river-bells.webp)](proof/river-bells.webp) | [![Tilting roulette display and brass supports](proof/single-zero.webp)](proof/single-zero.webp) |
+
+| Over and Under in JFBuild | High Card in Doom |
+| --- | --- |
+| [![Ivory and red dice in the Glasshouse](proof/over-under.webp)](proof/over-under.webp) | [![A pair of aces above the baize](proof/high-card.webp)](proof/high-card.webp) |
+
+[Each machine or table](lantern/reels.py) has its own cloud, lit by the room’s lamps and ambient probes. The [streamer](../web/lantern/stream.js) loads it on approach. Its culling radius includes the widest visible Gaussian tail after quantization, plus room for a step and turn between camera updates. The floor underfoot has first priority. None of the 30 fittings is requested at the boarding desk.
+
+I measured cold views at all 30 seats, using each seat’s heading and the hardware view distance. An earlier build streamed banks of three machines with the deck’s large bounding boxes. The mean for fittings alone fell from 466,700 to **168,975 Gaussians** and from 4,297,359 to **1,619,036 compressed bytes**. Sampling 26 equally spaced headings at each seat reduced the mean from 569,813 to 311,502 Gaussians. These are selected model totals. A return visit can reuse decoded models.
+
+[![The reels, roulette, dice and a king against a queen](proof/wagers.webp)](proof/wagers.webp)
+
+At the seat the [croupier](../web/lantern/croupier.js) animates a second set of [movable pieces](lantern/turntable.py). The three reels share the same cylinder, the wheel has all 37 pockets and both dice have six fully marked sides. [High Card](lantern/cardcase.py) deals from a small PWAD containing a double-sided blank and 52 sets of ink. It decodes the paper once and only the faces seen in play. The 12 court portraits come from the ship’s gallery. **4K** gives the pieces a 4,096 × 1,510 drawing surface on hardware. The latest wager always keeps its final pose when the GPU queue fills.
+
+Only the server deals. The original flat art is usable during the download and takes over if an asset or the device fails. Reduced motion jumps to the outcome. [The model check](../checks/glass.mjs) measures the baked radii and counts pips on the actual dice and cards. The [renderer check](../checks/croupier.mjs) tests every symbol, die face, pocket and card on either backend. The [live walkthrough](../checks/parlors.mjs) changes engines at the gallery and checks all four payouts on one connection.
 
 ### Finding the chip cart
 
@@ -164,7 +186,7 @@ Each worker submitted all 26 headings. **Turn p95** measures the time from a hea
 
 ### Downloading the map and the Gaussian renderer
 
-The stock bridge sends files as written. The browser now requests [the map](../web/map.js) and [the Gaussian renderer](../web/lantern/library.js) as gzip files. MAP01 takes 377,885 bytes instead of 1,356,548. The shared Three and Gaussian Splat Lite module takes 1,052,565 bytes instead of 3,281,221. Together those two files cost **69.2% less**. The map and renderer both decompress byte for byte to the original files.
+The stock bridge sends files as written. The browser now requests [the map](../web/map.js) and [the Gaussian renderer](../web/lantern/library.js) as gzip files. MAP01 takes 377,819 bytes instead of 1,356,548. The shared Three and Gaussian Splat Lite module takes 1,052,565 bytes instead of 3,281,221. Together those two files cost **69.2% less**. The map and renderer both decompress byte for byte to the original files.
 
 The browser verifies the renderer against the generated SHA-384 digest before importing it. The original files remain available for native play, missing archives and hosts that disallow blob modules. The [archive checks](../checks/archives.mjs) exercise the normal and fallback paths and serve damaged copies of both files.
 

@@ -5,6 +5,8 @@ import { gunzipSync } from "node:zlib";
 import { inView, neighborhood, promenade } from "../web/lantern/stream.js";
 import { size, tiles, bay, aisles, barriers, left as westEdge, right as eastEdge, bottom as southEdge } from "../web/lantern/tiles.js";
 import { sight } from "../web/lantern/sight.js";
+import { parlors } from "../web/lantern/fittings.js";
+import { WadParser } from "../web/vendor/wad-parser.js";
 import { wallCharts } from "../web/lantern/charts.js";
 import { footprint } from "../web/lantern/contact.js";
 import { ambient, lightActors, readLights } from "../web/lantern/bounce.js";
@@ -392,6 +394,7 @@ assert(walkable > 0);
 const files = new Map([
   "gilt-stair", "moon-deck", "belle", "crown-keep", "winter-garden", "signal-yard", "chip-cart",
   "boiler-ring", "moonwake-ring", "bonded-freight", "dead-letter-quay",
+  "play-bezel", "play-reel", "play-wheel", "play-pearl", "play-ruby", "play-ivory",
 ].map(key => [key, null]));
 for (const [x, y, count] of tiles) {
   const name = "deck/" + x + "_" + y;
@@ -401,6 +404,54 @@ for (const [x, y, count] of tiles) {
   origins.set(name, [x * size, y * size]);
   assert.equal(neighborhood(x * size, y * size, 0)[0].count, count);
 }
+const fittings = new Map();
+assert.equal(parlors.length, 2);
+for (const [x,y,groups] of parlors) {
+  const door = deck.places.find(p => p.parlor && p.x === x && p.y === y);
+  assert(door);
+  for (const [key,tx,ty,half,count,radius] of groups) {
+    const name = "deck/" + key;
+    assert(!files.has(name) && key.startsWith(door.engine + "-"));
+    files.set(name,count);
+    fittings.set(name,{half,radius});
+  }
+}
+assert.equal(fittings.size, 30);
+for (const {game,x,y,face} of deck.stations) {
+  const yaw = face*Math.PI/180;
+  // A view towards a machine should not load the opposite bank.
+  // This bound includes every fitting in view and the camera tolerance.
+  let details = 0;
+  for (const t of neighborhood(x, y, 870))
+    if (t.half && inView(t, x, y, yaw)) details += t.count;
+  assert(details > 10000 && details < 300000, game+" at "+[x,y]);
+  for (const reach of [370,870]) {
+    const choices = neighborhood(x,y,reach);
+    assert.equal(choices[0].distance, 0);
+    assert(!choices[0].half, "A fitting cannot satisfy the floor request");
+    const matches = choices.filter(t => t.half && t.key.includes(game) && Math.abs(x-t.x)<t.half &&
+      Math.abs(y-t.y) < 80 && inView(t,x,y,yaw));
+    assert.equal(matches.length, 1, game+" at "+[x,y]);
+  }
+}
+assert(!neighborhood(0,-165,870).some(t => t.half), "Keep parlor assets off the boarding path");
+// All 52 faces live in the ship's WAD format. A missing portrait
+// or duplicate must never deal the wrong hand.
+const cards = readFileSync(new URL("cards.wad", directory));
+assert.equal(cards.toString("ascii", 0, 4), "PWAD");
+assert.equal(cards.readUInt32LE(4), 53);
+const book = new WadParser(cards.buffer.slice(cards.byteOffset,cards.byteOffset+cards.byteLength));
+const inks = new Map();
+const distinct = new Set();
+for (let i = -1; i < 52; ++i) {
+  const name = i < 0 ? "STOCK" : "FACE"+i;
+  const view = book.getLumpData(book.getLumpByName(name));
+  const face = Buffer.from(view.buffer,view.byteOffset,view.byteLength);
+  distinct.add(face.toString("base64"));
+  inks.set(name,face);
+  files.set(name,null);
+}
+assert.equal(distinct.size, 53);
 for (const prefix of ["", "deck/"]) {
   const local = readdirSync(new URL(prefix, directory)).filter(name => name.endsWith(".spz"));
   for (const name of local) assert(files.has(prefix + name.slice(0, -4)), "Stale cloud " + name);
@@ -410,9 +461,11 @@ for (const prefix of ["", "deck/"]) {
 const crowns = Array.from({ length: 6 }, () => ({ count: 0, reflected: 0 }));
 const cushions = [0, 0];
 const screens = Array.from({length:4}, () => ({ glass:0, shaped:0, reflected:0, metal:0 }));
-let total = 0, bytes = 0, fourthOrder = 0;
+// Each card contributes its SPZ length below. Count the archive
+// header and directory here, exactly once.
+let total = 0, bytes = 12 + inks.size*16, fourthOrder = 0;
 for (const [name, expected] of files) {
-  const packed = readFileSync(new URL(name + ".spz", directory));
+  const packed = inks.get(name) ?? readFileSync(new URL(name + ".spz", directory));
   const data = gunzipSync(packed);
   const count = data.readUInt32LE(8);
   assert.equal(data.toString("ascii", 0, 4), "NGSP", name);
@@ -433,7 +486,20 @@ for (const [name, expected] of files) {
       assert(data.readIntLE(pos + 3, 3) < 128*64);
     }
     let pane, crown;
-    if (expected != null) {
+    if (fittings.has(name)) {
+      // Verify the baked visibility radius after SPZ quantization.
+      const { half, radius } = fittings.get(name);
+      const x = data.readIntLE(pos, 3)/64, z = data.readIntLE(pos+6,3)/64;
+      const scales = 16 + 13*count + 3*i;
+      const width = Math.exp(Math.max(data[scales], data[scales+1], data[scales+2])/16 - 10);
+      const reach = Math.sqrt(2*Math.log(510)) * 64 * width;
+      assert(Math.hypot(x,z) + reach <= radius, name + " would clip at an edge");
+      assert(Math.abs(x) <= half);
+      assert(Math.abs(data.readIntLE(pos+6,3)) <= 34*64);
+      const h = data.readIntLE(pos+3,3)/64;
+      assert(h > 0 && h < 85);
+    }
+    if (origin) {
       // Twelve fractional bits and 64 map units per SPZ unit.
       const east = data.readIntLE(pos, 3) / 64, south = data.readIntLE(pos + 6, 3) / 64;
       assert(Math.abs(east) <= size / 2 && Math.abs(south) <= size / 2);
@@ -492,11 +558,61 @@ for (const [name, expected] of files) {
       }
     }
   }
+  const point = (i, axis) => data.readIntLE(16 + 9*i + 3*axis, 3) / 64;
+  if (name.startsWith("FACE")) {
+    const id = Number(name.slice(4));
+    const rank = id % 13, suit = Math.floor(id / 13);
+    if (rank < 9) {
+      // Ignore corner indices. Count islands of ink in each column of
+      // the finished print, independently of the layout in cardcase.py.
+      const columns = Array.from({ length: 3 }, () => new Uint8Array(112));
+      for (let i = 0; i < count; ++i) {
+        const x = point(i,0), h = point(i,1);
+        if (Math.abs(x) > 5.24) continue;
+        const channel = 16 + 10*count + 3*i;
+        assert.equal(data[channel] > data[channel+1]+15, suit === 1 || suit === 2);
+        columns[1 + Math.round(x/3.62)][Math.floor(h*4)+56] = 1;
+      }
+      let pips = 0;
+      for (const line of columns)
+        for (let i = 1; i < line.length; i++)
+          if (line[i] && !line[i-1]) ++pips;
+      assert.equal(pips, rank+2, "Wrong number of pips on " + name);
+    } else if (rank === 12) {
+      assert(count > 3000, name + " needs the ace engraving");
+    } else {
+      assert(count > 25000, name + " needs a court portrait");
+    }
+  }
+  if (name === "play-reel") {
+    // Every payoff needs enamel raised above the full cylinder.
+    const icons = [0, 0, 0, 0, 0];
+    for (let i = 0; i < count; i++) {
+      const y = point(i,1), z = point(i,2), a = Math.atan2(y,z);
+      const radius = Math.hypot(y,z);
+      assert(Math.abs(radius - 76/(2*Math.PI)) < .34);
+      if (radius > 76/(2*Math.PI) + .13)
+        ++icons[(Math.round(a*5/(2*Math.PI))+5)%5];
+    }
+    assert(icons.every(n => n > 350));
+  }
+  if (name === "play-ivory" || name === "play-ruby") {
+    // Each pip is rimmed by 64 fine gold dots, just above the die.
+    const pips = [0, 0, 0, 0, 0, 0];
+    for (let i = 0; i < count; i++) {
+      for (let axis = 0; axis < 3; axis++) {
+        const v = point(i,axis);
+        if (Math.abs(v) > 5.62) ++pips[axis + (v < 0 ? 3 : 0)];
+      }
+    }
+    assert.deepEqual(pips.map(n => n/64), [3, 1, 2, 4, 6, 5]);
+  }
   if (name === "belle") {
     assert(packet === count && packet > 50000 && illuminated > packet*.3, "Missing reflections on the steamer");
   }
   assert(glossy, "No fourth-order coefficients in " + name);
   if (name === "chip-cart") assert(count > 100000 && glossy > count/2);
+  if (fittings.has(name)) assert(count > (name.includes("slots") ? 50000 : 15000) && glossy > count/6, name);
   fourthOrder += glossy;
   total += count;
   bytes += packed.length;
@@ -569,7 +685,10 @@ function open(key) {
     splats: { getNumSh: () => 4 },
     initialized: new Promise(resolve => waiting.push(resolve)),
     position: { set(x, h, z) {
-      assert.equal(key, "deck/" + (x * 64 / size) + "_" + (-z * 64 / size));
+      if (fittings.has(key)) {
+        const fit = parlors.flatMap(p => p[2]).find(t => "deck/" + t[0] === key);
+        assert.deepEqual([x*64,-z*64],fit.slice(1,3));
+      } else assert.equal(key, "deck/" + (x * 64 / size) + "_" + (-z * 64 / size));
       assert.equal(h, 0);
     } },
     dispose() { assert(!live.has(mesh)); assert(allocated.delete(mesh)); },
@@ -577,6 +696,39 @@ function open(key) {
   allocated.add(mesh);
   return mesh;
 }
+// Visit opposite wings on a single renderer. The boarding tile must
+// return before any detail load after a jump, even with cached fittings.
+// Try the farthest edge of every fitting just inside the last allowed
+// step and turn. The stream must keep it, including across the yaw seam.
+for (const [, , group] of parlors) {
+  for (const [,x,y,half,,radius] of group) {
+    const tile = {x,y,half,radius};
+    for (let i = 0; i < 48; ++i) {
+      const yaw = i*Math.PI/24;
+      const edge = yaw + Math.PI/4 + .03499;
+      const right = Math.cos(edge), north = -Math.sin(edge);
+      const eyeX = x - 387*Math.sin(edge) - (radius+17.999)*right;
+      const eyeY = y - 387*Math.cos(edge) - (radius+17.999)*north;
+      assert(inView(tile,eyeX,eyeY,yaw));
+      assert(!inView(tile,eyeX,eyeY,yaw+Math.PI));
+    }
+  }
+}
+const games = promenade(scene, open, () => {}, false);
+for (const [x,y,yaw] of [[-1600,-823,Math.PI],[1376,696,0],[0,-165,0]]) {
+  games.update(x,y,yaw);
+  while (waiting.length) {
+    assert(waiting.length <= 4);
+    waiting.shift()();
+    await turn();
+    assert(games.ready());
+  }
+  assert(games.complete());
+  const here = neighborhood(x,y,870,sight(x,y,yaw)).filter(t => inView(t,x,y,yaw));
+  assert.equal(games.meshes().length,here.length);
+}
+games.dispose();
+assert.equal(allocated.size,0);
 const stream = promenade(scene, open, () => {}, false);
 const loaded = stream.prime(0, 0);
 assert.equal(waiting.length, 1, "Give the floor underfoot the first transfer");

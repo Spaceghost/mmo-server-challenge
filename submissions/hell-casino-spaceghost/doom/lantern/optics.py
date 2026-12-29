@@ -157,14 +157,19 @@ def pack_cloud(raw):
     return packed
 
 
-def write(name, cloud):
+def encode(name, cloud):
     count = len(cloud.alphas)
     colors, harmonics = bake(name, cloud)
     header = struct.pack("<4sIIBBBB", b"NGSP", 3, count, 4, 12, 1, 0)
     raw = b"".join((header, cloud.positions, cloud.alphas, colors,
                     cloud.scales, cloud.rotations, harmonics))
     assert len(raw) == 16 + 92 * count
-    encoded = pack_cloud(raw)
+    return pack_cloud(raw), colors, harmonics
+
+
+def write(name, cloud):
+    encoded, colors, harmonics = encode(name, cloud)
+    count = len(cloud.alphas)
     dst = OUT / (name + ".spz")
     dst.parent.mkdir(parents=True, exist_ok=True)
     dst.write_bytes(encoded)

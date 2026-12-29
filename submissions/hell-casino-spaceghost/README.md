@@ -20,7 +20,7 @@ Head aft on the port side for the **Furnace Club**. Beyond the iron doorway, boa
 
 ![Walking from the Furnace Club into Doom and through the Glasshouse doorway into JFBuild](doom/proof/duke-portals.gif)
 
-The parlors have 24 River Bells machines and six tables for single-zero roulette, Over and Under, and High Card. Walk up, press **E** or **Take a seat**, then wager 1, 5, 10 or 25 play chips from your score. The reels, wheel, dice and card faces show the server’s settled outcome. For a duel, ask Isidore or Pearl for the fight card. Both players join the same ring with the same stake. Seated guests can finish their hands in peace.
+The parlors have 24 River Bells machines and six tables for single-zero roulette, Over and Under, and High Card. Walk up, press **E** or **Take a seat**, then wager 1, 5, 10 or 25 play chips from your score. [The moving reels, wheel, dice and illustrated cards](doom/README.md#playing-in-the-parlors) show the server’s settled outcome. Choose **Options → Gaussian splats → 4K** to see the fine engraving. For a duel, ask Isidore or Pearl for the fight card. Both players join the same ring with the same stake. Seated guests can finish their hands in peace.
 
 ### The coliseum quays
 
@@ -254,6 +254,10 @@ node checks/passage.mjs http://127.0.0.1:8090/
 node checks/revue.mjs http://127.0.0.1:8090/ all
 node checks/widow.mjs http://127.0.0.1:8090/
 node checks/parlors.mjs http://127.0.0.1:8090/
+node checks/parlors.mjs http://127.0.0.1:8090/ webgl2
+node checks/parlors.mjs http://127.0.0.1:8090/ webgpu
+node checks/croupier.mjs http://127.0.0.1:8090/ webgl2
+node checks/croupier.mjs http://127.0.0.1:8090/ webgpu
 node checks/frame-pacing.mjs https://your-webrtc-deployment.example/ auto
 node checks/staircase.mjs https://your-webrtc-deployment.example/
 ```

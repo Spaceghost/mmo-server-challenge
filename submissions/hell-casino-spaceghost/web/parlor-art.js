@@ -13,6 +13,7 @@ export function parlorArt() {
     hands = document.getElementById("parlorHands");
   const ctx = canvas.getContext("2d"),
     reduce = matchMedia("(prefers-reduced-motion: reduce)");
+  let request, pieces, progress;
   let frame,
     kind,
     from = [0, 1, 2],
@@ -53,8 +54,35 @@ export function parlorArt() {
       ctx.fillStyle = "#f6dcb00e";
       ctx.fillRect(x, 17, 1, 202);
     }
+    // Petite corner fans picked out in gilt thread.
+    for (const sx of [-1, 1]) for (const sy of [-1, 1]) {
+      ctx.save();
+      ctx.translate(320 + sx * 293, 118 + sy * 91);
+      ctx.scale(-sx, -sy);
+      ctx.strokeStyle = "#f8d59773";
+      ctx.lineWidth = .9;
+      ctx.beginPath();
+      for (let k = 0; k <= 6; k++) {
+        const a = k * Math.PI / 12;
+        ctx.moveTo(0, 0);
+        ctx.lineTo(21 * Math.cos(a), 21 * Math.sin(a));
+      }
+      for (const r of [18, 23]) {
+        ctx.moveTo(r, 0);
+        ctx.arc(0, 0, r, 0, Math.PI / 2);
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
   }
   function reels(progress, rolling) {
+    const reels = from.map((value, i) => {
+      const t = Math.min(1, progress * (1.25 - i * 0.11));
+      const dest = settled?.[i] ?? value;
+      const travel = ((dest - value + 5) % 5) + 5 * (2 + i);
+      return rolling ? value + travel * (1 - (1 - t) ** 3) : dest;
+    });
+    if (pieces) return pieces.draw({ reels });
     const metal = ctx.createLinearGradient(0, 32, 0, 212);
     for (const [a, col] of [
       [0, "#fae2a3"],
@@ -67,11 +95,7 @@ export function parlorArt() {
     box(99, 35, 440, 162, 15, metal, "#422f23");
     box(109, 44, 420, 142, 10, "#221b20");
     for (let i = 0; i < 3; i++) {
-      const x = 125 + i * 132,
-        t = Math.min(1, progress * (1.25 - i * 0.11));
-      const dest = settled?.[i] ?? from[i];
-      const travel = ((dest - from[i] + 10) % 5) + 5 * (2 + i);
-      const value = rolling ? from[i] + travel * (1 - (1 - t) ** 3) : dest;
+      const x = 125 + i * 132, value = reels[i];
       ctx.save();
       ctx.beginPath();
       ctx.roundRect(x, 51, 125, 128, 7);
@@ -150,6 +174,15 @@ export function parlorArt() {
     const end = -target * sweep,
       travel = ((((end - angle) % tau) + tau) % tau) + tau * 2;
     const turn = settled ? angle + travel * (1 - (1 - progress) ** 3) : 0;
+    if (pieces) {
+      pieces.draw({ turn, ball: settled ? -((1 - progress) ** 2) * tau * 3 : undefined });
+    } else sectors(cx, cy, r, sweep, turn, progress);
+    if (pieces && lastLabel === (progress === 1 && settled ? settled[0] : null)) return;
+    label("ROULETTE", 443, 77, 20, "#ecce98");
+    label(progress === 1 && settled ? String(settled[0]) : "◇", 443, 129, 55, "#fff1cb");
+    label("SINGLE ZERO", 443, 174, 12, "#bdab87");
+  }
+  function sectors(cx, cy, r, sweep, turn, progress) {
     ctx.save();
     ctx.translate(cx, cy);
     ctx.rotate(turn - Math.PI / 2);
@@ -202,9 +235,6 @@ export function parlorArt() {
       ctx.fillStyle = "#fff9dc";
       ctx.fill();
     }
-    label("ROULETTE", 443, 77, 20, "#ecce98");
-    label(progress === 1 && settled ? String(settled[0]) : "◇", 443, 129, 55, "#fff1cb");
-    label("SINGLE ZERO", 443, 174, 12, "#bdab87");
   }
   function die(x, y, n, rot) {
     ctx.save();
@@ -232,6 +262,30 @@ export function parlorArt() {
   }
   function dice(t) {
     const values = settled || [3, 4];
+    if (pieces) {
+      // Successive flights lose speed on impact. Constant acceleration
+      // makes peak height proportional to the square of flight time.
+      let hop = 0;
+      for (const [start, end] of [[0, .47], [.47, .75], [.75, .91], [.91, 1]]) {
+        if (t <= end) {
+          hop = 60 * (t - start) * (end - t);
+          break;
+        }
+      }
+      for (const side of [-1, 1]) {
+        const x = 320 + side * (9.2 + 3.1 * (1 - t) ** 2) * 236 / 26;
+        ctx.save();
+        ctx.translate(x, 165 - side * 8);
+        ctx.scale(1, .43);
+        const shade = ctx.createRadialGradient(0, 0, 6, 0, 0, 83);
+        shade.addColorStop(0, "rgba(4, 10, 12, " + (.9 - .14 * hop) + ")");
+        shade.addColorStop(1, "rgba(6, 10, 11, 0)");
+        ctx.fillStyle = shade;
+        ctx.fillRect(-83, -83, 166, 166);
+        ctx.restore();
+      }
+      return pieces.draw({ values, before: from, t, hop });
+    }
     for (let i = 0; i < 2; i++) {
       const p = 1 - t,
         hop = Math.abs(Math.sin(t * Math.PI * 4)) * 37 * p;
@@ -244,22 +298,77 @@ export function parlorArt() {
       );
     }
   }
-  function reset(mode) {
+  // Static backgrounds and inscriptions need only one paint per turn.
+  // Leave the moving 3D parts on their own transparent canvas.
+  let lastLabel;
+  function drawAt(t) {
+    progress = t;
+    const classic = kind === "war" && !pieces;
+    hands.hidden = !classic;
+    canvas.hidden = classic;
+    if (classic) return;
+    const current = kind === "roulette" && settled && t === 1 ? settled[0] : null;
+    if (!pieces || kind === "dice" || lastLabel !== current) {
+      background();
+      if (kind === "war") {
+        label("PASSENGER", 217, 29, 15, "#ffe1a1");
+        label("HOUSE", 423, 29, 15, "#ffe1a1");
+        label("♧", 320, 124, 35, "#d8b67c88");
+      }
+    }
+    if (kind === "slots") reels(t, !!settled);
+    else if (kind === "dice") dice(t);
+    else if (kind === "war") pieces.draw({ t, values: settled });
+    else wheel(t);
+    lastLabel = current;
+  }
+  function stop() {
     cancelAnimationFrame(frame);
+    request?.abort();
+    request = pieces = null;
+  }
+  async function loadPieces(backend, signal) {
+    function lost(error) {
+      if (signal.aborted) return;
+      console.warn("Using flat table art", error.message);
+      pieces = null;
+      drawAt(progress);
+    }
+    try {
+      const { openPieces } = await import("./lantern/croupier.js");
+      if (signal.aborted) return;
+      const view = await openPieces(kind, backend, signal, lost);
+      if (signal.aborted) return;
+      pieces = view;
+      stage.append(view.canvas);
+      lastLabel = undefined;
+      drawAt(progress);
+    } catch (error) {
+      lost(error);
+    }
+  }
+  function reset(mode) {
+    stop();
     kind = mode;
     stage.dataset.game = kind;
     settled = null;
-    from = [0, 1, 2];
+    from = kind === "dice" ? [3, 4] : [0, 1, 2];
     angle = 0;
-    hands.hidden = kind !== "war";
-    canvas.hidden = kind === "war";
     if (kind === "war") {
       for (const row of hands.querySelectorAll(".hand")) cardFan(row, [255]);
-    } else {
-      background();
-      if (kind === "slots") reels(1, false);
-      else if (kind === "dice") dice(1);
-      else wheel(1);
+    }
+    const backend = document.getElementById("scene")?.dataset.deckSplats;
+    const fine = backend && document.getElementById("splatSetting")?.checked;
+    const scale = fine && (kind === "war" || kind === "roulette")
+      ? 6 : Math.min(4, Math.max(2, Math.ceil(devicePixelRatio)));
+    canvas.width = 640 * scale;
+    canvas.height = 236 * scale;
+    ctx.setTransform(scale, 0, 0, scale, 0, 0);
+    lastLabel = undefined;
+    drawAt(1);
+    if (backend) {
+      request = new AbortController();
+      loadPieces(backend, request.signal);
     }
   }
   function reveal(a, b, c) {
@@ -271,18 +380,18 @@ export function parlorArt() {
     settled = [a, b, c];
     if (kind === "war") {
       Array.from(hands.querySelectorAll(".hand")).forEach((row, i) => cardFan(row, [settled[i]]));
-      return;
+      if (!pieces) {
+        progress = 1;
+        return;
+      }
     }
     const start = performance.now();
     function draw(now) {
-      const t = reduce.matches ? 1 : Math.min(1, (now - start) / 780);
-      background();
-      if (kind === "roulette") wheel(t);
-      else if (kind === "dice") dice(t);
-      else reels(t, true);
+      const t = reduce.matches ? 1 : Math.max(0, Math.min(1, (now - start) / 780));
+      drawAt(t);
       if (t < 1) frame = requestAnimationFrame(draw);
     }
     draw(start);
   }
-  return { reset, reveal, stop: () => cancelAnimationFrame(frame) };
+  return { reset, reveal, stop };
 }

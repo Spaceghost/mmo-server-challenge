@@ -37,6 +37,13 @@ dialog#parlorSeat::backdrop {
   height: auto;
   pointer-events: none;
 }
+#parlorStage {
+  position: relative;
+}
+#parlorStage canvas.pieces {
+  position: absolute;
+  inset: 0;
+}
 #parlorStage canvas[hidden],
 #parlorHands[hidden] {
   display: none;
