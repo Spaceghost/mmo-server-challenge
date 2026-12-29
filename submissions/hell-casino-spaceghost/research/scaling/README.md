@@ -348,6 +348,24 @@ We restarted the server and the stock referee four times, alternating which buil
 
 Mean bytes per player per second during scoring fell **7.1%**, from 19,439 to 18,058. All four holds passed every visibility and movement check, with zero late USE replies, missed ticks or dropped connections. Jitter varied even on the same revision. Two runs per build on a shared machine cannot establish a consistent latency gain. [All four reports in `comparison`](referee.json)
 
+#### What happened above 5,000
+
+A 110-second test at 5,250 passed with 28 / 47 ms jitter. The same three server workers and three referee threads recorded **80 / 286 ms** over five minutes. The other six short trials either failed or overloaded the referee. Two 120-second controls with one server worker missed over 15% of tick slots.
+
+These are the full 300-second holds with instant admission on `f6f85a5`. Both programs shared CPUs 0–3, with the same seeds and inline network settings as the comparison above. Each row starts fresh. The last column counts the fraction of referee loop iterations flagged as slow. Over 1% voids the result.
+
+| Players | Server workers | Referee threads | Jitter p95 / p99 ms | Input p95 / p99 ms | Verdict | Slow iterations |
+| ---: | ---: | ---: | ---: | ---: | --- | ---: |
+| 5,250 | 3 | 4 | 57 / 120 | 78 / 106 | Fail | 0.358% |
+| 5,250 | 3 | 3 | 80 / 286 | 78 / 118 | Fail | 0.648% |
+| 5,250 | 2 | 4 | 54 / 123 | 79 / 101 | Fail | 0.016% |
+| 5,250 | 4 | 4 | 55 / 112 | 74 / 102 | Void | 1.600% |
+| 5,100 | 2 | 3 | 76 / 155 | 80 / 102 | Fail | 0.024% |
+| 5,100 | 3 | 3 | 74 / 174 | 78 / 112 | Fail | 0.624% |
+| 5,100 | 2 | 4 | 62 / 99 | 77 / 94 | Fail | 0.012% |
+
+All seven full runs passed every visibility check, with zero missed ticks and zero dropped connections. The final 5,100-player run passed the p99 limit but exceeded the 50 ms p95 limit. [All 16 reports in `limits`](referee.json) include the CPU assignments, durations and counters for the short tests.
+
 ### Bandwidth at 30,000 and 32,000
 
 Repeating the two-worker fixed-load replay with `HOTSPOT_SEED=718494030` exercised a different path. The driver found no tick gaps, incomplete snapshots or decode errors in either run. Every chaser was in range at all five checks.

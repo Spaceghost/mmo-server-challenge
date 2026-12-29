@@ -141,22 +141,26 @@ BIND_ADDRESS=127.0.0.1 PORT=7100 HOTSPOT_SEED=718494030 ./run.sh
 TIDE_SERVER=127.0.0.1:7100 ../../target/release/tide-bridge --listen 127.0.0.1:8090 --web web
 
 ../../target/release/tide-bot --port 7100 --seed 718494030 --bot-seed 713921 \
-  --transport udp --threads 2 --mode hold --warmup instant --count 1000 --secs 144 --terrain terrain.txt &
+  --transport udp --threads 2 --mode hold --warmup instant --count 1000 --secs 201 --terrain terrain.txt &
 crowd=$!
 sleep 5
-CASINO_VULKAN=1 node checks/exchange.mjs http://127.0.0.1:8090/ webgpu doom build/cart
+WIDTH=3840 CASINO_VULKAN=1 node checks/exchange.mjs http://127.0.0.1:8090/ webgpu doom build/cart
 wait "$crowd"
 ```
 
 Restart the server for each visit. Use `webgl2 build` for JFBuild or replace both copies of the route seed with `42` for Crown Keep. The last argument is an optional directory for arrival and departure screenshots.
 
-These local Chromium runs selected 4K and used the stock UDP bridge. Frame rate counts the 640 × 400 native foreground paints over about 6.6 seconds while turning. The 4,096 × 2,560 splat worker runs independently. Guests is the peak nearby count during the turn. Ticks cover the full browser connection.
+These Chromium visits used the stock bridge and 1,000 live UDP clients. The frame rates count native 640 × 400 foreground paints over about 6.6 seconds of turning. The separate worker received camera poses for a 4,096 × 2,560 canvas. It could reuse an unchanged view or skip a submission when two were already in flight. Each row reports the peak nearby count and all ticks received during that browser connection.
 
-| Engine and stop | Backend | Guests | Foreground fps | p95 frame gap | Ticks | Missing ticks | Cart downloads |
-|---|---|---:|---:|---:|---:|---:|---:|
-| Doom, promenade | WebGPU | 82 | 59.9 | 19.3 ms | 1,036 | 0 | 1 |
-| JFBuild, promenade | WebGL 2 | 48 | 59.4 | 21.1 ms | 995 | 0 | 1 |
-| Doom, Crown Keep | WebGPU | 111 | 60.0 | 19.5 ms | 1,073 | 0 | 1 |
+| Engine and stop | Backend | Guests | Foreground fps | Foreground p95 gap | Splat draws / requests | Turn p95 | Ticks |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Doom, promenade | WebGPU | 102 | 59.7 | 22.7 ms | 99 / 395 | 25.1 ms | 1,843 |
+| JFBuild, promenade | WebGL 2 | 107 | 60.0 | 21.3 ms | 108 / 396 | 24.7 ms | 2,239 |
+| Doom, Crown Keep | WebGPU | 63 | 59.9 | 19.9 ms | 247 / 394 | 19.8 ms | 1,058 |
+
+Each worker submitted all 26 headings. **Turn p95** measures the time from a heading change to the first worker reply confirming a draw at that angle. GPU completion and display scanout are outside this measurement. Each connection received every tick, fetched the model once and watched it leave. When fewer than 20 seconds remain in a stop, the test waits for the next announcement and takes the guide again. To exercise this case on the Doom promenade, wait 27 seconds instead of five before boarding.
+
+[JFBuild at the exchange, 3840 × 2400](proof/exchange.webp) · [Doom in Crown Keep, 3840 × 2400](proof/exchange-keep.webp)
 
 ### Downloading the map and the Gaussian renderer
 

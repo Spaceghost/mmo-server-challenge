@@ -13,7 +13,9 @@ const browser = await chromium.launch({
   executablePath: process.env.CHROME_BIN, args: graphicsArgs(backend), timeout: 90000,
 });
 try {
-  const page = await browser.newPage({viewport: {width: 1280, height: 800}});
+  const width = Number(process.env.WIDTH || 1280);
+  assert(Number.isInteger(width) && width >= 640 && width <= 4096 && width%16 === 0);
+  const page = await browser.newPage({viewport: {width, height: width*5/8}});
   const errors = [];
   page.on("pageerror", e => errors.push(e.message));
   const requests = [];
@@ -43,8 +45,26 @@ try {
         !document.querySelector("#cashierPlatform").hidden;
     });
     document.addEventListener("world:heading", ({detail}) => {
-      if (window.headings) window.headings.add(detail.yaw);
+      if (window.headings) window.headings.set(detail.yaw, performance.now());
     });
+    // A native foreground paint can reuse the last view. Measure the
+    // first actual splat submission at each new heading separately.
+    // view.js allows one outstanding draw per worker. A busy GPU can
+    // acknowledge a message without submitting the requested pose.
+    const send = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function(message, ...transfer) {
+      if (window.framesAt && message?.pose && !message.place) {
+        const yaw = message.pose[3];
+        ++window.requests;
+        this.addEventListener("message", ({data}) => {
+          if (!window.framesAt || !data.rendered) return;
+          ++window.submitted;
+          if (window.headings.has(yaw) && !window.latency.has(yaw))
+            window.latency.set(yaw, performance.now() - window.headings.get(yaw));
+        }, {once:true});
+      }
+      return send.call(this, message, ...transfer);
+    };
     // Count native foreground draws, independent of both the server
     // tick clock and the offscreen splat worker's submission rate.
     const put = CanvasRenderingContext2D.prototype.putImageData;
@@ -83,12 +103,20 @@ try {
     await cdp.detach();
     await writeFile(album+"/"+name+".png", Buffer.from(data, "base64"));
   }
-  await route("#cartRoute");
-  // If the cart jumps during the walk, the guide follows the new location.
-  await page.waitForFunction(() => window.besideCart && window.exchange &&
-    Number(document.querySelector("#scene").dataset.passengers) >= 25,
-    null, {timeout:120000});
-  await stand.waitFor({timeout:30000});
+  // The platform, still and turn must refer to the same server stop.
+  // Leave 20 seconds for all three. If we board late, wait for HOTSPOT
+  // and take the guide to the next one. Never hold the cart in place.
+  for (let visit = 0; ; ++visit) {
+    await route("#cartRoute");
+    await page.waitForFunction(() => window.besideCart && window.exchange &&
+      Number(document.querySelector("#scene").dataset.passengers) >= 25,
+      null, {timeout:120000});
+    await stand.waitFor({timeout:30000});
+    if (last % 1200 < 800) break;
+    assert.equal(visit, 0, "Could not reach a stop in time for a turn");
+    const previous = cart;
+    await untilFrame(() => cart !== previous);
+  }
   const first = cart;
   const distance = Math.hypot(self[0]-cart[0], self[1]-cart[1]);
   assert(distance <= 5, "The guide must reach the current exchange");
@@ -103,7 +131,9 @@ try {
   await photograph("arrival");
   if (process.env.CASINO_VULKAN === "1") assert.deepEqual(size, [4096,2560]);
   await page.evaluate(() => {
-    window.headings = new Set();
+    window.headings = new Map();
+    window.latency = new Map();
+    window.requests = window.submitted = 0;
     window.nearby = [];
     window.pixels = [];
     window.framesAt = [performance.now()];
@@ -118,8 +148,11 @@ try {
     delete window.framesAt;
     const gaps = times.slice(1).map((t,i) => t-times[i]).sort((a,b) => a-b);
     const ms = times.at(-1) - times[0];
+    const delays = [...window.latency.values()].sort((a,b) => a-b);
     return {
       headings: window.headings.size,
+      workerRequests: window.requests, splatDraws: window.submitted, drawnHeadings: delays.length,
+      turnP95ms: delays.length ? +delays[Math.ceil(.95*delays.length)-1].toFixed(1) : null,
       guests: Math.max(...window.nearby),
       framesWithGuests: window.pixels.filter(n => n > 0).length,
       frames: window.nearby.length, ms: Math.round(ms),
@@ -128,9 +161,12 @@ try {
       gapMaxMs: +gaps.at(-1).toFixed(1),
     };
   });
-  console.log(JSON.stringify({engine, backend, room, cartSplats, first, size, ...sample,
+  console.log(JSON.stringify({engine, backend, room, cartSplats, first, width, size, ...sample,
     ticks: ticks-start.ticks, rows: rows-start.rows, gaps, sockets}));
+  assert.deepEqual(cart, first, "Cart moved during the turn");
   assert(sample.headings >= 24);
+  if (sample.workerRequests) assert(sample.drawnHeadings > 0,
+    "No requested turn resulted in a Gaussian draw");
   assert(sample.guests >= 25 && sample.framesWithGuests > 0);
   assert(ticks > start.ticks && rows > start.rows);
   await route("#cashierPlatform");
