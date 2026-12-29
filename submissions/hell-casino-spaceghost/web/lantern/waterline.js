@@ -1,6 +1,7 @@
 import { cylinder, openView } from "./cyclorama.js";
 import { pavilions } from "./pavilions.js";
 import { planes, slope, along, swell, tide, modelScale, stern } from "./mooring.js";
+import { crossing, drift } from "./bandstand.js";
 import { weight } from "./ellipse.js";
 import { landingFinishes, surfaceGlass } from "./marquetry.js";
 
@@ -187,7 +188,17 @@ vec3 glints(vec3 bank, vec2 ray, float row) {
       strength += weight*(.72*sheen(d,sigma,142.) + .155*sheen(d,sigma,43.));
     }
   }
-  if (boat) bank = lanterns(bank, origin+reach*dir, v, gradient*.49, width);
+  if (boat) {
+    vec3 incidence = v;
+    // At the Moonlight rail, convert the reflected ray into the
+    // packet's east-facing frame. Keep the moon and waves in MAP01.
+    if (stair.w > 2.5) {
+      incidence.xy = vec2(-v.y, v.x);
+      dir = vec2(-dir.y, dir.x);
+      gradient = vec2(-gradient.y, gradient.x);
+    }
+    bank = lanterns(bank, origin+reach*dir, incidence, gradient*.49, width);
+  }
   if (!lunar) return bank;
   float fade = smoothstep(494.,520.,row);
   return bank + (1.-bank)*vec3(1.,.83,.54)*strength*fade;
@@ -300,7 +311,9 @@ async function openShore(gl) {
         gl.uniform4f(vessel,surge,heave,Math.cos(tilt),Math.sin(tilt));
       }
       if (eye?.landing) gl.uniform4f(stair,eye.x,eye.y,eye.h-40,reflection ? 2 : 1);
-      else if (image && reflection) {
+      else if (eye?.crossing && reflection) {
+        gl.uniform4f(stair,55+crossing.y-drift(beat)-eye.y,1816+eye.x-crossing.x,eye.h-40,3);
+      } else if (image && reflection) {
         // Move the observer into the scale model, including its half turn.
         gl.uniform4f(stair,(stern.x-eye.x)/modelScale,(stern.y-eye.y)/modelScale,(eye.h-stern.h)/modelScale,2);
       } else gl.uniform4f(stair,0,0,0,0);
@@ -379,7 +392,7 @@ function view(capture) {
       water = waterVisible(mask,camera?.horizon);
     const running = shore && water && camera && seconds != null && (capture || !software)
       && (image ? (reflection && Math.cos(angle)<.24) :
-          (Math.cos(angle-moonBearing) > 0 || (reflection && Math.cos(angle) > -.24)));
+          (camera.crossing || Math.cos(angle-moonBearing) > 0 || (reflection && Math.cos(angle) > -.24)));
     const layers = (shore ? 1 : 0) | (running ? 2 : 0) | (visible << 4) | (camera?.landing ? 4 : 0) | (reflection ? 8 : 0);
     // Straight travel may change the floor even when the same material
     // covers the whole view. Orientation alone suffices for the distant bank.
@@ -412,7 +425,7 @@ function view(capture) {
     gl.clear(gl.COLOR_BUFFER_BIT);
     if (camera) ({x,y,h} = camera);
     if (shore) shore(angle,camera,running ? seconds : null,reflection,
-      reflection && tide(seconds,image ? angle+Math.PI : angle,capture,software),image);
+      reflection && tide(seconds,camera?.crossing ? angle-Math.PI/2 : image ? angle+Math.PI : angle,capture,software),image);
     if (floor) floor.draw(camera,angle,visible,facets);
   }
   return {canvas,gl,draw,software};
@@ -525,7 +538,8 @@ export function waterline({capture = false} = {}) {
       const materials = camera && (facets || camera.landing || hall);
       if (!surface && !requested && !materials) return false;
       const rear = sky && hall?.vista && !hall.ring && Math.cos(yaw)<.44;
-      prepare(materials, camera?.landing, rear, sky);
+      const vessel = camera?.landing || camera?.crossing || rear;
+      prepare(materials, camera?.landing, rear || camera?.crossing, sky);
       const {canvas} = surface;
       const visible = materials && floor ? floor.prepare(finishes,hall,camera.landing) : 0;
       const image = sky && picture(hall);
@@ -533,11 +547,11 @@ export function waterline({capture = false} = {}) {
       const boards = visible && floor;
       if (!river && !boards) { hide(); return false; }
       if (canvas.nextElementSibling !== anchor) anchor.before(canvas);
-      surface.draw(mask,yaw,pixels,river,boards,camera,visible,facets,seconds,(camera?.landing || rear) && wake,image);
+      surface.draw(mask,yaw,pixels,river,boards,camera,visible,facets,seconds,vessel && wake,image);
       if (canvas.style.opacity !== String(fade)) canvas.style.opacity = String(fade);
       canvas.hidden = false;
       ready = (!sky || !requested || !!river) && visible === finishes &&
-        (!boards || floor.ready()) && (!(camera?.landing || rear) || wake !== null);
+        (!boards || floor.ready()) && (!vessel || wake !== null);
       return !!river;
     } catch (e) {
       fallback(e);

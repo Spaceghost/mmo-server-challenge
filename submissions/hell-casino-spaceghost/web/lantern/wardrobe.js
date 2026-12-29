@@ -142,7 +142,13 @@ export async function loadWardrobe() {
     const rows = new Int32Array(memory, doom._casino_wardrobe(), n*stride);
     for (let j = 0; j < n; ++j) request(rows[j*stride]);
     visible.fill(0);
-    return { owners, visible, rows, n, actors };
+    return {
+      owners, visible, rows, n, actors,
+      depthAt(i) {
+        const id = owners[i];
+        return id && visible[id] ? 320*unit/rows[(id-1)*stride+5] : 0;
+      },
+    };
   }
 
   function draw(clothes, fields, key, origin, yaw, pixels, eye) {
@@ -157,7 +163,7 @@ export async function loadWardrobe() {
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
     ctx.clearRect(0,0,width,height);
     const clip = origin?.width && eye ? tableClip(origin,eye,yaw) : null;
-    const trim = key === "promenade" && eye?.fittings
+    const trim = key === "promenade" && (eye?.fittings || eye?.instruments)
       ? fittingClip(eye, yaw, eye.fittings) : null;
     for (let j = 0; j < n; ++j) {
       if (!visible[j+1]) continue;

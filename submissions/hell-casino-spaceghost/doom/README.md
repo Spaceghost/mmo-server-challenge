@@ -126,7 +126,7 @@ CASINO_VULKAN=1 node research/scaling/turns.mjs http://127.0.0.1:8090/ build/pri
 
 </details>
 
-The shipping SPZ set has 11,265,984 Gaussians in 229 clouds (84,335,632 bytes including the card and Revue archives). The original PR had 437,150 across nine files, with a single colour per Gaussian. The [saloon carvings](lantern/saloon.py) include a raised compass rose on each of the six returns over the pilot glass. On the two counters, each leather cushion has a darker hollow under the brass stud and two raised seams. The browser streams the current view and the rooms the player visits. The [deck check](../checks/glass.mjs) decodes the tiles and verifies floor splats at the BSP floor height in each of MAP01’s 28,785 walkable cells, including the four brass destination inlays. 6,594,256 Gaussians have nonzero fourth-order coefficients. The [lighting check](../checks/lighting.mjs) renders the same scene three times, zeroing just the fourth band for the middle frame. It checks the pixel changes against the two matching renders.
+The shipping SPZ set has 11,498,822 Gaussians in 238 clouds (87,220,107 bytes including the card and Revue archives). The original PR had 437,150 across nine files, with a single colour per Gaussian. The [saloon carvings](lantern/saloon.py) include a raised compass rose on each of the six returns over the pilot glass. On the two counters, each leather cushion has a darker hollow under the brass stud and two raised seams. The browser streams the current view and the rooms the player visits. The [deck check](../checks/glass.mjs) decodes the tiles and verifies floor splats at the BSP floor height in each of MAP01’s 28,785 walkable cells, including the four brass destination inlays. 6,750,417 Gaussians have nonzero fourth-order coefficients. The [lighting check](../checks/lighting.mjs) renders the same scene three times, zeroing just the fourth band for the middle frame. It checks the pixel changes against the two matching renders.
 
 ### Playing in the parlors
 
@@ -532,7 +532,11 @@ The original salon illustration depicts an 1878 Creole vampire hostess in black-
 
 [The moving parts](../web/lantern/instruments.js) pivot in the same 320 × 108 space as the pointer targets. Each ivory key, wing, dial and sandbar moves on a separate layer. The renderer presents the labels with the completed frame. Classic uses the same timing, positions and hit tests. [The browser test](../checks/instruments.mjs) checks both graphics backends, reduced motion, slow loads, interrupted visits and missing sets.
 
-The organ stands on the raised Orpheum stage. A glass heron marks the conservatory, a steam lever marks the paddlewheel gallery and a brass wheel marks the pilothouse. At the moonlight promenade, the silhouette of the Belle follows the river beyond MAP01’s gunwale. Doom’s clipped foreground covers the instruments and the packet when a passenger, waiter or tipping hand passes in front of them. Each instrument loads when it comes into view.
+[Walk around the four instruments](proof/bandstands.webp) before taking a turn. Notes rise over the Orpheum pipes. Fireflies circle the glass heron in the conservatory. The needle on the steam gauge swings as the gallery vents steam. Look up from the pilothouse wheel to see the stars in the clock face.
+
+[The builder](lantern/bandstand.py) packs 197,030 Gaussians into nine SPZ lumps with 16 fractional bits and fourth-order lighting. Each instrument has its own WAD. The four together take 2,586,018 bytes. [The renderer](../web/lantern/bandstand.js) places them at their WAD coordinates as they come into view. The pointer and Doom’s foreground mask use the same projected outlines. [The fittings check](../checks/fittings.mjs) walks around the models, checks motion against a still frame and interrupts downloads.
+
+Hail the [Belle from the starboard rail](proof/sighting.webp). The packet from the moon deck drifts broadside beyond MAP01’s gunwale. The hull and its reflection follow the same crossing. Classic keeps the painted instruments and packet shown below. The paintings also cover a missing model.
 
 | Answer the Orpheum pianist | Hail the packet at the moonlight rail |
 | --- | --- |

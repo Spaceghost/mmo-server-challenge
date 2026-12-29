@@ -44,11 +44,14 @@ const acts = [
     mark: "♢",
     keys: [],
   },
-].map((act, i) => ({
-  ...act,
-  i,
-  place: deck.places.find((p) => p.tag === act.tag),
-}));
+].map((act, i) => {
+  const mark = deck.places.find((p) => p.tag === act.tag);
+  // Tag 403 is at the start of the promenade. Walk out to the last
+  // straight stretch of rail so the waterline is in view. Either end
+  // remains a valid meeting place for passengers on an older playbill.
+  const place = act.kind === "finale" ? { ...mark, x: mark.x + 624 } : mark;
+  return { ...act, i, place, mark };
+});
 const $ = (id) => document.getElementById(id);
 const note = ["low", "middle", "high"];
 const count = (bits) => [1, 2, 4, 8].filter((bit) => bits & bit).length;
@@ -69,7 +72,10 @@ function playbill() {
 }
 function atStop(x, y) {
   for (const a of acts) {
-    const p = a.place;
+    const p =
+      a.mark === a.place
+        ? a.place
+        : { x: Math.max(a.mark.x, Math.min(x, a.place.x)), y: a.place.y };
     if (Math.abs(x - p.x) > 195 || Math.abs(y - p.y) > 195) continue;
     if (
       Math.hypot(x - p.x, y - p.y) <= 195 &&
@@ -695,7 +701,12 @@ export function midnightRevue(openRegister) {
       if (value) {
         here = null;
         close();
-      } else if (floor) onFloor(floor);
+      } else {
+        if (floor) onFloor(floor);
+        // Standing up away from an act leaves `here` unchanged. There
+        // may be no change of location to refresh the playbill.
+        prompt();
+      }
     },
     reset() {
       floor = null;

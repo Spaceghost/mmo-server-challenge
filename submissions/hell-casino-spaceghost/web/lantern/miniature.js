@@ -2,24 +2,8 @@
 // device and disposable meshes separate from the main deck.
 import { Scene, SplatMesh } from "./library.js";
 import { ellipses, openBackend } from "./paint.js";
-
-export async function get(name, signal) {
-  const response = await fetch(new URL(name, import.meta.url), { signal });
-  if (!response.ok) throw Error("Missing " + name);
-  return response.arrayBuffer();
-}
-
-export function lumpBytes(wad, key) {
-  const lump = wad.getLumpByName(key);
-  if (!lump) throw Error("Missing " + key);
-  const view = wad.getLumpData(lump);
-  return new Uint8Array(view.buffer, view.byteOffset, view.byteLength).slice();
-}
-
-export function checkLighting(meshes) {
-  if (meshes.some((mesh) => !mesh.numSplats || mesh.splats.getNumSh() !== 4))
-    throw Error("Unlit instrument");
-}
+import { checkLighting } from "./spz-archive.js";
+export { checkLighting, get, lumpBytes } from "./spz-archive.js";
 
 export async function borrow(original) {
   const copy = new SplatMesh({ splats: original.splats, editable: false, raycastable: false, maxSh: 4 });

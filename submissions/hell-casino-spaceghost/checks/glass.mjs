@@ -465,7 +465,11 @@ for (const [stage, parts] of Object.entries({
   lights: ["STAGE","BEETLE","WING","GLOW"],
   engine: ["STAGE","BAND","LEVER","SIGNAL"],
   river: ["STAGE","GATE","SHOAL","BOW","GLINTS"],
-  finale: ["STAGE","WAKE","WASH"]
+  finale: ["STAGE","WAKE","WASH"],
+  "music-stand": ["BODY","NOTE"],
+  "lights-stand": ["BODY","FLY"],
+  "engine-stand": ["BODY","NEEDLE","PLUME"],
+  "river-stand": ["BODY","LUSTRE"]
 })) {
   const wad = readFileSync(new URL("revue/"+stage+".wad", directory));
   assert.equal(wad.toString("ascii",0,4),"PWAD");
@@ -501,6 +505,7 @@ for (const [name, expected] of files) {
   assert.equal(data.toString("ascii", 0, 4), "NGSP", name);
   assert.equal(data.readUInt32LE(4), 3);
   const plate = name.startsWith("court/");
+  const relief = name.endsWith('-stand/BODY');
   const bits = inks.has(name) || scenery.has(name) || plate ? 16 : 12;
   assert.deepEqual([...data.subarray(12, 16)], [4, bits, 1, 0]);
   assert.equal(data.length, 16 + 92 * count, name);
@@ -615,6 +620,18 @@ for (const [name, expected] of files) {
     } else {
       assert(count > 12000 && count < 35000, name + " needs a compact portrait");
     }
+  }
+  if (relief) {
+    // Recover the base height and full depth of the walk-up model.
+    const min = [Infinity,Infinity,Infinity], max = min.map(n => -n);
+    for (let i=0; i<count; ++i)
+      for (let j=0; j<3; ++j) {
+        const p=point(i,j);
+        min[j]=Math.min(min[j],p);
+        max[j]=Math.max(max[j],p);
+      }
+    assert(count>10000 && glossy>500 && min[1]>=0 && min[1]<1 && max[1]>53, name);
+    assert(max[0]-min[0]>12 && max[2]-min[2]>12, name);
   }
   if (scenery.has(name)) {
     if (name.endsWith("/STAGE")) assert(count > 45000,name);

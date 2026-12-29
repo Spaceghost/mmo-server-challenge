@@ -497,7 +497,9 @@ function render() {
   $("dukeShortcut").hidden = !online || offPromenade;
   $("dukeRoutes").hidden = offPromenade;
   passage.seated(offPromenade);
-  revue.seated(offPromenade);
+  // A walk to another salon can take us through a pavilion. Keep the
+  // playbill usable until we take a seat, even during a room change.
+  revue.seated(parlors.seated() || arena.busy() || inChair);
   let chair = null;
   if (supper.showing && tableRoom?.kind === 2) chair = 2;
   else if (previewSeat || (tableRoom && (queued || finalist))) chair = choice;

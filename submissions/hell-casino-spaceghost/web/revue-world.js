@@ -1,3 +1,5 @@
+import { touchesStand } from "./lantern/parlor-clip.js";
+import { stand, crossing, drift } from "./lantern/bandstand.js";
 import { ghostPacket, instrumentSprite } from "./revue-art.js";
 
 const screenWidth = 640,
@@ -75,14 +77,57 @@ export function blitSprite(
   return painted;
 }
 
+// Local bounds of the packet on the starboard river. Instruments
+// instead use the same convex outlines as the wardrobe pass.
+const cabins = [
+  [-1074, 1074, 0, 73, -143, 217],
+  [-955, 903, 73, 259, -140, 207],
+  [-737, 732, 259, 344, -65, 186],
+  [16, 407, 344, 470, 40, 180],
+  [340, 543, 340, 685, 0, 192],
+];
+
+function through(origin, dir, bounds) {
+  let near = 2,
+    far = Infinity;
+  for (let j = 0; j < 3; ++j) {
+    const d = dir[j],
+      a = bounds[j * 2] - origin[j],
+      b = bounds[j * 2 + 1] - origin[j];
+    if (Math.abs(d) < 1e-9) {
+      if (a > 0 || b < 0) return false;
+      continue;
+    }
+    const t = a / d,
+      u = b / d;
+    near = Math.max(near, Math.min(t, u));
+    far = Math.min(far, Math.max(t, u));
+    if (near > far) return false;
+  }
+  return true;
+}
+
+function pickBoat(px, py, { x, y, h, yaw }, time) {
+  const u = (px - 320) / 320;
+  const a = yaw - Math.PI / 2;
+  const dir = [
+    Math.sin(a) + u * Math.cos(a),
+    (200 - py) / 320,
+    Math.cos(a) - u * Math.sin(a),
+  ];
+  const origin = [crossing.y - drift(time) - y, h + 96, x - crossing.x];
+  return cabins.some((box) => through(origin, dir, box));
+}
+
 export function revueScenery(deck, revue, project) {
   // The Orpheum's instrument sits at x = -2080 on the lip of the dais.
-  const offsets = { music: 160, lights: 104, engine: 112, river: 132 };
+  const offsets = { music: 160, lights: 104, engine: 112, river: 160 };
   const widths = { music: 75, lights: 55, engine: 43, river: 57, boat: 515 };
   const props = [],
     visible = [],
+    meshes = [],
     hits = [];
-  let lastMask;
+  let lastMask, cast;
   for (const { act, where, el: trigger } of revue.pins) {
     const angle = (where.face * Math.PI) / 180;
     const along = (d) => ({
@@ -149,7 +194,29 @@ export function revueScenery(deck, revue, project) {
     );
     hits.length = 0;
   }
-  function draw(pixels, mask, time, animate) {
+  function models() {
+    meshes.length = 0;
+    for (const p of visible) {
+      if (!((project(p.spot, p.base)?.depth ?? 0) >= 38)) continue;
+      meshes.push(
+        (p.model ??= {
+          kind: p.kind,
+          x: p.spot.x,
+          y: p.spot.y,
+          h: p.base,
+          face: p.witness.face,
+        }),
+      );
+    }
+    // A worker may still hold the previous pose in its queue.
+    if (meshes.length) return meshes.slice();
+  }
+  function instruments(active) {
+    if (active & ~stand.boat)
+      return visible.filter((p) => !p.shore && active & stand[p.kind]);
+  }
+  function draw(pixels, mask, time, animate, active, camera, clothes) {
+    cast = clothes;
     lastMask = mask;
     hits.length = 0;
     let packetVisible = false;
@@ -165,6 +232,16 @@ export function revueScenery(deck, revue, project) {
         : p.spot;
       const point = project(location, p.base);
       if (!point || point.depth < 38) continue;
+      if (active & stand[p.kind]) {
+        if (boat) packetVisible = true;
+        hits.push({
+          model: p,
+          camera,
+          seconds: animate ? time / 1000 : 0,
+          trigger: p.trigger,
+        });
+        continue;
+      }
       const image = boat ? ghostPacket() : instrumentSprite(p.kind, frame);
       if (!image) continue;
       const w = Math.max(1, Math.round((widths[p.kind] * 320) / point.depth));
@@ -188,8 +265,22 @@ export function revueScenery(deck, revue, project) {
   function use(x, y) {
     const px = Math.floor(x),
       py = Math.floor(y);
-    if (!lastMask || lastMask[py * screenWidth + px] & 1) return false;
+    if (
+      !lastMask ||
+      px < 0 ||
+      py < 0 ||
+      px >= screenWidth ||
+      py >= screenHeight
+    )
+      return false;
+    const i = py * screenWidth + px;
+    const depth = lastMask[i] & 1 ? (cast?.depthAt?.(i) ?? 0) : Infinity;
+    if (!depth) return false;
     const hit = hits.findLast((h) => {
+      if (h.model && h.model.kind !== "boat")
+        return touchesStand(h.model, h.camera, x, y, depth);
+      if (depth !== Infinity) return false;
+      if (h.model) return pickBoat(x, y, h.camera, h.seconds);
       if (x < h.x || x >= h.x + h.w || y < h.y || y >= h.y + h.clip)
         return false;
       const tx = Math.floor(((x - h.x) * h.texture.width) / h.w);
@@ -199,5 +290,12 @@ export function revueScenery(deck, revue, project) {
     if (hit) hit.trigger.click();
     return !!hit;
   }
-  return { refresh, draw, use, hasVisible: () => visible.length > 0 };
+  return {
+    refresh,
+    models,
+    instruments,
+    draw,
+    use,
+    hasVisible: () => visible.length > 0,
+  };
 }

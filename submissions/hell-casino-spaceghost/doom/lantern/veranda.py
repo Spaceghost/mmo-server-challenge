@@ -208,7 +208,99 @@ def frieze(c, nx, nz, k, a, b):
         c.dot(p(m-1,209.8,4.8),(.88,.72,.88),CREAM,normal=n,material=optics.GOLD)
 
 
+def pavilion(c, grid, east, north):
+    """Tie the two stepped balconies to MAP01's paired 32 by 64 pedestals."""
+    def post(x, z):
+        # One fluted upright per bay. Keep all work below the capitals
+        # inside the solid footprint, including each 13-unit end collar.
+        cell = grid[x//BAY, z//BAY]
+        assert not cell.walk and (cell.floor, cell.step, cell.height) == ("HCGILT", 76, 164)
+        c.tube((x, 76, z), (x, 164, z), 7.4, IRON, optics.IRON, 16)
+        for i in range(12):
+            u, v = math.cos(i*math.pi/6), math.sin(i*math.pi/6)
+
+            def edge(r, h):
+                return (x+r*u, h, z+r*v)
+
+            n = (u, 0, v)
+            c.rod(edge(7.9, 88), edge(7.9, 151), .74, JADE, optics.ENAMEL, n, pitch=6)
+            c.rod(edge(8.58, 90), edge(8.58, 149), .25, GILT, optics.GOLD, n, pitch=5)
+            for h, direction in ((76, 1), (164, -1)):
+                curve(c, [edge(r, h+direction*a) for a, r in ((1, 12), (6, 10), (9, 7.5))],
+                      1.55, BRASS, optics.GOLD, n)
+                c.dot(edge(11.35, h+direction*5.2), (1, 1.25, 1), GILT, material=optics.GOLD, normal=n)
+        for h, direction in ((76, 1), (164, -1)):
+            for a, r, w, tint in ((1, 13, 1.32, BRASS), (3, 12.5, .52, GILT),
+                                   (8, 9, 1, BRASS), (10, 8.6, .45, GILT), (14, 8.25, .21, NICKEL)):
+                circlet(c, x, h+direction*a, z, r, r, w, tint, count=24)
+
+    def lintel(x, z, dx, dz, length):
+        def point(t, h, d=0):
+            return x+dx*t-dz*d, h, z+dz*t+dx*d
+
+        # Overlapping fascia and a line of gilt diamonds. Use the same
+        # moulding on either side of the span so it reads from the rail.
+        for h, r, ink in ((183, 1.4, BRASS), (187, 2.78, IRON), (194, 3.1, IRON), (199, 2.1, BRASS)):
+            c.rod(point(0, h), point(length, h), r, ink)
+        for side in (-1, 1):
+            n = (-side*dz, 0, side*dx)
+            for h, w in ((184, .52), (196, .57), (199, .24)):
+                c.rod(point(0, h, side*4), point(length, h, side*4), w, GILT, optics.GOLD, n)
+            for j in range(0, length, 16):
+                curve(c, [point(j+t, h, side*4.5) for t, h in
+                          ((0, 190), (8, 195), (16, 190), (8, 185), (0, 190))], .46, BRASS, optics.GOLD, n)
+                c.dot(point(j+8, 190, side*4.8), (1.1, 1.41, 1.1), NICKEL, material=optics.SILVER, normal=n)
+
+        for end, sign in ((0, 1), (length, -1)):
+            # Swept wrought-iron knee and a pierced roundel in its spandrel.
+            def corner(u, h, d=0):
+                return point(end+sign*u, h, d)
+
+            arc = [(80-72*math.cos(a*math.pi/56), 123+59*math.sin(a*math.pi/56)) for a in range(29)]
+            curve(c, [corner(u, h) for u, h in arc], 2.2, IRON, optics.IRON)
+            for side in (-1, 1):
+                curve(c, [corner(u, h, side*2.75) for u, h in arc], .57, GILT)
+            for u, h, r in ((31, 168, 13.1), (16, 149, 5), (52, 176, 4.4)):
+                curve(c, [corner(u+r*math.cos(a*math.tau/36), h+r*math.sin(a*math.tau/36))
+                          for a in range(37)], .93, BRASS, optics.GOLD)
+            for i in range(8):
+                angle = i*math.pi/4
+                c.rod(corner(31, 168), corner(31+13*math.cos(angle), 168+13*math.sin(angle)), .42, GILT)
+
+    for sign in (-1, 1):
+        x = east + sign*176
+        lintel(x, north-112, 0, 1, 224)
+        lintel(east-176, north+sign*112, 1, 0, 352)
+        for z in (north-112, north+112):
+            for offset in (-16, 16):
+                post(x, z+offset)
+            # The long arches spring from the centre of the double bay.
+            # Catch each knee on a saddle between the paired columns.
+            inward = x-sign*7
+            for h, r, ink in ((122, 2.8, IRON), (125, 1.07, GILT), (152, 2, BRASS)):
+                c.rod((inward,h,z-16), (inward,h,z+16), r, ink)
+            for side in (-1,1):
+                curve(c, [(inward, h, z+side*v) for h,v in
+                          ((111,16), (120,6), (123,0), (130,4), (138,12), (150,13))],
+                      1.2, BRASS)
+            c.tube((inward,123,z), (inward,160,z), 2.4, IRON, optics.IRON, 10)
+            # The existing sector above the columns starts at 164.
+            # Seat both ends of the cornice inside its lower edge.
+            c.rod((x, 163, z-28), (x, 163, z+28), 2.13, BRASS)
+            c.rod((x, 166, z-28), (x, 166, z+28), .8, GILT)
+        for h, w, ink in ((192, 3.6, IRON), (196, 1.0, GILT)):
+            c.rod((x, h, north+112), (x, h, north+160), w, ink)
+            c.rod((x, h, north+160), (east+sign*120, h, north+160), w, ink)
+        c.tube((x, 152, north+133), (x, 191, north+160), 1.86, BRASS, optics.GOLD, 8)
+    for dx in range(-112, 113, 32):
+        cell = grid[(east+dx)//BAY, (north+160)//BAY]
+        assert cell.height == 196 and cell.walk
+    c.rod((east-128, 194, north+160), (east+128, 194, north+160), 2.3, BRASS)
+
+
 def veranda(c, grid):
+    pavilion(c, grid, -448, -2384)
+    pavilion(c, grid, 1952, 2480)
     # Sixteen small gilt plinths support the four corner salons. Exclude
     # these from the long ironwork and leave every walkable bay clear.
     plinths = set()

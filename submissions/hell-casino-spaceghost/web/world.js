@@ -16,6 +16,7 @@ import { loadLights, lightActors } from "./lantern/bounce.js";
 import { createCrowd } from "./doom/crowd.js";
 import { coinSound } from "./doom/resources.js";
 import { deck } from "./map.js";
+import { stand } from "./lantern/bandstand.js";
 import { revueScenery } from "./revue-world.js";
 import { separate, tableRoom } from "./lobby.js";
 import { tableRooms, tableSouth, tableDepth, nearestTable, closestChair } from "./table-rooms.js";
@@ -915,14 +916,16 @@ export function createWorld(canvas, interact, revue, arena, [doom, iwad]) {
       if (onLanding) canvas.dataset.landing = landingName;
       else delete canvas.dataset.landing;
     }
+    if (!tableRoom && !seated && !inMap && now >= nextPins) scenery.refresh(position);
+    const withProps = !tableRoom && !seated && !inMap && scenery.hasVisible();
     if (deckGlass && !deckGlass.canvas.hidden) {
       const strength = opacity < 1 ? String(1-opacity) : "1";
       deckGlass.canvas.style.clipPath = exit?.clip || "";
       if (deckGlass.canvas.style.opacity !== strength) deckGlass.canvas.style.opacity = strength;
       try {
         deckGlass.draw(position.x, exit?.y ?? position.y, exit?.eye ?? eye, yaw,
-          viewWidth, viewHeight, pixelRatio, 0, exit?.doorY, undefined,
-          cart?.room ? undefined : cart);
+          viewWidth, viewHeight, pixelRatio, 0, exit?.doorY, seconds,
+          cart?.room ? undefined : cart, withProps && !exit ? scenery.models() : undefined);
       } catch (error) {
         console.warn("Deck render failed", error.message);
         loseDeck();
@@ -944,8 +947,6 @@ export function createWorld(canvas, interact, revue, arena, [doom, iwad]) {
     const glass = onLanding || tableGlass;
     const masked = !!gpu && !aboardBuild && !inMap && !glass;
     if (masked) gpu.draw(camera());
-    if (!tableRoom && !seated && !inMap && now >= nextPins) scenery.refresh(position);
-    const withProps = !tableRoom && !seated && !inMap && scenery.hasVisible();
     const litDeck = deckGlass && !deckGlass.canvas.hidden && deckGlass.canvas.dataset.ready === "true";
     const splitDeck = litDeck && !masked;
     const capture = windows.length || withProps || glass || splitDeck || (aboardBuild && !inMap);
@@ -974,6 +975,8 @@ export function createWorld(canvas, interact, revue, arena, [doom, iwad]) {
       }
       if (gleam && (tableGlass ? lantern : deckGlass).canvas.dataset.cartSplats) surfaceCamera.gleam = gleam;
     }
+    const stands = withProps && litDeck && !glass ? Number(deckGlass.canvas.dataset.stands) : 0;
+    if (stands & stand.boat) surfaceCamera.crossing = true;
     const shore = river?.draw(deckGlass?.canvas ?? lantern?.canvas, mask && new Uint8Array(memory, mask, 640*400),
       yaw, viewWidth * pixelRatio, {
         sky: !!sky || onLanding || tableGlass,
@@ -1021,11 +1024,12 @@ export function createWorld(canvas, interact, revue, arena, [doom, iwad]) {
     const cast = wardrobe?.draw(clothes, lights,
       lightKey, tableGlass ? room : null, yaw, viewWidth * pixelRatio,
       tableGlass ? {x:east,y:northing,h:seated ? 34 : eye,fade:opacity} :
-        litDeck && { ...deckCamera, fittings: Number(deckGlass.canvas.dataset.fittings) });
+        litDeck && { ...deckCamera, instruments: scenery.instruments(stands),
+          fittings: Number(deckGlass.canvas.dataset.fittings) });
     if (cast) showCast(cast);
     const packetVisible =
       withProps &&
-      scenery.draw(split ? foregroundPixels : pixels, spriteMask, now, !reducedMotion.matches);
+      scenery.draw(split ? foregroundPixels : pixels, spriteMask, now, !reducedMotion.matches, stands, deckCamera, clothes);
     surface.putImageData(split ? foreground : image, 0, 0);
     if (split || (masked && litDeck))
       groundActors(cast || surface, spriteMask, { ...deckCamera, clothes, lights, key: lightKey,

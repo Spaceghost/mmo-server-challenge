@@ -298,28 +298,75 @@ def gallery(c):
 
 def pilot(c):
     # The final WAD leaves the stair approach open all the way to the
-    # threshold. Inlay its chart rose and suspend the helm in the arch.
+    # threshold. Inlay its chart rose and suspend a clock above the helm.
     medallion(c,0,1.83,3072,139,GILT,COBALT,16)
     for side in (-1,1):
         x = side*168
         c.rod((x,125,3140),(x,224,3140),.84,BRASS)
         lamp(c,x,118,3140,False,light=False)
-    def point(t,r,depth=0):
-        return r*math.sin(t),146+r*math.cos(t),3264+depth
-    for r,d,width,tint in ((8,0,3,BRASS),(16,0,2,CEDAR),(18,-2,.61,GILT),
-                           (49,0,3.6,CEDAR),(52,-2,1,GILT),(46,-2,.91,GILT)):
-        curve(c,[point(i*math.tau/96,r,d) for i in range(97)],width,tint)
-    for i in range(12):
-        t = math.tau*i/12
-        c.tube(point(t,11),point(t,62),1.66,CEDAR,optics.WALNUT,8)
-        for r,diameter,tint in ((23,2.6,BRASS),(43,2.4,GILT),(50,2.8,GILT),
-                                (56,1.97,BRASS),(63,2.68,CEDAR)):
-            c.dot(point(t,r),(diameter,)*3,tint)
-        c.rod(point(t,52),point(t,59),1.42,BRASS)
-    c.dot(point(0,0),(11,11,7),BRASS)
-    c.dot(point(0,0,-7),(5,5,1.45),GLASS,material=optics.ENAMEL)
-    for x in (-32,32):
-        c.rod((x,185,3264),(x,224,3264),.82,BRASS)
+    # A star clock, visible from either landing. Work from the inner
+    # glass out to the bezel. The cabin behind it remains visible through
+    # the dark panes. North and south each have their own gilt dial.
+    x, h, z = 0, 151, 3264
+    def point(angle, radius, depth=0):
+        return (x+math.sin(angle)*radius, h+math.cos(angle)*radius, z+depth)
+
+    def hoop(radius, depth, size, tint, finish=optics.GOLD):
+        n = max(32, math.ceil(radius*math.tau/2.3))
+        curve(c, [point(i*math.tau/n, radius, depth) for i in range(n+1)], size, tint, finish)
+
+    for r, w, ink in ((52, 1.81, EBONY), (49, 2.67, COPPER), (46, 1.84, BRASS)):
+        hoop(r, 0, w, ink)
+    for sign in (-1,1):
+        n = (0,0,sign)
+        for r, w, ink in ((53, .48, GILT), (51.6, .37, GILT), (48, .46, EBONY),
+                          (45, .9, GILT), (38.5, .52, GILT), (37.4, .23, CREAM),
+                          (29.4, .52, BRASS)):
+            hoop(r, sign*2.8, w, ink)
+        for i in range(60):
+            a = math.tau*i/60
+            r = 39.25 if i%5==0 else 41.69
+            c.rod(point(a,r,sign*3.1),point(a,44,sign*3.1),.43 if i%5==0 else .27,GILT,
+                  optics.GOLD,n,pitch=1.1)
+            c.dot(point(a,49.9,sign*3.25),(.51, .51, .36),CREAM,material=optics.GOLD,normal=n)
+        for i in range(12):
+            a = i*math.pi/6
+            # Pointed hour diamonds and the opal mounted over each tip.
+            rim = [point(a+dt, r, sign*3.31) for dt, r in
+                   ((0,29.3),(-.073,34.6),(0,38.3),(.073,34.6),(0,29.3))]
+            curve(c,rim,.41,GILT,optics.GOLD,n)
+            c.dot(point(a,34.2,sign*3.39),(1.15,1.41,.63),GLASS,material=optics.STAIN,normal=n)
+        for i in range(16):
+            a = i*math.pi/8
+            r = 29 if i%4==0 else 21 if i%2==0 else 13
+            for side in (-1,1):
+                dye = GILT if side == 1 else BRASS
+                c.rod(point(a+side*.37,5,sign*2), point(a,r,sign*2),.42,dye,optics.GOLD,n,pitch=1.72)
+            c.rod(point(a,1,sign*2),point(a,r,sign*2),.39,CREAM,optics.GOLD,n)
+        for a,r in ((-.49,25),(1.23,40)):
+            for d,tint,w in ((3.73,EBONY,1.09),(4.42,GILT,.69)):
+                c.rod(point(a,-6,sign*d),point(a,r,sign*d),w,tint,optics.GOLD,n,pitch=2)
+            for side in (-1,1):
+                c.rod(point(a+side*.085,r-5,sign*4.23),point(a,r,sign*4.23),.6,GILT,optics.GOLD,n)
+        c.dot(point(0,0,sign*4.28),(2.2,2.2,.88),COPPER,material=optics.GOLD,normal=n)
+        c.dot(point(0,0,sign*5.2),(1,1,.45),CREAM,material=optics.SILVER,normal=n)
+    # Cobalt glass, deeper around the outside, and a constellation
+    # of bright flecks confined to the spaces between the compass rays.
+    for i in range(39):
+        r = 1.2*i+.6
+        count = math.ceil(math.tau*r/1.2)
+        for j in range(count):
+            a = j*math.tau/count
+            blue = shade(COBALT, .59+.2*math.sin(a*12)+.5*(1-r/48))
+            c.dot(point(a,r),(.84,.84,.27),blue,.79,material=optics.STAIN,normal=(0,0,-1))
+    for j in range(24):
+        a = (j+.5)*math.tau/24
+        r = 16+4*(j%3)
+        c.dot(point(a,r),(.48,.48,1.73),CREAM,material=optics.LIGHT)
+    for anchor in (-31,31):
+        c.tube((anchor,193,z),(anchor,224,z),.93,BRASS,optics.GOLD,8)
+        for level in (195,198,211,220,222):
+            circlet(c,anchor,level,z,2,2,.54,GILT,count=12)
 
 
 def orpheum(c):
@@ -376,6 +423,41 @@ def orpheum(c):
         stripe(c,(-2075,25+i*i*.31,z),(-2075,50,z),.18,CREAM,1,optics.SILVER)
         c.dot((-2074,51.6,z),(.25,.45,.45),GILT,normal=east)
     stripe(c,(-2074,50,898),(-2074,50,926),.62,GILT,1)
+    # A blackwood soundboard with a scalloped lid and a cast
+    # brass escutcheon. Etch the vines into the wood around the lyre.
+    for height, sign in ((20,1),(65,-1)):
+        for z0 in range(835, 980, 14):
+            trace = []
+            for j in range(19):
+                z = z0+14*j/18
+                h = height+sign*(1.24+.83*math.sin(j*math.tau/18))
+                trace.append((-2075.48,h,z))
+            for a,b in zip(trace,trace[1:]):
+                stripe(c,a,b,.115,GILT,1)
+            c.dot((-2075.38,height+sign*1.14,z0+7),(.135,.38,.39),PEWTER,material=optics.SILVER,normal=east)
+    for side in (-1,1):
+        for j in range(7):
+            z = 912+side*(35.9+5*j)
+            for h in (24,61):
+                for radius,ink in ((1.64,BRASS),(1.22,CREAM)):
+                    curve(c,[(-2074.91,h+radius*math.cos(t*math.pi/11),z+radius*math.sin(t*math.pi/11))
+                             for t in range(23)],.162,ink,optics.GOLD,east)
+                c.dot((-2074.2,h,z),(.21,.38,.38),GLASS,material=optics.ENAMEL,normal=east)
+        for h in (20,65):
+            corner = 912+side*34
+            for j in range(5):
+                radius = j*1.26+2.19
+                curve(c,[(-2075.27,h+(1 if h==20 else -1)*radius*math.cos(t*math.pi/34),
+                          corner-side*radius*math.sin(t*math.pi/34)) for t in range(18)],
+                      .21, BRASS, optics.GOLD, east)
+        for j in range(3):
+            extent = 19+j*2
+            a = (-2075.18,30.94+j*1.53,912+side*extent)
+            b = (-2075.18,42+j*1.53,912+side*(extent-2))
+            d = (-2075.18,54-j*1.53,912+side*(extent+4))
+            for p,q in ((a,b),(b,d)):
+                stripe(c,p,q,.152,GILT,1)
+            c.dot(d,(.34,.81,.61),BRASS,material=optics.GOLD,normal=east)
     # A half-open lid above the WAD's stepped keyboard. Fan the strings
     # from the cast plate towards the curved back of the piano.
     for z in range(801,1024,2):

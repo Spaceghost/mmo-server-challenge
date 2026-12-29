@@ -164,7 +164,9 @@ try {
           window.tablePose.y > 70 && !document.querySelector("#seat").hidden,
       );
     }
+    assert(await page.locator("#revueCard").isEnabled());
     await page.locator("#sit").click();
+    await page.waitForFunction(() => document.querySelector("#revueCard").disabled);
     if (key === "winter-garden") {
       await page.locator('#widowTable[data-phase="1"]').waitFor();
       await page.locator("#widowActions button").first().click();
@@ -189,6 +191,7 @@ try {
       await page.locator("#scene").getAttribute("data-table-world"),
       key,
     );
+    assert(await page.locator("#revueCard").isEnabled());
     if (key === "crown-keep") {
       // The underlying salon receives continuous movement in both directions across the arch.
       await cross(

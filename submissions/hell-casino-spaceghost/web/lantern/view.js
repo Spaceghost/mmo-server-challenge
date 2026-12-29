@@ -9,7 +9,10 @@ function initialPose(place) {
     innerWidth, innerHeight, splatRatio(innerWidth, innerHeight)];
 }
 
-function stats(canvas, { splats, degree, cartSplats, fittings }) {
+function stats(canvas, { splats, degree, cartSplats, fittings, stands }) {
+  if (stands) {
+    if (canvas.dataset.stands !== String(stands)) canvas.dataset.stands = String(stands);
+  } else if (canvas.dataset.stands) delete canvas.dataset.stands;
   if (fittings) {
     if (canvas.dataset.fittings !== String(fittings)) canvas.dataset.fittings = String(fittings);
   } else if (canvas.dataset.fittings) delete canvas.dataset.fittings;

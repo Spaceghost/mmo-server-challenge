@@ -10,6 +10,7 @@ import {
 } from "./library.js";
 import { pavilions } from "./pavilions.js";
 import { tide, floatHull, modelBoat, modelScale } from "./mooring.js";
+import { bandstand } from "./bandstand.js";
 import { clipDoor } from "./clip.js";
 
 // The deck and all four parlor games share the same renderer settings.
@@ -101,7 +102,7 @@ export async function landing(canvas, gpu, lost, { capture = false, signal } = {
     144, // Include the full length of the promenade in either direction.
   );
   const sets = new Map();
-  let active, stairs, table, deck, releaseWalls;
+  let active, stairs, table, deck, releaseWalls, revue;
   let painter;
   // The table model and the full-size ship share the same GPU buffers.
   // Only a single scene is active. Retain the ship until its last use.
@@ -118,6 +119,7 @@ export async function landing(canvas, gpu, lost, { capture = false, signal } = {
   function dispose() {
     releaseWalls?.();
     deck?.dispose();
+    revue?.dispose();
     cart?.dispose();
     cart = null;
     for (const mesh of new Set([...sets.values()].flat())) mesh.dispose();
@@ -168,10 +170,11 @@ export async function landing(canvas, gpu, lost, { capture = false, signal } = {
       dirty = true;
     }
     let fittings = 0;
-    function draw(x, y, eye, yaw, width, height, pixelRatio, horizon = 0, doorY, seconds, stop) {
+    function draw(x, y, eye, yaw, width, height, pixelRatio, horizon = 0, doorY, seconds, stop, instruments) {
       if (deck || table) carriage(stop);
       deck?.update(x, y, yaw);
       if (deck && !deck.ready()) return;
+      revue?.arrange(instruments, seconds, yaw);
       const still = Math.abs(x - oldX) < 0.1 && Math.abs(y - oldY) < 0.1 &&
         eye === oldEye && yaw === oldYaw && horizon === oldHorizon && doorY === oldDoor;
       // Give hairlines and distant metalwork a denser grid when the
@@ -231,6 +234,7 @@ export async function landing(canvas, gpu, lost, { capture = false, signal } = {
       // Report only models submitted with this frame. A transfer may
       // finish while the device is still busy with the previous view.
       fittings = deck ? deck.fittings() : 0;
+      revue?.presented();
       return true;
     }
     // OffscreenCanvas can accept many camera changes before the GPU
@@ -286,6 +290,8 @@ export async function landing(canvas, gpu, lost, { capture = false, signal } = {
       if (deck) {
         releaseWalls();
         releaseWalls = null;
+        revue.dispose();
+        revue = null;
         deck.dispose();
         deck = null;
         active = null;
@@ -302,6 +308,7 @@ export async function landing(canvas, gpu, lost, { capture = false, signal } = {
         releaseWalls = partition(scene);
         // Consume this request once, even on failure. A later visit
         // must be able to request the tile again.
+        revue = bandstand(scene, makeMesh, () => { dirty = true; }, capture, software);
         deck = promenade(scene, name => {
           const initial = first;
           first = null;
@@ -377,9 +384,10 @@ export async function landing(canvas, gpu, lost, { capture = false, signal } = {
         return {
           cartSplats,
           fittings,
+          stands: revue?.mask ?? 0,
           ready: deck ? deck.ready() : true,
           complete: deck ? deck.complete() : true,
-          splats: clouds.reduce((n, m) => n + m.numSplats, cartSplats),
+          splats: clouds.reduce((n, m) => n + m.numSplats, cartSplats + (revue?.count ?? 0)),
           degree: clouds.length ? Math.min(...clouds.map(m => m.splats.getNumSh())) : 0,
         };
       },

@@ -42,6 +42,12 @@ async function board(ctx, name) {
       }
     }),
   );
+  await p.addInitScript(() =>
+    document.addEventListener(
+      "world:heading",
+      (e) => (window.eyeYaw = e.detail.yaw),
+    ),
+  );
   p.on("pageerror", (e) => faults.push(e.message));
   const address = new URL(url);
   address.searchParams.set("name", name);
@@ -51,6 +57,63 @@ async function board(ctx, name) {
   await p.locator("#pop:enabled").waitFor({ timeout: 30000 });
   return p;
 }
+async function standReady(p, flag) {
+  await p.waitForFunction(
+    (bit) => {
+      const canvas = document.querySelector(".deck-glass:not([hidden])");
+      return (
+        canvas?.dataset.ready === "true" && Number(canvas.dataset.stands) & bit
+      );
+    },
+    flag,
+    { timeout: 45000 },
+  );
+}
+
+async function tapRelief(p, bit) {
+  await standReady(p, bit);
+  // Aim at the organ's jade stop, heron's breast, pressure dial and
+  // wheel hub. Project world coordinates with the game's emitted yaw.
+  await p.waitForTimeout(350);
+  const at = await p.evaluate((bit) => {
+    const [x, y, z] = {
+      1: [-2074, 928, 79],
+      2: [1828, 831, 34],
+      4: [0, -2476, 44],
+      8: [0, 3192, 37],
+    }[bit];
+    const dx = x - window.lastDeck.x,
+      dy = y - window.lastDeck.y;
+    const yaw = window.eyeYaw;
+    const f = dx * Math.sin(yaw) + dy * Math.cos(yaw);
+    const frame = document.querySelector("#scene");
+    const r = frame.getBoundingClientRect();
+    const px =
+      r.left +
+      r.width * (0.5 + (dx * Math.cos(yaw) - dy * Math.sin(yaw)) / (2 * f));
+    const py = r.top + r.height * (0.5 - ((z - 41) * 0.8) / f);
+    const top = document.elementFromPoint(px, py);
+    return {
+      px,
+      py,
+      top: top?.id,
+      x: window.lastDeck.x,
+      y: window.lastDeck.y,
+      yaw,
+    };
+  }, bit);
+
+  assert.equal(at.top, "scene");
+  if (photo)
+    await p.screenshot({
+      path: photo.replace(/\.jpg$/i, "-stand-" + bit + ".jpg"),
+      quality: 94,
+      type: "jpeg",
+    });
+  await p.mouse.click(at.px, at.py);
+  await p.locator("#revueStage:visible").waitFor({ timeout: 4500 });
+}
+
 async function checkPrompts(p) {
   // Beau can stand beside the garden. Both buttons must work in that case.
   const blocked = await p
@@ -76,6 +139,7 @@ async function walk(p, title) {
     await p.locator("#revueLeave").click();
   await p.locator("#revueCard").click();
   await p.locator("#revueRoutes button").filter({ hasText: title }).click();
+  await p.locator("#register").waitFor({ state: "hidden" });
   if (!(await p.locator("#revueStage").isVisible())) {
     await p
       .locator("#revuePlay:visible")
@@ -92,6 +156,7 @@ async function walk(p, title) {
             window.lastDeck,
             document.querySelector("#floorStatus").textContent,
             document.querySelector("#revueToast").textContent,
+            document.activeElement?.id,
           ]),
         );
         throw error;
@@ -108,7 +173,18 @@ async function walk(p, title) {
         await checkPrompts(p);
       }
     }
+    const target = {
+      "Ghost-Light Garden": 2,
+      "Wake the Paddlewheel": 4,
+      "The Dead Channel": 8,
+    }[title];
     if (
+      target &&
+      graphics !== "classic" &&
+      !(await p.evaluate(() => navigator.maxTouchPoints))
+    )
+      await tapRelief(p, target);
+    else if (
       title === "The Borrowed Tune" &&
       !(await p.evaluate(() => navigator.maxTouchPoints))
     )
@@ -195,10 +271,20 @@ async function tapOrgan(p) {
   assert.equal(await p.locator("#revueName").innerText(), "The Borrowed Tune");
 }
 async function solo(p) {
+  // Arriving at the rail should not lock out other walking directions.
+  await p.locator("#directory").click();
+  await p
+    .getByRole("button", { name: "Walk to Hold’em Keep", exact: true })
+    .click();
+  await p.locator('#scene[data-table-world="crown-keep"]').waitFor();
+  await p.locator("#sit:visible").waitFor();
+  await p.waitForFunction(() => !window.lastDeck.walking);
+  assert(await p.locator("#revueCard").isEnabled());
   await walk(p, "The Borrowed Tune");
   await p.locator("#revueLeave").click();
   await p.waitForTimeout(700);
-  await tapOrgan(p);
+  if (graphics === "classic") await tapOrgan(p);
+  else await tapRelief(p, 1);
   assert.equal(
     await p.evaluate(() =>
       performance
@@ -213,6 +299,9 @@ async function solo(p) {
       type: "jpeg",
       quality: 89,
     });
+  // Separate the first performance from the replay. The device may
+  // still be presenting the original tune while a screenshot is saved.
+  await p.locator("#revueLine").filter({ hasText: "Your turn" }).waitFor();
   await p.evaluate(() => {
     window.heardKeys = [];
     new MutationObserver(() => {
@@ -282,6 +371,7 @@ async function solo(p) {
   await p.reload();
   await p.locator("#scene[data-renderer]").waitFor({ timeout: 45000 });
   await p.locator("#pop:enabled").waitFor();
+  await p.locator("#revueCard:enabled").waitFor();
   await stamps(p, 4);
   await walk(p, "The Belle of Yesterday");
   await p
@@ -292,14 +382,24 @@ async function solo(p) {
   await p
     .locator('#scene[data-ghost-packet="visible"]')
     .waitFor({ timeout: 30000 });
+  if (graphics !== "classic") await standReady(p, 16);
   if (photo) await p.screenshot({ path: photo, type: "jpeg", quality: 89 });
   await p.locator("#revueLeave").click();
   if (photo) {
-    // Step out from behind the waiter to photograph the sighting on the river.
+    // First face the packet at the gunwale, then step across the deck.
+    if (graphics !== "classic") {
+      await standReady(p, 16);
+      await p.waitForTimeout(760);
+      await p.screenshot({
+        path: photo.replace(/\.jpg$/i, "-ship.jpg"),
+        type: "jpeg",
+        quality: 95,
+      });
+    }
     await p.keyboard.down("d");
     await p.waitForTimeout(180);
     await p.keyboard.up("d");
-    await p.waitForTimeout(250);
+    await p.waitForTimeout(graphics === "classic" ? 250 : 1850);
     await p.locator('#scene[data-ghost-packet="visible"]').waitFor();
     await p.screenshot({
       path: photo.replace(/\.jpg$/i, "-rail.jpg"),
@@ -371,6 +471,7 @@ async function duet(a, b) {
     await p
       .locator('#scene[data-ghost-packet="visible"]')
       .waitFor({ timeout: 30000 });
+    if (graphics !== "classic") await standReady(p, 16);
     await stamps(p, 1);
     assert.equal(await p.locator("#bank").innerText(), "100");
   }
@@ -382,7 +483,9 @@ async function duet(a, b) {
 try {
   if (mode !== "duet") {
     const ctx = await browser.newContext({
-      viewport: { width: 1000, height: 625 },
+      viewport: photo
+        ? { width: 1664, height: 1040 }
+        : { width: 1000, height: 625 },
     });
     try {
       await solo(await board(ctx, "Lulu"));
