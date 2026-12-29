@@ -333,6 +333,21 @@ Each hold used a fresh server and 300 measured seconds. The ramp passed its firs
 
 Use the [5,000-client commands](#five-minutes-with-5000-live-clients) above with three referee threads. For the split trial, give the server CPUs 0–1 and the referee CPUs 1–3. To reproduce the climb, replace the arguments starting at `--mode` with `--mode ramp --max 10000 --out build/ramp.json`. Start fresh for each confirmation and use `--mode hold --count 4500 --secs 300 --out build/hold-4500.json`, then 3,500 after a failure. Omitting `--warmup instant` lets the referee admit 1,000 players per minute. [Raw referee reports, CPU sets and server counters](referee.json) · [Counter checks](../../checks/traffic.py)
 
+Two further five-minute holds on the same four cores tested the limits of that result. An independent gradual hold at 5,000 produced 45 / 119 ms of jitter and 75 / 101 ms of input latency. An instant hold at 5,250 with all three workers produced 66 / 117 ms and 78 / 104 ms respectively. Both failed on jitter. The two runs passed all 51,901,043 visibility checks and 61,567,508 movement checks with no missed ticks or dropped connections. Four of 210,628 USE replies were late at 5,000 and 15 of 230,584 at 5,250.
+
+#### Two runs per build at 5,000
+
+We restarted the server and the stock referee four times, alternating which build ran first in each pair. Every hold used instant admission, seed 42, bot seed 713921 and 300 measured seconds. Both programs shared CPUs 0–3. Each server used its own terrain and three workers, with inline receive and send. The referee used three threads.
+
+| Run | Server | Jitter p95 / p99 ms | Input p95 / p99 ms | B/player/s | Latest tick start, ms late | Verdict |
+| ---: | --- | ---: | ---: | ---: | ---: | --- |
+| 1 | `f71818a` | 46 / 128 | 77 / 107 | 19,163 | 337.36 | Fail |
+| 2 | `f6f85a5` | 39 / 60 | 73 / 90 | 18,028 | 77.95 | Pass |
+| 3 | `f6f85a5` | 40 / 81 | 73 / 93 | 18,088 | 172.52 | Pass |
+| 4 | `f71818a` | 38 / 86 | 75 / 99 | 19,715 | 257.70 | Pass |
+
+Mean bytes per player per second during scoring fell **7.1%**, from 19,439 to 18,058. All four holds passed every visibility and movement check, with zero late USE replies, missed ticks or dropped connections. Jitter varied even on the same revision. Two runs per build on a shared machine cannot establish a consistent latency gain. [All four reports in `comparison`](referee.json)
+
 ### Bandwidth at 30,000 and 32,000
 
 Repeating the two-worker fixed-load replay with `HOTSPOT_SEED=718494030` exercised a different path. The driver found no tick gaps, incomplete snapshots or decode errors in either run. Every chaser was in range at all five checks.

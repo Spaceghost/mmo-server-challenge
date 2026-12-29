@@ -249,7 +249,31 @@ def check_referee():
             ("hold", "instant", 5500, "fail"), ("ramp", None, 4500, "pass"),
             ("ramp", None, 5000, "fail")} <= outcomes
     assert {("hold", "ramp", 3500, "pass"), ("hold", "ramp", 4500, "fail")} <= outcomes
+    assert ("hold", "ramp", 5000, "fail") in outcomes
+    assert {t["workers"] for t in data["trials"] if t["report"]["steps"][0]["players"] == 5250} == {2, 3}
     print(f"Verified {len(data['trials'])} live runs with ramp and instant admission.")
+
+    comparison = data["comparison"]
+    original, updated = comparison["baseline"], data["server"]
+    assert original.startswith("f71818a") and updated.startswith("f6f85a5")
+    assert comparison["cpus"] == [0, 1, 2, 3] and comparison["warmup"] == "instant"
+    assert comparison["workers"] == data["bot_threads"] == 3 and not comparison["sender_threads"]
+    trials = comparison["trials"]
+    assert [t["server"] for t in trials] == [original, updated, updated, original]
+    rates = {original: [], updated: []}
+    for trial in trials:
+        report = trial["report"]
+        assert report["mode"] == "hold" and report["valid"] and not report["void"]
+        assert report["odds_pass"] and report["odds_conclusive"]
+        step, = report["steps"]
+        assert step["players"] == 5000 and step["missed"] == 0
+        c = step["counters"]
+        rates[trial["server"]].append(step["bytes_per_player_s"])
+        assert c["move_ack_fail"] == c["use_late"] == c["pos_fail"] == c["terrain_fail"] == 0
+        assert report["score"] == (5000 if check_step(step) == "pass" else 0)
+    assert sum(rates[original]) == 2 * 19439 and sum(rates[updated]) == 2 * 18058
+    assert [t["report"]["score"] for t in trials] == [0, 5000, 5000, 5000]
+    print("Verified four five-minute holds in both build orders.")
 
 
 def check_census(program):
