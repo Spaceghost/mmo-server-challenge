@@ -290,6 +290,8 @@ The skull cursor, red lettering and switch sounds come from Freedoom Phase 2 v0.
 
 ### Recording the browser tour
 
+The [H.264](../web/art/menu/riverboat-demo.mp4) and [VP9](../web/art/menu/riverboat-demo.webm) versions each use about 48 MB for the full tour. Both encoders make two passes at a target of 8 Mbit/s. Sampling every sixth output frame against the master with the same frame rate and Lanczos scaling gave a mean SSIM of 0.998 for both versions (240 frames each, FFmpeg `libvmaf` with `float_ssim`).
+
 Serve `web/` at the root of a local origin. From the submission directory, use Node with Playwright Core and a WebGPU-capable Chromium. `PLAYWRIGHT_MODULE` and `CHROME_BIN` can specify installations outside the project. On Linux, set `CASINO_VULKAN=1` with a working Vulkan driver to use the [same ANGLE settings](../checks/graphics.mjs) as the hardware WebGPU checks. The camera track samples the original engine clock at 60 frames per second. The [two scripted duels](lantern/duel.c) send footwork, aim and fire through the [20 Hz combat simulation](../arena.h). Each seat’s 48-byte snapshot supplies the other player’s facing direction. The recorder interpolates positions between ticks and draws the poses, shots and lighting through the same [ring painter](../web/arena/paint.js) as a live match. The recorder checks both scenery layers before emitting each frame. A 60 fps take has 2,880 frames at 3,840 × 2,400. Pass `-` to stream the PNGs to FFmpeg. The recorder waits for the encoder to drain its input, and sends progress to standard error. The menu serves silent 1,920 × 1,200 copies at 30 fps.
 
 ```bash
@@ -304,10 +306,22 @@ FPS=60 node doom/lantern/record.mjs http://127.0.0.1:8080/ - | \
 
 out=web/art/menu
 filter='fps=30,scale=1920:1200:flags=lanczos,format=yuv420p'
-ffmpeg -y -i "$master" -vf "$filter" -an -c:v libvpx-vp9 -row-mt 1 \
-  -threads 3 -cpu-used 2 -crf 28 -b:v 0 "$out/riverboat-demo.webm"
-ffmpeg -y -i "$master" -vf "$filter" -an -c:v libx264 \
-  -threads 3 -crf 20 -movflags +faststart "$out/riverboat-demo.mp4"
+for ext in mp4 webm; do
+  if [[ $ext == mp4 ]]; then
+    codec=(-c:v libx264 -preset slow)
+    flags=(-movflags +faststart)
+  else
+    codec=(-c:v libvpx-vp9 -row-mt 1 -deadline good -cpu-used 1)
+    flags=()
+  fi
+  for pass in 1 2; do
+    target=(-f null /dev/null)
+    if [[ $pass == 2 ]]; then target=("${flags[@]}" "$out/riverboat-demo.$ext"); fi
+    ffmpeg -nostdin -xerror -y -threads 2 -i "$master" -filter_threads 1 -vf "$filter" \
+      -an "${codec[@]}" -threads 3 -g 120 -b:v 8000k -pass "$pass" \
+      -passlogfile "build/tour-$ext" "${target[@]}"
+  done
+done
 ffmpeg -y -i "$master" -vf scale=1920:1200:flags=lanczos \
   -frames:v 1 -c:v libwebp -quality 92 "$out/attract-poster.webp"
 ```
