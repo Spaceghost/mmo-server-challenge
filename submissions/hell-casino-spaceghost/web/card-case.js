@@ -1,4 +1,6 @@
 import { cardFan, cardName } from "./cards.js";
+import { cardAlbum } from "./album.js";
+import { useGlass } from "./lantern/boarding.js";
 const el = (id) => document.getElementById(id);
 const facets = ["Strike", "Guard", "Mend", "Stride"];
 function value(card, xp) {
@@ -23,6 +25,7 @@ export function cardCase(send) {
   const group = el("caseCollection"),
     status = el("caseEquipment"),
     key = "hellboat.cardcase.v1";
+  const refresh = useGlass ? cardAlbum(group) : null;
   let selected = 255,
     timer,
     retries = 0,
@@ -73,12 +76,9 @@ export function cardCase(send) {
       const who = b.getUint8(70 + i);
       cardFan(fan, [i]);
       detail.textContent = xp + " XP · " + facets[Math.floor(i / 13)];
-      btn.title =
-        cardName(i) +
-        " · " +
-        ((who & 3) === 3 ? "House & rivals" : who & 2 ? "Rival" : "House") +
-        " · " +
-        effect(i, xp);
+      const source = (who & 3) === 3 ? "House & rivals" : who & 2 ? "Rival" : "House";
+      btn.dataset.source = source;
+      btn.title = cardName(i) + " · " + source + " · " + effect(i, xp);
       btn.setAttribute("aria-label", btn.title);
       btn.setAttribute("aria-pressed", String(i === selected));
       btn.onclick = () =>
@@ -90,6 +90,7 @@ export function cardCase(send) {
       entries.push(btn);
     }
     group.replaceChildren(...entries);
+    refresh?.();
     status.textContent =
       selected < 52
         ? "Equipped · " + cardName(selected) + " · " + effect(selected, b.getUint8(18 + selected))
@@ -109,6 +110,7 @@ export function cardCase(send) {
     retries = 0;
     openKey = "";
     group.replaceChildren();
+    refresh?.();
     el("caseCount").textContent = "0 / 52";
     el("ringCharm").textContent = "";
     status.textContent = "Win a parlor game or a card-table showdown to capture your first card.";

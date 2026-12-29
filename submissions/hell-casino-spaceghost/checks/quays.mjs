@@ -55,7 +55,8 @@ async function until(fn, ms = 25000) {
 }
 async function guest(name) {
   const p = await browser.newPage({ viewport: { width: 960, height: 600 } }),
-    guest = { p, states: 0 };
+    guest = { p, states: 0, decks: 0 };
+  p.on("request", r => { if (r.url().endsWith("/cards.wad")) guest.decks++; });
   p.setDefaultTimeout(35000);
   await p.addInitScript(() => {
     document.addEventListener("world:floor", ({detail}) => { window.walking = detail.guided; });
@@ -248,6 +249,7 @@ async function sit(g, game, title) {
     title,
     { timeout: 45000 },
   );
+  await p.locator("#parlorSign").waitFor();
   await p.keyboard.press("e");
   await p.locator("#parlorSeat[open]").waitFor();
 }
@@ -274,6 +276,22 @@ try {
   await a.p.locator("#directory").click();
   await a.p.locator("#cardCase summary").click();
   await a.p.locator("#caseCollection [aria-pressed=true]").waitFor();
+  if (process.env.QUAY_RENDERER === "splat") {
+    const portrait = a.p.locator("#casePortrait");
+    await portrait.scrollIntoViewIfNeeded();
+    await portrait.locator("canvas[data-degree='4']").waitFor({timeout:60000});
+    const card = await portrait.locator("figcaption strong").textContent();
+    assert((await a.p.locator("#caseEquipment").textContent()).includes(card));
+    await portrait.locator(".cardTurn").click();
+    await portrait.locator("button[aria-pressed=true]").waitFor();
+    await portrait.locator(".cardTurn").click();
+    await portrait.locator("button[aria-pressed=false]").waitFor();
+    await portrait.getByRole("button", {name:"Enlarge"}).click();
+    await photo(a.p, "enlarged-card");
+    await a.p.keyboard.press("Escape");
+    await portrait.locator(".mount canvas").waitFor();
+    assert.equal(a.decks, 1, "One deck shared by High Card and the case");
+  }
   await photo(a.p, "card-case");
   const equipped = await a.p.locator("#caseEquipment").textContent();
   await a.p.locator("#register").evaluate((d) => d.close());

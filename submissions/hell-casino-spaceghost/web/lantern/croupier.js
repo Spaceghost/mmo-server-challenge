@@ -11,6 +11,25 @@ const assets = {
   dice: ["ivory", "ruby"],
 };
 
+async function get(name, signal) {
+  const response = await fetch(new URL(name, import.meta.url), { signal });
+  if (!response.ok) throw Error("Missing " + name);
+  return response.arrayBuffer();
+}
+
+// Share the pending request too. A guest can win a card and stand up
+// while the first hand is still loading. Only the GPU work belongs to
+// that seat. Each SplatMesh gets its own private copy of one lump.
+let houseDeck;
+function deck() {
+  return (houseDeck ??= get("cards.wad")
+    .then((bytes) => new WadParser(bytes))
+    .catch((error) => {
+      houseDeck = undefined;
+      throw error;
+    }));
+}
+
 // Read the same PWAD directory as MAP01. Each lump is an independent
 // gzip SPZ. Decode only the stock and the two faces the house dealt.
 function ink(wad, key) {
@@ -20,23 +39,29 @@ function ink(wad, key) {
   return new Uint8Array(view.buffer, view.byteOffset, view.byteLength).slice();
 }
 
+// One stock mesh per visible card. The High Card hand and the card case
+// share the same ink, ordering and lifetime rules, including cancellation.
+function printing(card, wad, make, release, signal) {
+  let printed;
+  return async (id) => {
+    if (printed?.id === id) return;
+    const mesh = make(ink(wad, "FACE" + id));
+    await mesh.initialized;
+    signal.throwIfAborted();
+    checkLighting([mesh]);
+    if (printed) release(printed.mesh);
+    card.add(mesh);
+    printed = { id, mesh };
+  };
+}
+
 async function highCard(stock, wad, make, release, signal) {
   const house = await borrow(stock);
   const cards = [stock, house];
-  const printed = [];
+  const print = cards.map((card) => printing(card, wad, make, release, signal));
   return async ({ values, t }) => {
     if (values) {
-      for (let i = 0; i < cards.length; i++) {
-        const old = printed[i];
-        if (old?.id === values[i]) continue;
-        const mesh = make(ink(wad, "FACE" + values[i]));
-        await mesh.initialized;
-        signal.throwIfAborted();
-        checkLighting([mesh]);
-        if (old) release(old.mesh);
-        cards[i].add(mesh);
-        printed[i] = { id: values[i], mesh };
-      }
+      for (let i = 0; i < cards.length; i++) await print[i](values[i]);
     }
     for (let i = 0; i < 2; i++) {
       const side = i ? 1 : -1;
@@ -70,6 +95,13 @@ async function assemble(game, camera, source, wad, make, release, signal) {
   const [a, b] = source;
   camera.position.z = 96 / 64;
   if (game === "war") return highCard(a, wad, make, release, signal);
+  if (game === "album") {
+    const print = printing(a, wad, make, release, signal);
+    return async ({ id, lean = 0, turn = 0 }) => {
+      if (id !== 255) await print(id);
+      a.rotation.set(lean, id === 255 ? Math.PI : turn, 0, "XYZ");
+    };
+  }
   if (game === "roulette") {
     camera.position.set(0, (96 + 38.5) / 64, 0);
     camera.rotation.x = -Math.PI / 2;
@@ -112,8 +144,12 @@ export async function openPieces(game, backend, signal, lost) {
   const canvas = document.createElement("canvas");
   canvas.className = "pieces";
   const scene = new Scene();
-  const height = { slots: 35.6, roulette: 64, dice: 26, war: 36 }[game];
-  const camera = new PerspectiveCamera((360 / Math.PI) * Math.atan(height / 192), 640 / 236, 0.02, 8);
+  // The portrait leaves one sixteenth of the paper height around each
+  // edge for rotation. The print sheet crops that margin back to 19 × 27.
+  const portrait = game === "album";
+  const height = { slots: 35.6, roulette: 64, dice: 26, war: 36, album: (27 * 9) / 8 }[game];
+  const aspect = portrait ? 19 / 27 : 640 / 236;
+  const camera = new PerspectiveCamera((360 / Math.PI) * Math.atan(height / 192), aspect, 0.02, 8);
   const owned = new Set();
   function make(fileBytes) {
     const mesh = new SplatMesh({
@@ -153,16 +189,13 @@ export async function openPieces(game, backend, signal, lost) {
   }
 
   try {
-    async function get(name) {
-      const response = await fetch(new URL(name, import.meta.url), { signal });
-      if (!response.ok) throw Error("Missing " + name);
-      return response.arrayBuffer();
-    }
-    const wad = game === "war" && new WadParser(await get("cards.wad"));
+    signal.throwIfAborted();
+    const wad = game === "war" || portrait ? await deck() : null;
+    signal.throwIfAborted();
     const bytes = wad
       ? [ink(wad, "STOCK")]
       : await Promise.all(
-          assets[game].map(async (name) => new Uint8Array(await get("play-" + name + ".spz"))),
+          assets[game].map(async (name) => new Uint8Array(await get("play-" + name + ".spz", signal))),
         );
     signal.throwIfAborted();
     const source = bytes.map(make);
@@ -178,7 +211,8 @@ export async function openPieces(game, backend, signal, lost) {
     // Match the maximum width of the live deck even mid-roll.
     const ratio = document.getElementById("splatSetting")?.checked ? 6.4 : 2 * devicePixelRatio;
     const scale = Math.min(software ? 1.5 : 6.4, ratio);
-    renderer.setSize(Math.round(640 * scale), Math.round(236 * scale), false);
+    const edge = portrait ? 640 : 236;
+    renderer.setSize(Math.round(edge * aspect * scale), Math.round(edge * scale), false);
     painter = ellipses(renderer);
     painter.autoUpdate = false;
     scene.add(painter);
@@ -205,9 +239,11 @@ export async function openPieces(game, backend, signal, lost) {
       device.submitted();
     }
     await paint(
-      game === "war"
-        ? { t: 1 }
-        : { reels: [0, 1, 2], turn: 0, before: [3, 4], values: [3, 4], t: 1, hop: 0 },
+      portrait
+        ? { id: 255 }
+        : game === "war"
+          ? { t: 1 }
+          : { reels: [0, 1, 2], turn: 0, before: [3, 4], values: [3, 4], t: 1, hop: 0 },
     );
     signal.throwIfAborted();
     if (closed) throw Error("Lost the table");

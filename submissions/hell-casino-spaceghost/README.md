@@ -33,6 +33,8 @@ Both districts span 2,048 × 1,536 Doom map units. The freight sheds have terrac
 
 Open **Passage register → Captured cards** to equip a card before entering a pit or starting the Midnight Passage. Net parlor wins, winning blackjack hands and completed poker victories against the house or another passenger award cards. The first capture equips itself. A repeat capture, a successful extraction or a paying hunt trains the card by one XP, up to 15. Clubs add damage, diamonds absorb it, hearts restore life, and spades give a quicker stride. Jacks through aces give an extra point of power. The Passage grants one or two extra oil according to card power.
 
+In the splat view, hover over a captured card or use Tab to inspect it. Select **Enlarge** to see the engraving, click the card to turn it over, and use the arrows to leaf through the collection. Only the buttons in the collection grid change your equipment. [All 52 faces and the back](web/lantern/impressions.webp)
+
 Your browser can reclaim its card case after reconnecting. The server retains up to 4,096 departed cases in memory until it restarts. Each new boarding still starts with the game’s 100-chip rack.
 
 ![A captured hand, the freight run, the roulette wheel and the drowned crew on the native quays](doom/proof/coliseum-quays.gif)
@@ -259,6 +261,8 @@ node checks/parlors.mjs http://127.0.0.1:8090/ webgl2
 node checks/parlors.mjs http://127.0.0.1:8090/ webgpu
 node checks/croupier.mjs http://127.0.0.1:8090/ webgl2
 node checks/croupier.mjs http://127.0.0.1:8090/ webgpu
+node checks/album.mjs http://127.0.0.1:8090/ webgl2
+node checks/album.mjs http://127.0.0.1:8090/ webgpu
 node checks/fittings.mjs http://127.0.0.1:8090/ webgl2
 node checks/fittings.mjs http://127.0.0.1:8090/ webgpu
 node checks/frame-pacing.mjs https://your-webrtc-deployment.example/ auto

@@ -150,6 +150,16 @@ I measured cold views at all 30 seats, using each seat’s heading and the hardw
 
 At the seat the [croupier](../web/lantern/croupier.js) animates a second set of [movable pieces](lantern/turntable.py). The three reels share the same cylinder, the wheel has all 37 pockets and both dice have six fully marked sides. [High Card](lantern/cardcase.py) deals from a small PWAD containing a double-sided blank and 52 sets of ink. It decodes the paper once and only the faces seen in play. The 12 court portraits come from the ship’s gallery. **4K** gives the pieces a 4,096 × 1,510 drawing surface on hardware. The latest wager always keeps its final pose when the GPU queue fills.
 
+The [card case](../web/album.js) borrows the compressed deck from High Card. It keeps just the blank and the inspected face on the GPU. Enlarge moves the same canvas into a dialog. Turning a card shows the reverse of the paper, with its own relief and lighting. Closing the case releases the models and graphics context. The [album check](../checks/album.mjs) also exercises keyboard navigation, small screens and a missing deck.
+
+Poker, blackjack and the other small hands use [prints](../web/lantern/impressions.webp) of the same degree-four Gaussians. The back always uses a single tile. A hidden hand exposes no face index. A failed print download leaves the original pip and rank art in place. Classic keeps that art throughout.
+
+To reprint after baking `cards.wad`, start the bridge and run the [press](lantern/print.mjs) from the submission directory with the same Chromium and Playwright setup as the browser checks. Use a hardware adapter. Each of the 53 images must cover the card, be distinct and start at 2,882 × 4,096 pixels. The final sheet has 304 × 432 pixels per impression.
+
+```sh
+CASINO_VULKAN=1 node doom/lantern/print.mjs http://127.0.0.1:8090/ web/lantern/impressions.webp webgpu
+```
+
 Only the server deals. The original flat art is usable during the download and takes over if an asset or the device fails. Reduced motion jumps to the outcome. [The model check](../checks/glass.mjs) measures the baked radii and counts pips on the actual dice and cards. The [renderer check](../checks/croupier.mjs) tests every symbol, die face, pocket and card on either backend. The [live walkthrough](../checks/parlors.mjs) changes engines at the gallery and checks all four payouts on one connection.
 
 ### Finding the chip cart

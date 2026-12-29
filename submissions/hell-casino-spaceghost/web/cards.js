@@ -1,3 +1,5 @@
+import { useGlass } from "./lantern/boarding.js";
+
 const ranks = [
   "2",
   "3",
@@ -23,7 +25,34 @@ export function cardName(id) {
 export function mark(id) {
   return ranks[id % 13] + suits[Math.floor(id / 13)];
 }
+// 304 × 432 portraits of the SH4 meshes. Use one local URL for the
+// decode check and the CSS even on bridges which disable the HTTP cache.
+let requested = false;
+export async function requestPrints() {
+  if (requested || !useGlass) return;
+  requested = true;
+  let url;
+  try {
+    const response = await fetch(new URL("./lantern/impressions.webp", import.meta.url));
+    if (!response.ok) return;
+    const image = new Image();
+    url = URL.createObjectURL(await response.blob());
+    image.src = url;
+    await image.decode();
+    if (image.naturalWidth !== 7 * 304 || image.naturalHeight !== 8 * 432)
+      throw Error("Invalid card sheet");
+    // The sheet is in use for the lifetime of this document.
+    const root = document.documentElement;
+    root.style.setProperty("--impressions", 'url("' + url + '")');
+    root.classList.add("illustratedPack");
+  } catch {
+    if (url) URL.revokeObjectURL(url);
+    // Retain the rank, pip layout and court mark.
+  }
+}
+
 export function cardFan(container, ids) {
+  if (ids.length && container.isConnected && !container.closest('#cardCase')) requestPrints();
   const signature = ids.join(",");
   if (container.dataset.hand === signature) return;
   container.dataset.hand = signature;
@@ -32,6 +61,10 @@ export function cardFan(container, ids) {
     if (container.children[i]?.dataset.card === String(id)) continue;
     const card = document.createElement("span");
     card.dataset.card = id;
+    // A hidden card always uses the same compass rose. It has no face.
+    const tile = id === 255 ? 52 : id;
+    card.style.setProperty("--print-x", (tile % 7) * 100 / 6 + "%");
+    card.style.setProperty("--print-y", Math.floor(tile / 7) * 100 / 7 + "%");
     card.className = "playingCard";
     card.setAttribute("role", "img");
     card.setAttribute("aria-label", cardName(id));
@@ -46,6 +79,7 @@ export function cardFan(container, ids) {
         pip = document.createElement("i"),
         foot = document.createElement("small");
       corner.textContent = ranks[id % 13];
+      corner.dataset.suit = suits[s];
       pip.textContent = suits[s];
       foot.textContent = suits[s];
       const rank=id%13;
