@@ -217,6 +217,13 @@ try {
       for (let i=3; i<data.length; i+=4) coverage += data[i];
       return coverage >= 8*150;
     }, wheelhouse, { timeout: 45000 });
+    if (maximum) {
+      if (wheelhouse) await checkBackingSize(".deck-glass");
+      else await page.waitForFunction(() => {
+        const deck = document.querySelector(".deck-glass");
+        return deck?.hidden && deck.width === 640 && deck.height === 400;
+      });
+    }
   }
   async function witness(isNorth) {
     if (!hasSplats) return;

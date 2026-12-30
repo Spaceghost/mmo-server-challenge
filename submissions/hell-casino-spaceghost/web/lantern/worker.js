@@ -14,6 +14,10 @@ async function download(name) {
 let view, deck, count, ready, cartSplats, fittings, stands;
 self.onmessage = async ({ data }) => {
   try {
+    if (data.park) {
+      view.park();
+      return;
+    }
     let first;
     if (data.canvas) {
       // The promenade opens at (0, -165) in the central deck tile.

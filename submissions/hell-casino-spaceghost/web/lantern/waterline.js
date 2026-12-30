@@ -1,3 +1,4 @@
+import { hideLayer } from "./idle.js";
 import { cylinder, openView } from "./cyclorama.js";
 import { pavilions } from "./pavilions.js";
 import { planes, slope, along, swell, tide, modelScale, stern } from "./mooring.js";
@@ -464,7 +465,7 @@ export function waterline({capture = false} = {}) {
   }
   let requested = false, fitting = false, ready = false, ports;
   function hide() {
-    if (surface) surface.canvas.hidden = true;
+    if (surface) hideLayer(surface.canvas);
   }
   function fallback(e) {
     hide();

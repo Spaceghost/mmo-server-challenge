@@ -1,3 +1,4 @@
+import { hideLayer } from "./idle.js";
 import { tableClip } from "./pavilions.js";
 import { fittingClip } from "./parlor-clip.js";
 import { dyeCache } from "./dye.js";
@@ -123,7 +124,7 @@ export async function loadWardrobe() {
   }
 
   function hide() {
-    if (!canvas.hidden) canvas.hidden = true;
+    hideLayer(canvas);
   }
 
   // Traverse only poses that actually survived the foreground pass.

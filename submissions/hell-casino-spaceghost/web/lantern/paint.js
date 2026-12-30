@@ -250,6 +250,18 @@ export async function landing(canvas, gpu, lost, {
       if (!capture) device.submitted();
       return true;
     }
+    function park() {
+      if (capture || priorWidth <= 640) return;
+      // setSize alone resizes only the swap chain on WebGPU. A render
+      // also resizes the linear-light target. Keep the last camera as
+      // a preview until the first full-size frame on the return trip.
+      priorWidth = 640;
+      priorHeight = 400;
+      renderer.setSize(priorWidth, priorHeight, false);
+      renderer.render(scene, camera);
+      device.submitted();
+      dirty = true;
+    }
     async function prime(pose) {
       // Read back one small, known view before covering the Doom frame. An adapter
       // can initialize successfully and still fail the compute shaders or sorting.
@@ -381,6 +393,7 @@ export async function landing(canvas, gpu, lost, {
       get cartSplats() { return cartSize(); },
       draw: present,
       select,
+      park,
       stats() {
         const clouds = deck ? deck.meshes() : sets.get(active);
         const cartSplats = cartSize();

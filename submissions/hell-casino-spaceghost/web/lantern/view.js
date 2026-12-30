@@ -1,13 +1,14 @@
-import { splatRatio } from "./boarding.js";
 import { receiveStand } from "./stand-frame.js";
 
 // Compile shaders and sort splats off the socket and input thread when available.
 function initialPose(place) {
   const stairs = place === "lantern";
   const deck = place === "promenade";
+  // This off-screen probe tests sorting and transparency at the native
+  // aspect ratio. The live camera supplies the actual output size.
   return [0, deck ? -165 : stairs ? 3540 : place.endsWith("-ring") ? -82 : -205,
     deck ? 41 : stairs ? 65 : 43, 0,
-    innerWidth, innerHeight, splatRatio(innerWidth, innerHeight)];
+    640, 400, 1];
 }
 
 function stats(canvas, { splats, degree, cartSplats, fittings, stands }) {
@@ -119,7 +120,10 @@ async function offscreen(canvas, gpu, lost, place, signal) {
   signal?.addEventListener("abort", abort);
   try {
     const backend = await select(place, true);
-    return { canvas, backend, draw, select, dispose };
+    function park() {
+      if (!resolveSelection) worker.postMessage({ park:true });
+    }
+    return { canvas, backend, draw, select, dispose, park };
   } catch (error) {
     dispose();
     throw error;
@@ -160,6 +164,9 @@ export async function openLantern(lost, place = "lantern", signal) {
         }
         return {
           canvas, backend: view.backend, select,
+          park() {
+            try { view.park(); } catch { lost(); }
+          },
           draw(...pose) {
             screen.request(pose);
             const rendered = view.draw(...pose);

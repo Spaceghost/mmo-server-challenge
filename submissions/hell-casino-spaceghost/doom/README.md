@@ -125,6 +125,10 @@ Each [SPZ v3](https://github.com/nianticlabs/spz) stores oriented ellipsoids, ba
 
 On New Game the [deck loader](../web/lantern/boarding.js) prepares the first tile while the native engines start. A dedicated worker handles rendering on browsers with transferable canvases. Each live WebGPU or WebGL2 painter keeps at most two draws in flight per canvas. If both are occupied, the next frame samples the current camera. The recorder waits for every pose. The browser checks for a painted frame before revealing the layer. Append `?renderer=splat` for Doom with splats, `?renderer=build` for JFBuild or `?renderer=classic` for the native Doom view. [Renderer notices](../web/lantern/splat-NOTICE.txt)
 
+A trip through a door can briefly show two cameras. Each starts with a 640 × 400 shader test before its first live pose. A camera hidden for 350 ms returns to that size, keeping the last view and its meshes for the trip back. Rendering once at the smaller size also frees the full-size linear color and depth targets on WebGPU. The next visible frame requests the selected resolution, including when a view reappears through a doorway.
+
+In the [three-player duel](../checks/arena.mjs) on a Quadro P4000, total GPU memory sampled every three seconds reached 7,797 MiB before all three WebGPU clients lost their contexts. With the smaller hidden views, two runs completed both duels and all payouts, with sampled highs of 6,979 and 7,038 MiB. WebGL2 completed at 6,765 MiB. These are whole-device readings on a shared desktop. The [stair test](../checks/lantern.mjs) checks the actual 640 × 400 and 4,096 × 2,560 canvas dimensions on either side of the doorway. Set `SPLAT_4K=1` on both checks.
+
 <details>
 <summary>Measuring how far the splats trail a turn</summary>
 

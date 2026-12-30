@@ -73,6 +73,19 @@ async function guest(name) {
   views.push(page);
   return { page, ctx, events };
 }
+function checkSize(p) {
+  return p.waitForFunction(([mode, maximum]) => {
+    const ink = document.querySelector("#ringInk");
+    if (maximum) {
+      const ring = document.querySelector(".lantern-glass:not([hidden])");
+      return ring?.width === 4096 && ring.height === 2560 &&
+        ink.width === 4096 && ink.height === 2560;
+    }
+    const pixels = document.querySelector("#scene").clientWidth * devicePixelRatio;
+    const width = mode === "classic" ? 640 : Math.min(4096, Math.max(640, Math.ceil(pixels / 16)*16));
+    return ink.width === width && ink.height * 8 === width * 5;
+  }, [graphics, maximum]);
+}
 async function route(p, id) {
   await p.locator("#directory").click();
   await p.locator(id).click();
@@ -154,17 +167,7 @@ try {
           '"]',
       )
       .waitFor({ timeout: 30000 });
-    await p.waitForFunction(([mode, maximum]) => {
-      const ink = document.querySelector("#ringInk");
-      if (maximum) {
-        const ring = document.querySelector(".lantern-glass:not([hidden])");
-        return ring?.width === 4096 && ring.height === 2560 &&
-          ink.width === 4096 && ink.height === 2560;
-      }
-      const pixels = document.querySelector("#scene").clientWidth * devicePixelRatio;
-      const width = mode === "classic" ? 640 : Math.min(4096, Math.max(640, Math.ceil(pixels / 16)*16));
-      return ink.width === width && ink.height * 8 === width * 5;
-    }, [graphics, maximum]);
+    await checkSize(p);
     assert(await p.locator("#ringHud").isVisible());
     assert(!(await p.locator("#pop").isVisible()));
   }
@@ -252,6 +255,8 @@ try {
   await right
     .locator('#scene[data-ring-key="moonwake-ring"][data-ring-splats="' + graphics + '"]')
     .waitFor({ timeout: 30000 });
+  // Both clients have already returned to the promenade once.
+  await Promise.all([checkSize(left), checkSize(right)]);
   await Promise.all([
     checkCast(left, nativeCast, ...nativeCast ? ["packet","freedoom"] : ["packet", "diver", "floor-diver"]),
     checkCast(right, nativeCast, ...nativeCast ? ["packet", "freedoom"] : ["marshal", "salvage", "floor-marshal"]),

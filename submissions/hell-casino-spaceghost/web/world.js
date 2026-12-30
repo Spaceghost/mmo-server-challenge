@@ -1,6 +1,7 @@
 import { createDrill } from "./arena/solo.js";
 import { carrier, cartLights } from "./lantern/carrier.js";
 import { stairExit } from "./lantern/clip.js";
+import { hideLayer } from "./lantern/idle.js";
 import { quality, useGlass, takeDeck, splatRatio } from "./lantern/boarding.js";
 import { eyeHeight, ringMouth, throughDoor, doorOutline, paintDoor, portalLayers } from "./arena/portals.js";
 import { rings } from "./arena/game.js";
@@ -125,6 +126,11 @@ export function createWorld(canvas, interact, revue, arena, [doom, iwad]) {
       fov: (2 * Math.atan(100 / 160)) / toRad,
     };
   }
+  function showGlass(view, visible) {
+    if (!view) return;
+    if (visible) view.canvas.hidden = false;
+    else hideLayer(view.canvas, view.park);
+  }
   function rendererName() {
     if (arena.active() || seated || inMap) gratuity?.hide();
     if (arena.active() || inMap) wardrobe?.hide();
@@ -132,9 +138,9 @@ export function createWorld(canvas, interact, revue, arena, [doom, iwad]) {
     if (arena.active()) {
       traced.hidden = true;
       if (lanternBase) lanternBase.hidden = true;
-      if (deckGlass) deckGlass.canvas.hidden = true;
+      showGlass(deckGlass, false);
       delete canvas.dataset.deckSplats;
-      if (lantern) lantern.canvas.hidden = glassKey !== canvas.dataset.ringKey;
+      showGlass(lantern, glassKey === canvas.dataset.ringKey);
       document.body.classList.remove("splat-table");
       return;
     }
@@ -143,10 +149,10 @@ export function createWorld(canvas, interact, revue, arena, [doom, iwad]) {
     const deckView = !!deckGlass && !inMap && !seated && (!glassView || deckOverlap);
     traced.hidden = !tracedView;
     if (lanternBase) lanternBase.hidden = !glassView && !(deckView && !tracedView);
-    if (deckGlass) deckGlass.canvas.hidden = !deckView;
+    showGlass(deckGlass, deckView);
     if (deckView) canvas.dataset.deckSplats = deckGlass.backend;
     else delete canvas.dataset.deckSplats;
-    if (lantern) lantern.canvas.hidden = !glassView;
+    showGlass(lantern, glassView);
     canvas.dataset.renderer = glassView
       ? "gaussian-splat-" + lantern.backend
       : aboardBuild && !inMap ? "jfbuild-software"
@@ -832,6 +838,8 @@ export function createWorld(canvas, interact, revue, arena, [doom, iwad]) {
     if (arena.active()) { arenaFrame(now); return; }
     if (wasInRing) {
       wasInRing = false; doom._casino_ring(0,0);
+      const ink = document.getElementById("ringInk");
+      if (ink.width > 640) ink.width = ink.height = 1;
       delete canvas.dataset.ringKey; delete canvas.dataset.horizon; delete canvas.dataset.ringSplats;
       rendererName();
     }
