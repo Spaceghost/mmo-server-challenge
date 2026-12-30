@@ -639,6 +639,33 @@ CROWD=7500 CROWD_NAMES=1 WARM_TICKS=2400 SAMPLE_TICKS=6000 HOTSPOT_SEED=71849403
 - **Delivery jitter** measures when each socket's TICK_END reaches the receiving process. The receiver takes one monotonic timestamp as soon as each `recvmmsg` batch returns, before parsing it. That includes time in the queue and waiting for CPU. Each socket tracks its best 50 ms schedule in the current and previous 600-tick windows, starting at its first measured tick. Both receivers pool the counts in millisecond buckets before taking percentiles. The last bucket includes all delays of 2 seconds or longer. The first delivery establishes a reference, so these numbers cannot measure constant latency.
 - **CPU placement** selects the first requested CPUs in the process affinity mask for the server, with that many workers. The two receivers use the next two CPUs, or share the remaining CPU. If none remain, both sides share the available set. Without the option the server uses up to two CPUs.
 
+#### Delivery and CPU placement on four shared cores
+
+The [eleven local replays](udp-paced.json.gz) received **450,000,000 tick markers** over 757,559,291 datagrams. Both receiving processes together counted 43,628,510,181 STATE rows. The [archive check](../../checks/traffic.py) verifies the sender and receiver totals, each histogram percentile, all five arrivals and the 6,000 deadlines per run. Every run used seed 718494030, varied names and 2,400 warmup ticks. Server CPU excludes input generation and client decoding. Its cost includes sending over UDP. The receivers ran in separate processes.
+
+The first seven runs used [7e4e028](https://github.com/Spaceghost/mmo-server-challenge/commit/7e4e028210e9c4f32b4934ab3102ad9a7d982284) on CPUs 0–3. At 7,500 sockets the server sent exactly the same 65,112,005,599 payload bytes in 78,811,199 datagrams on both CPU layouts. Giving the sender three CPUs reduced late finishes in both orders. Jitter still varied substantially. Only one of the four 7,500-socket runs stayed under 100 ms at p99. At 9,000 sockets over a third of ticks finished late, so the sweep stopped.
+
+| Sockets | Sender / receiver CPUs | Server CPU ms/tick | Finish p95 / p99 ms | Finishes over 50 ms | Delivery p95 / p99 ms |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 6,000 | 2 / 2 | 29.930 | 43.7 / 66.9 | 137 | 13 / 30 |
+| 7,500 | 2 / 2 | 38.344 | 161.0 / 750.7 | 1,219 | 119 / 709 |
+| 6,000 | 3 / 1 | 30.564 | 42.9 / 61.7 | 111 | 15 / 31 |
+| 7,500 | 3 / 1 | 39.136 | 53.9 / 88.7 | 434 | 21 / 58 |
+| 9,000 | 3 / 1 | 48.079 | 339.2 / 533.7 | 2,013 | 302 / 499 |
+| 7,500 | 3 / 1 | 39.115 | 59.6 / 167.3 | 551 | 26 / 132 |
+| 7,500 | 2 / 2 | 38.308 | 92.8 / 233.1 | 1,089 | 52 / 193 |
+
+The last four runs compared [f71818a](https://github.com/Spaceghost/mmo-server-challenge/commit/f71818acbacae0d2a418f5d96a9b2f5d9d22c208) and [7e4e028](https://github.com/Spaceghost/mmo-server-challenge/commit/7e4e028210e9c4f32b4934ab3102ad9a7d982284) with 6,000 sockets, three sender CPUs and one receiver CPU. The sender used each revision’s executable and map. The driver, route seed, receiver and CPU assignments stayed the same. The different maps change traffic demand. The two-run means were 32.562 → 30.576 (-6.1%) for CPU ms/tick and 41,345,210,221 → 41,751,248,134 (+1.0%) for payload bytes. Late finishes fell from 358 to 266 across 12,000 ticks per version. Delivery p99 fell in the first pair and rose in the second.
+
+| Revision | Datagrams | Server CPU ms/tick | Finish p95 / p99 ms | Finishes over 50 ms | Delivery p95 / p99 ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| f71818a | 55,939,649 | 32.495 | 46.4 / 94.1 | 201 | 16 / 63 |
+| 7e4e028 | 56,264,733 | 30.549 | 42.7 / 73.2 | 126 | 15 / 41 |
+| 7e4e028 | 56,264,733 | 30.602 | 43.8 / 71.4 | 140 | 17 / 39 |
+| f71818a | 55,939,649 | 32.628 | 45.4 / 62.8 | 157 | 14 / 29 |
+
+These measurements include loopback queueing and time waiting to run on this desktop. Only the [live referee](#live-checks-on-the-shared-host) measures a two-way session, tests visibility and scores the hold.
+
 #### Five simulated minutes through 30,000 UDP sockets
 
 I sent a short test followed by 6,000 measured ticks from `b51ada9` on the same route. One player occupied each socket. The driver uses an in-memory clock and generates input locally. After warmup, all output goes through the kernel to two receivers on this machine. Both the server and the receivers used two CPUs each, shared with other work. **This checks delivery at a fixed population. It does not establish a live 20 Hz score.**

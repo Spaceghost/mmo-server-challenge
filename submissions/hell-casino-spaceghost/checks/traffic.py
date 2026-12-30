@@ -38,6 +38,80 @@ def check_archive():
     print("All 16 traces reproduced the committed traffic chart.")
 
 
+def check_pacing(run):
+    report = run["report"]
+    data = traffic.ipv4(run)
+    assert round(max(v for _, v in traffic.series(data)), 3) == report["peak_ipv4_gbps"]
+    assert round(sum(data)*8e-9/300, 3) == report["mean_ipv4_gbps"]
+    cpu, p95, p99, slow = traffic.timing(run)
+    assert round(cpu, 3) == report["server_cpu_ms_per_tick"]
+    assert round(p95, 3) == report["work_p95_ms"] and round(p99, 3) == report["work_p99_ms"]
+    ends = run["completion_ns"]
+    # The start time is measured on the host. A tick cannot start before
+    # its scheduled release or before the preceding tick has finished.
+    last = 0
+    for finish, (elapsed, *_) in zip(ends, run["nanoseconds"], strict=True):
+        assert 0 < elapsed <= finish
+        assert finish - elapsed >= last - 50_000_000
+        last = finish
+    assert abs(5999/20 + ends[-1]*1e-9 - report["wall_seconds"]) <= .00051
+    assert slow == report["over_50ms"] <= report["missed_deadlines"]
+    assert sum(t > 50_000_000 for t in ends) == report["missed_deadlines"]
+    ordered = sorted(ends)
+    for idx, field in ((5699, "p95"), (5939, "p99"), (5999, "max")):
+        assert abs(ordered[idx]*1e-6 - report[f"completion_{field}_ms"]) <= .00051
+
+
+def check_udp_paced():
+    with gzip.open(scaling / "udp-paced.json.gz", "rt") as source:
+        data = json.load(source)
+    assert data["hotspot_seed"] == 718494030 and data["names"] == "varied"
+    assert data["builds"]["after"]["revision"].startswith("7e4e028")
+    runs = data["runs"]
+    order = [(r["report"]["players"], r["report"]["server_cpus"]) for r in runs]
+    assert data["builds"]["before"]["revision"].startswith("f71818a")
+    assert order == [(6000, 2), (7500, 2), (6000, 3), (7500, 3), (9000, 3),
+                     (7500, 3), (7500, 2)] + [(6000, 3)] * 4
+    assert [r["build"] for r in runs] == 7*["after"] + ["before", "after", "after", "before"]
+    repeated = {}
+    total = 0
+    for run in runs:
+        report = run["report"]
+        n = report["players"]
+        assert report["transport"] == "memory+loopback"
+        assert report["server_cpus"] + report["receiver_cpus"] == 4
+        assert report["online"] == report["player_sockets"] == n
+        assert report["warm_ticks"] == run["first"] == 2400
+        assert report["sample_ticks"] == 6000
+        assert report["bad_streams"] == report["mismatched_players"] == 0
+        assert report["tick_gaps"] == report["errors"] == report["incomplete"] == 0
+        assert report["state_records"] == report["received_state_records"] > 0
+        ticks = report["received_tick_ends"]
+        assert ticks == report["tick_ends"] == n * 6000
+        total += ticks
+        assert report["received_datagrams"] == sum(d for _, d in run["traffic"])
+        assert report["received_datagrams"] >= report["gro_messages"] >= ticks
+        size = sum(b for b, _ in run["traffic"])
+        assert size == report["sent_payload_bytes"] == report["received_payload_bytes"]
+        assert abs(8e-9 * size/report["wall_seconds"] - report["loopback_payload_gbps"]) <= .00051
+        arriving = {6000: 2426, 7500: 3040, 9000: 3616}[n]
+        assert run["arrivals"] == [[3579 + 1200*i, arriving, arriving] for i in range(5)]
+        check_pacing(run)
+
+        # Receiver shards share a single population histogram. Recover
+        # ranks from the upper bucket edges, including the overflow bin.
+        hist = sorted((int(k), v) for k, v in report["delivery_histogram_ms"].items())
+        assert all(1 <= k <= 2001 and v > 0 for k, v in hist)
+        assert sum(v for _, v in hist) == ticks
+        for rank in (50, 95, 99):
+            edge = report[f"delivery_p{rank}_ms"]
+            less = sum(v for k, v in hist if k < edge)
+            assert less * 100 < ticks * rank <= (less + dict(hist)[edge]) * 100
+        content = (run["traffic"], report["state_records"])
+        assert repeated.setdefault((run["build"], n), content) == content
+    print(f"Verified {total:,} delivered ticks, socket histograms and sender deadlines.")
+
+
 def check_paced():
     path = scaling / "paced.json.gz"
     runs = traffic.read_paced(path)
@@ -50,26 +124,7 @@ def check_paced():
         assert report["tick_gaps"] == report["errors"] == report["incomplete"] == 0
         assert run["first"] == report["warm_ticks"] == 2400
         assert run["arrivals"] == [[3579 + 1200*i, 11997, 11997] for i in range(5)]
-        data = traffic.ipv4(run)
-        assert round(max(v for _, v in traffic.series(data)), 3) == report["peak_ipv4_gbps"]
-        assert round(sum(data)*8e-9/300, 3) == report["mean_ipv4_gbps"]
-        cpu, p95, p99, slow = traffic.timing(run)
-        assert round(cpu, 3) == report["server_cpu_ms_per_tick"]
-        assert round(p95, 3) == report["work_p95_ms"] and round(p99, 3) == report["work_p99_ms"]
-        ends = run["completion_ns"]
-        # The start time is measured on the host. A tick cannot start before
-        # its scheduled release or before the preceding tick has finished.
-        last = 0
-        for finish, (elapsed, *_) in zip(ends, run["nanoseconds"], strict=True):
-            assert 0 < elapsed <= finish
-            assert finish - elapsed >= last - 50_000_000
-            last = finish
-        assert abs(5999/20 + ends[-1]*1e-9 - report["wall_seconds"]) <= .00051
-        assert slow == report["over_50ms"] <= report["missed_deadlines"]
-        assert sum(t > 50_000_000 for t in ends) == report["missed_deadlines"]
-        ordered = sorted(ends)
-        for idx, field in ((5699, "p95"), (5939, "p99"), (5999, "max")):
-            assert abs(ordered[idx]*1e-6 - report[f"completion_{field}_ms"]) <= .00051
+        check_pacing(run)
         if "clock2" in key:
             first = runs[key.replace("clock2", "clock1")]
             assert first["traffic"] == run["traffic"]
@@ -612,6 +667,7 @@ if __name__ == "__main__":
     check_openwater()
     check_admission()
     check_paced()
+    check_udp_paced()
     check_holds()
     check_referee()
     check_confirmation()
