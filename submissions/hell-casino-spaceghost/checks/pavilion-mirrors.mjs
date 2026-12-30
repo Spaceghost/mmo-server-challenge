@@ -1,12 +1,13 @@
 // Verify the actual SPZ samples independently of the direct-view renderer.
-// A bridge URL adds the GPU checks for all three table rooms and both rings.
+// A bridge URL adds the GPU checks for the three table rooms, both rings and the two quays.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { hallCloud } from "../web/lantern/mirror-cloud.js";
 import { graphicsArgs } from "./graphics.mjs";
 
-const rooms = ["crown-keep","signal-yard","winter-garden","boiler-ring","moonwake-ring"];
+const rooms = ["crown-keep","signal-yard","winter-garden","boiler-ring","moonwake-ring",
+  "bonded-freight","dead-letter-quay"];
 const visible = {};
 async function compare(key) {
   const file = new URL("../web/lantern/"+key+".spz", import.meta.url);
@@ -76,9 +77,26 @@ if (base) {
       const view = await landing(anchor,backend==="webgpu",() => errors.push("lost"),{capture:true});
       if (view.backend !== backend) throw Error("Wrong backend "+view.backend);
       const pause = () => new Promise(done => setTimeout(done,40));
-      async function read(camera) {
+      const [{default:createDoom},{resources},{mapBytes}] = await Promise.all([
+        import("/doom/engine.js"), import("/doom/resources.js"), import("/map.js"),
+      ]);
+      const [d,wad] = await Promise.all([createDoom(),resources(mapBytes)]);
+      d.FS.writeFile("/doom2.wad", new Uint8Array(wad));
+      d._casino_boot();
+      if (!d._casino_tick()) throw Error("No MAP01");
+      function quay(key,x,y) {
+        d._casino_ring(1,0);
+        const north = key==="dead-letter-quay" ? 2240 : 0;
+        const h = d._casino_pose(4800+x,north+y,90);
+        d._casino_frame(2048|4096);
+        if (!d._casino_floor()) throw Error("No native quay surfaces");
+        const take = (ptr,n) => new Uint8Array(d.HEAPU8.buffer,ptr,n).slice();
+        return { h, mask:take(d._casino_floor(),640*400), facets:take(d._casino_facets(),1024),
+          finishes:d._casino_finishes() };
+      }
+      async function read(camera,stage) {
         for (let i=0; i<250; ++i) {
-          floor.draw(anchor,null,0,640,{camera,sky:false});
+          floor.draw(anchor,stage?.mask,0,640,{camera,sky:false,...stage});
           if (!floor.ready()) { await pause(); continue; }
           const gl = anchor.previousElementSibling.getContext("webgl2");
           const data = new Uint8Array(640*400*4);
@@ -88,12 +106,44 @@ if (base) {
         }
         throw Error("Surface didn't load for "+camera.hall.key);
       }
+      // Project a single Gaussian onto a mask containing one floor.
+      // The map's north wall at y=768 must completely obscure a sample
+      // placed beyond it, even though its reflection would land inside.
+      async function probe(key,x,y,z,target,blocked=false) {
+        const eye = pavilionCamera(key,x,y,z+48);
+        const layer = z===6 || z===12 ? 2 : 6;
+        const stage = {mask:new Uint8Array(640*400).fill(1),
+          facets:new Uint8Array(1024),finishes:1<<(layer-1)};
+        stage.facets.set([layer,2,z,0],4);
+        async function tint(red) {
+          const vertices = new Int32Array(24);
+          const bytes = new Uint8Array(vertices.buffer);
+          vertices.set([x*1024,(z+64)*1024,-target*1024,3<<30]);
+          bytes.set([109,109,109,255,red,128,128,0],16);
+          bytes.fill(128,24);
+          const pose = new Float32Array([0,0,0,1,0,0,0,1]);
+          return read({...eye,image:{room:eye.hall.id,vertices,pose}},stage);
+        }
+        const a=await tint(0), b=await tint(255);
+        let light=0, at=0;
+        for (let i=0; i<a.length; ++i) {
+          const gain = b[i]-a[i];
+          if (!gain) continue;
+          if (i%4 || gain<0 || blocked) throw Error("Light leaked at "+[key,x,y,z,target,i]);
+          light += gain;
+          at += gain*(Math.floor(i/2560)+.5);
+        }
+        const expect = 200 - 320*(48+64)/(target-y);
+        if (!blocked && (!light || Math.abs(at/light-expect)>2))
+          throw Error("Reflected height "+[key,z,at/light,expect]);
+      }
       const coverage = {};
       try {
         let prior;
         // Return to the first room while its splat mesh is still cached.
-        for (const key of [rooms[0],rooms[3],rooms[0],rooms[1],rooms[2],rooms[4]]) {
-          const y = key.endsWith("-ring") ? -82 : -205;
+        for (const key of [rooms[0],rooms[3],rooms[0],rooms[1],rooms[2],rooms[5],rooms[6],rooms[4]]) {
+          const wide = key === "bonded-freight" || key === "dead-letter-quay";
+          const y = wide ? -324 : key.endsWith("-ring") ? -82 : -205;
           await view.select(key,[0,y,41,0,1280,800,1]);
           if (prior && standFrame(anchor,prior)) throw Error("Previous room still present");
           prior = key;
@@ -105,14 +155,20 @@ if (base) {
           }
           if (frame?.vertices.length !== visible[key]*24) throw Error("Missing cloud for "+key);
           const delta = async x => {
-            const eye = pavilionCamera(key,x,y,41);
-            const a = await read(eye);
-            const b = await read({...eye,image:frame});
+            const stage = wide && quay(key,x,y);
+            const eye = pavilionCamera(key,x,y,stage ? stage.h : 41);
+            const a = await read(eye,stage);
+            const b = await read({...eye,image:frame},stage);
             let changed = 0;
             const diffs = new Int16Array(a.length);
             for (let i=0;i<a.length;++i) {
               if (a[i]===b[i]) continue;
               if (i%4===3 || i>=640*200*4 || !a[i-i%4+3]) throw Error("Reflection outside floor");
+              if (stage) {
+                const pixel = i>>2;
+                const code = stage.mask[(pixel%640)*400+399-Math.floor(pixel/640)];
+                if (stage.facets[4*code+1] !== 2) throw Error("Painted outside a quay floor");
+              }
               changed++;
               diffs[i] = b[i]-a[i];
             }
@@ -122,6 +178,14 @@ if (base) {
           const a = await delta(0), moved = await delta(29), again = await delta(0);
           if (!moved.diffs.some((v,i)=>Math.abs(v-a.diffs[i])>4)) throw Error("Static reflection");
           if (again.diffs.some((v,i)=>Math.abs(v-a.diffs[i])>1)) throw Error("Unstable reflection");
+          if (wide) {
+            await probe(key,0,416,0,704);
+            await probe(key,0,416,0,920,true);
+            await probe(key,0,-224,6,64);
+            await probe(key,0,-148,12,200);
+            if (key === "bonded-freight")
+              for (const rise of [8,16,24]) await probe(key,-912-4*rise,0,rise,320);
+          }
           coverage[key] = a.changed;
         }
       } finally {

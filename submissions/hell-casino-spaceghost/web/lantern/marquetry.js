@@ -334,7 +334,7 @@ export async function surfaceGlass(gl, link, bitmap, software) {
     const field = hall
       ? await lightmap(gl,bitmap,hall.key+"-light",hall.width,hall.height)
       : await lightmap(gl,bitmap,"footlights",width,height);
-    local.set(hall,{field, walls: charts ? wallTextures(charts) : null});
+    local.set(hall,{field, charts, walls: charts ? wallTextures(charts) : null});
   }
   function prepare(visible,hall,landing) {
     if (visible) sheen.prepare(landing ? "stairwell" : hall?.key || "promenade");
@@ -444,7 +444,7 @@ export async function surfaceGlass(gl, link, bitmap, software) {
       gl.bindFramebuffer(gl.FRAMEBUFFER,null);
       x0=x; y0=y; h0=h;
     }
-    mirror.draw(x,y,h,image);
+    mirror.draw(x,y,h,image,local.get(hall)?.charts,facets);
     const { width: w, height: v } = gl.canvas;
     gl.viewport(0,0,w,v);
     gl.useProgram(floor);

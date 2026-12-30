@@ -372,6 +372,20 @@ The built-in image generator painted a three-strip scenic atlas from this brief.
 
 </details>
 
+## Light on the quays
+
+| [Bonded Freight at 3,840 × 2,400](proof/bonded-freight.webp) | [Dead Letter Quay at 3,840 × 2,400](proof/dead-letter-quay.webp) |
+| --- | --- |
+| [![Warm brass lamps reflected on the loading deck](proof/bonded-freight.webp)](proof/bonded-freight.webp) | [![The blue lift and its iron surround](proof/dead-letter-quay.webp)](proof/dead-letter-quay.webp) |
+
+Walk toward the lift to see light move under the hoist. Bonded Freight contributes 341,873 Gaussians and Dead Letter Quay adds 316,249. The floor pass uses all 24 RGB coefficients per splat and the native wall coordinates. The walls write depth first, so a lamp in the next aisle cannot shine through a crate. A 1,920 × 1,152 texture holds the main floor, two raised lift planes and three narrow iron steps. Only the elevations in the current floor mask need a projection.
+
+A filtered Gaussian fades below half an 8-bit opacity step at `sqrt(2 log(510 × peak))` standard deviations. The vertex shader trims the quad there with a rounding allowance. Across seven 3,840 × 2,400 views of the tables, rings and quays, no color channel changed by more than one 8-bit step against the fixed quads.
+
+On the Quadro P4000, the moving Boiler Ring floor pass at 3,840 × 2,400 took a median 9.2 ms, down from 11.7 ms with fixed quads. The same floor with the mirror disabled took 1.3 ms. Each median covers 36 draws with a one-pixel readback. These timings cover the floor alone.
+
+The [projection check](../checks/pavilion-mirrors.mjs) follows a single red Gaussian over all six heights and then behind a wall. During development two live [quay visits](../checks/quays.mjs) timed out before entering the instance, one at Odette’s conversation in WebGL2 and one at the boarding screen in WebGPU. Both passed on isolated reruns and again with the tighter splat bounds.
+
 ## The Build-engine Hellboat
 
 The Furnace Club’s iron doorway leads to Doom at the Boiler Ring. The Glasshouse’s silver doorway leads to Last Lantern on Dead Letter Quay in JFBuild. The engine and doorway locations are recorded in `HCPLACES`. The visible opening and the physical crossing share a plane. Each engine renders the moving viewpoint beyond that plane with the same geometry and boarders that greet the player on entry. A step back through the doorway returns to the shared deck. `HCGAMES` locates the cabinets and tables on the same walk grid in both maps. [Browser walkthrough](../checks/duke-portals.mjs)

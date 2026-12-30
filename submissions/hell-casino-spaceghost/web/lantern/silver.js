@@ -15,7 +15,7 @@ layout(location=8) in vec2 corner;
 uniform vec4 pose[10];
 uniform vec3 observer;
 uniform vec4 patchView;
-uniform vec2 surface;
+uniform vec3 surface;
 out vec2 delta;
 flat out vec4 energy;
 
@@ -73,7 +73,7 @@ void main() {
   vec3 p = piece.xyz+frame*vec3(shape.xyz)*(piece.w/1024.);
   p.y -= surface.x;
   vec3 ray = p-vec3(observer.x,-observer.z,-observer.y);
-  if (p.y < 0. || ray.y < .01) {
+  if (p.y < 0. || ray.y < .01 || (surface.x >= 6. && p.y<=2.)) {
     gl_Position=vec4(2.,2.,2.,1.);
     return;
   }
@@ -96,7 +96,7 @@ void main() {
   // incidence. Tilt stretches it along the eye ray. Carry this extra
   // covariance through the same determinant correction as the pixel.
   if (surface.y > 0.) {
-    bool iron = surface.x > 0. && (abs(centre.x)>112. || abs(centre.y)>80.);
+    bool iron = surface.x == .14 && (abs(centre.x)>112. || abs(centre.y)>80.);
     float roughness = iron ? .024 : surface.y;
     float gap = observer.z*p.y/ray.y;
     float blur = roughness*gap;
@@ -108,14 +108,29 @@ void main() {
     xy += k*slope.x*slope.y;
     yy += variance + k*slope.y*slope.y;
   }
-  xx += patchView.w;
-  yy += patchView.w;
+  xx += surface.z;
+  yy += surface.z;
   float weight = (m.w/255.)*sqrt(det/max(xx*yy-xy*xy,1.e-16));
+  // Bound the quad by the same opacity contour as the fragment test.
+  // A wide, faint lobe may disappear entirely after filtering. Keep a
+  // small rounding margin at the cutoff to retain the boundary samples.
+  if (weight < .5/255.) {
+    gl_Position=vec4(2.,2.,2.,1.);
+    return;
+  }
+  float extent = sqrt(2.*log(max(1.,510.*weight)))+.002;
+  vec2 reach = extent*sqrt(vec2(xx,yy));
+  if (any(greaterThan((abs(centre-patchView.xy)-reach)*patchView.zw,vec2(1.)))) {
+    gl_Position=vec4(2.,2.,2.,1.);
+    return;
+  }
   float u = sqrt(xx), v = xy/u;
   mat2 root = mat2(u,v,0.,sqrt(max(0.,yy-v*v)));
-  delta = (corner-.5)*7.1;
-  vec2 f = (centre-patchView.xy+root*delta)*patchView.z;
-  gl_Position=vec4(f,0.,1.);
+  delta = (corner*2.-1.)*extent;
+  vec2 f = (centre-patchView.xy+root*delta)*patchView.zw;
+  // A small bias admits brass appliqués resting against a wall.
+  float depth = max(0.,p.y-1.5);
+  gl_Position=vec4(f,(depth-observer.z)/(depth+observer.z),1.);
   energy=vec4(tint(normalize(ray*frame)),1.)*weight;
 }`;
 
@@ -135,13 +150,35 @@ void main() {
 // Integrate the narrow coat and its broader lobe in premultiplied light.
 export const reflected = `
 uniform highp sampler2D instrument;
-uniform vec4 mirrorArea;
+uniform vec4 mirrorArea[6]; // world centre, pixels per map unit, weight
+uniform vec4 viewport[6];   // lower left and dimensions in texels
 uniform vec2 foot;
-uniform bool pavilion;
+uniform int finishKind;    // matte, instrument, pavilion, quay
 vec3 lacquer(vec3 paint, vec3 p, vec2 dx, vec2 dy, int layer) {
-  if (mirrorArea.z == 0. || abs(p.z)>.25 || (layer>2 && layer!=5)) return paint;
-  vec2 st = (p.xy-mirrorArea.xy)*mirrorArea.z+.5;
-  if (any(lessThan(st,vec2(0.))) || any(greaterThan(st,vec2(1.)))) return paint;
+  if (finishKind == 0 || (layer>2 && layer!=5)) return paint;
+  int plane = 0;
+  if (abs(p.z)>.25) {
+    if (finishKind != 3) return paint;
+    int z = int(round(p.z));
+    plane = z==6 ? 1 : z==12 ? 2 : z==8 ? 3 : z==16 ? 4 : z==24 ? 5 : -1;
+    if (plane<0) return paint;
+  }
+  vec4 area = mirrorArea[plane];
+  if (area.w <= 0.) return paint;
+  vec4 cut = viewport[plane];
+  float texels = area.z;
+  vec2 local = (p.xy-area.xy)*texels;
+  vec2 edge = .5*cut.zw-abs(local);
+  float margin = min(edge.x,edge.y);
+  if (margin<=0.) return paint;
+  float coverage = area.w;
+  if (finishKind == 3) {
+    // The main map follows the eye. Fade only its far edge. Keep
+    // enough guard texels around the other five maps for filtering.
+    if (plane==0) coverage *= smoothstep(0.,88.,margin);
+    else coverage *= smoothstep(0.,12.,margin);
+  }
+  vec2 st = (cut.xy+.5*cut.zw+local)/vec2(textureSize(instrument,0));
   vec2 ray = foot-eye.xy;
   // A virtual point at height H below the floor appears at fraction t
   // of its distance to the eye. Then t H = (1-t) eye.z. Estimate that
@@ -150,12 +187,12 @@ vec3 lacquer(vec3 paint, vec3 p, vec2 dx, vec2 dy, int layer) {
   bool tile = layer==2, iron = layer==5;
   float roughness = tile ? .012 : iron ? .024 : .04;
   // Pavilion splats already include their individual height and angle.
-  float spread = pavilion ? .09 : .18+roughness*gap;
+  float spread = finishKind>=2 ? .09 : .18+roughness*gap;
   vec2 pixel = vec2(length(dx),length(dy));
-  float texels = float(textureSize(instrument,0).x)*mirrorArea.z;
   float level = log2(texels*max(max(pixel.x,pixel.y),spread*2.8));
-  vec4 light = mix(textureLod(instrument,st,level),
-                   textureLod(instrument,st,level+1.85),tile ? .12 : .23);
+  float cap = finishKind==3 ? floor(log2(max(margin/2.,1.))) : 16.;
+  vec4 light = mix(textureLod(instrument,st,min(level,cap)),
+                   textureLod(instrument,st,min(level+1.85,cap)),tile ? .12 : .23);
   vec3 v = normalize(eye-p);
   float glancing = 1.-v.z;
   // The mirror-backed enamel and brushed metal are brighter than
@@ -167,24 +204,98 @@ vec3 lacquer(vec3 paint, vec3 p, vec2 dx, vec2 dy, int layer) {
   // decode the splat colors before compositing the two in linear light.
   vec3 base = mix(paint/12.92, pow((paint+.055)/1.055,vec3(2.4)), step(.04045,paint));
   vec3 delta = light.rgb-base*light.a;
-  vec3 coated = clamp(base+delta*(mirrorArea.w*strength*fresnel),0.,1.);
+  vec3 coated = clamp(base+delta*(coverage*strength*fresnel),0.,1.);
   return mix(12.92*coated,1.055*pow(coated,vec3(1./2.4))-.055,step(.0031308,coated));
 }`;
+
+// Draw the native walls into the mirror's depth buffer. A ray from
+// below a board first crosses the mirror plane, then the wall, then
+// anything hidden behind it. The near clip removes geometry below the
+// plane. Perspective interpolation preserves depth along sloping rays.
+const barriers = `#version 300 es
+layout(location=0) in vec3 point;
+uniform vec4 patchView;
+uniform vec3 observer;
+uniform float plane;
+void main() {
+  float height = point.z-plane;
+  float w = height+observer.z;
+  vec2 uv = (observer.xy-patchView.xy)*w + (point.xy-observer.xy)*observer.z;
+  gl_Position=vec4(uv*patchView.zw,height-observer.z,w);
+}`;
+
+const matte = `#version 300 es
+precision highp float;
+out vec4 color;
+void main() { color=vec4(0.); }`;
+
+function walls(gl,link) {
+  const program = link(gl,matte,barriers);
+  const eye = gl.getUniformLocation(program,"observer");
+  const origin = gl.getUniformLocation(program,"patchView");
+  const height = gl.getUniformLocation(program,"plane");
+  const vao = gl.createVertexArray();
+  const buffer = gl.createBuffer();
+  let last;
+  return (charts,x,y,h,z,cx,cy,sx,sy) => {
+    gl.useProgram(program);
+    gl.bindVertexArray(vao);
+    if (charts !== last) {
+      const points = new Float32Array(18*charts.length);
+      let i = 0;
+      function corner(x,y,h) {
+        points[i++]=32*x; points[i++]=32*y; points[i++]=h;
+      }
+      for (const [a,b,c,d,low,high] of charts) {
+        corner(a,b,low); corner(c,d,low); corner(a,b,high);
+        corner(c,d,low); corner(c,d,high); corner(a,b,high);
+      }
+      gl.bindBuffer(gl.ARRAY_BUFFER,buffer);
+      gl.bufferData(gl.ARRAY_BUFFER,points,gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(0);
+      gl.vertexAttribPointer(0,3,gl.FLOAT,false,0,0);
+      gl.bindBuffer(gl.ARRAY_BUFFER,null);
+      last = charts;
+    }
+    gl.uniform4f(origin,cx,cy,sx,sy);
+    gl.uniform3f(eye,x,y,h-z);
+    gl.uniform1f(height,z);
+    gl.colorMask(false,false,false,false);
+    gl.drawArrays(gl.TRIANGLES,0,6*charts.length);
+    gl.colorMask(true,true,true,true);
+  };
+}
+
+// The lift has two flat steps. Only Bonded Freight has the three
+// narrow iron treads on its western boundary. Draw just the heights
+// that appear on the current native floor mask.
+const levels = [0,6,12,8,16,24];
+function visibleLevels(facets) {
+  let bits = 0;
+  for (let i=4; i<facets.length; i+=4) {
+    if (facets[i+1] !== 2 || facets[i+3] || facets[i] === 4 || facets[i] === 5) continue;
+    const index = levels.indexOf(facets[i+2]);
+    if (index >= 0) bits |= 1 << index;
+  }
+  return bits;
+}
 
 // The map holds one room or a single instrument. Sight lines to the
 // four stands are disjoint. Reuse one VBO and one texture across visits.
 export function silver(gl,link,floor,software) {
   const t = gl.TEXTURE_2D;
   gl.uniform1i(gl.getUniformLocation(floor,"instrument"),13);
-  const area = gl.getUniformLocation(floor,"mirrorArea");
+  const area = gl.getUniformLocation(floor,"mirrorArea[0]");
+  const viewport = gl.getUniformLocation(floor,"viewport[0]");
+  const areas = new Float32Array(24), tiles = new Float32Array(24);
   const foot = gl.getUniformLocation(floor,"foot");
-  const pavilion = gl.getUniformLocation(floor,"pavilion");
+  const finish = gl.getUniformLocation(floor,"finishKind");
   const texture = gl.createTexture();
   gl.activeTexture(gl.TEXTURE13);
   gl.bindTexture(t,texture);
   gl.texParameteri(t,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
   gl.texImage2D(t,0,gl.RGBA8,1,1,0,gl.RGBA,gl.UNSIGNED_BYTE,null);
-  let side, material, half;
+  let span, material, half, depth, clip, completed = 0;
   let view, patch, camera, geometry, target, vao, buffer, current, last, failed;
   let x0, y0, h0, size, strength, cx, cy, ex, ey;
   function setup() {
@@ -209,15 +320,27 @@ export function silver(gl,link,floor,software) {
     gl.texParameteri(t,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
     half = gl.getExtension("EXT_color_buffer_float");
   }
-  function resolution(size) {
-    if (side === size) return;
-    side = size;
-    gl.texImage2D(t,0,half ? gl.RGBA16F : gl.RGBA8,side,side,0,
+  function resolution(side,district) {
+    const width = district ? side+768 : side;
+    if (span === width) return;
+    span = width;
+    gl.texImage2D(t,0,half ? gl.RGBA16F : gl.RGBA8,width,side,0,
       gl.RGBA,half ? gl.HALF_FLOAT : gl.UNSIGNED_BYTE,null);
+    if (district) {
+      depth = gl.createRenderbuffer();
+      gl.bindRenderbuffer(gl.RENDERBUFFER,depth);
+      gl.renderbufferStorage(gl.RENDERBUFFER,gl.DEPTH_COMPONENT24,width,side);
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.RENDERBUFFER,depth);
+      gl.bindRenderbuffer(gl.RENDERBUFFER,null);
+    } else if (depth) {
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.RENDERBUFFER,null);
+      gl.deleteRenderbuffer(depth);
+      depth = null;
+    }
     if (gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE)
       throw Error("No reflection target");
   }
-  function reflect(x,y,h,frame) {
+  function reflect(x,y,h,frame,charts,wanted) {
     gl.activeTexture(gl.TEXTURE13);
     if (!view) setup();
     gl.bindVertexArray(vao);
@@ -236,30 +359,72 @@ export function silver(gl,link,floor,software) {
       if (gl.getError() !== gl.NO_ERROR) throw Error("Cannot upload reflection splats");
     }
     gl.bindFramebuffer(gl.FRAMEBUFFER,target);
-    resolution(software ? 160 : frame.room ? 1152 : 640);
-    gl.viewport(0,0,side,side);
-    gl.clear(gl.COLOR_BUFFER_BIT);
+    const ring = frame.room === 4 || frame.room === 5;
+    const district = !!charts;
+    const side = software ? 160 : frame.room ? 1152 : 640;
+    resolution(side,district);
+    gl.clear(gl.COLOR_BUFFER_BIT | (district ? gl.DEPTH_BUFFER_BIT : 0));
+    areas.fill(0);
+    if (district) {
+      clip ??= walls(gl,link);
+      gl.enable(gl.DEPTH_TEST);
+    }
     gl.useProgram(view);
-    // The rings rest .14 units above zero. The two stone floors
-    // and the parquet meet their tables at zero.
-    const ring = frame.room >= 4;
-    const plane = ring ? .14 : 0;
-    const wood = ring || frame.room === 2;
-    const slope = frame.room ? (wood ? .04 : .012) : 0;
-    gl.uniform2f(material,plane,slope);
-    gl.uniform3f(camera,x,y,h-plane);
     gl.uniform4fv(geometry,frame.pose);
-    gl.uniform4f(patch,cx,cy,2/size,(size/side)**2/12);
-    gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
-    gl.drawArraysInstanced(gl.TRIANGLE_STRIP,0,4,current.length/24);
-    gl.disable(gl.BLEND);
+    function project(index,plane,slope,px,py,width,height,ox,oy,texels,opacity) {
+      if (opacity<=0 || h <= plane || !(wanted & (1<<index))) return;
+      areas.set([px,py,texels,opacity],4*index);
+      tiles.set([ox,oy,width,height],4*index);
+      const sx = 2*texels/width, sy = 2*texels/height;
+      gl.viewport(ox,oy,width,height);
+      if (district) {
+        clip(charts,x,y,h,plane,px,py,sx,sy);
+        gl.depthMask(false);
+      }
+      gl.useProgram(view);
+      gl.bindVertexArray(vao);
+      gl.uniform4f(patch,px,py,sx,sy);
+      gl.uniform3f(camera,x,y,h-plane);
+      gl.uniform3f(material,plane,slope,1/(12*texels*texels));
+      gl.enable(gl.BLEND);
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP,0,4,current.length/24);
+      gl.disable(gl.BLEND);
+      if (district) gl.depthMask(true);
+    }
+    if (district) {
+      // A 1152-square moving map, two 576-square lift maps and
+      // three 64-wide strips for the iron steps. Snap the moving
+      // axes to whole texels to keep fine detail stable while walking.
+      const px = Math.round(x), py = Math.round(y);
+      project(0,0,.012,px,py,side,side,0,0,1,1);
+      const weight = Math.min(1,(640-Math.hypot(x,y))/144);
+      for (let i=1; i<=2; ++i) {
+        const span = i===1 ? 320 : 160;
+        project(i,levels[i],.04,0,0,576,576,side,(i-1)*576,576/span,weight);
+      }
+      if (frame.room===6) {
+        for (let i=3; i<=5; ++i) {
+          const west = -944-32*(i-3);
+          const opacity = Math.min(1,(560-Math.abs(x-west))/136);
+          project(i,levels[i],.024,west,py,64,side,side+576+64*(i-3),0,1,opacity);
+        }
+      }
+      gl.disable(gl.DEPTH_TEST);
+    } else {
+      const slope = !frame.room ? 0 : ring || frame.room===2 ? .04 : .012;
+      project(0,ring ? .14 : 0,slope,cx,cy,side,side,0,0,side/size,1);
+    }
     gl.bindFramebuffer(gl.FRAMEBUFFER,null);
     gl.bindVertexArray(null);
     gl.generateMipmap(t);
   }
-  function draw(x,y,h,frame) {
-    if (failed || (last===frame && x===x0 && y===y0 && h===h0)) return;
+  function draw(x,y,h,frame,charts,facets) {
+    if (failed) return;
+    const district = frame && charts;
+    const wanted = district && facets ? visibleLevels(facets) : 1;
+    if (last===frame && x===x0 && y===y0 && h===h0 && !(wanted & ~completed)) return;
+    completed = wanted;
     last = frame;
     x0=x; y0=y; h0=h;
     strength = 0;
@@ -275,7 +440,7 @@ export function silver(gl,link,floor,software) {
     ex = frame.pose[0];
     ey = -frame.pose[2];
     const d = Math.hypot(ex-x,ey-y);
-    if (d>=600) return;
+    if (!district && d>=600) return;
     // Reserve the space between the stand and the observer for the
     // mirrored upper works, plus a margin around the foot on all sides.
     if (frame.room) {
@@ -289,8 +454,9 @@ export function silver(gl,link,floor,software) {
       cy = ey+.425*(y-ey);
     }
     try {
-      reflect(x,y,h,frame);
-      strength = Math.min(1,(600-d)/140);
+      reflect(x,y,h,frame,charts,wanted);
+      strength = district ? 1 : Math.min(1,(600-d)/140);
+      areas[3] *= strength;
     } catch(e) {
       if (gl.isContextLost()) throw e;
       failed = true;
@@ -298,6 +464,9 @@ export function silver(gl,link,floor,software) {
       gl.texParameteri(t,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
       gl.texImage2D(t,0,gl.RGBA8,1,1,0,gl.RGBA,gl.UNSIGNED_BYTE,null);
       gl.disable(gl.BLEND);
+      gl.disable(gl.DEPTH_TEST);
+      gl.depthMask(true);
+      gl.colorMask(true,true,true,true);
       gl.bindVertexArray(null);
       gl.bindFramebuffer(gl.FRAMEBUFFER,null);
       console.warn("Keeping a matte floor",e.message);
@@ -305,10 +474,11 @@ export function silver(gl,link,floor,software) {
   }
   function bind() {
     if (strength) {
-      gl.uniform4f(area,cx,cy,1/size,strength);
+      gl.uniform4fv(area,areas);
+      gl.uniform4fv(viewport,tiles);
       gl.uniform2f(foot,ex,ey);
-      gl.uniform1i(pavilion,last.room ? 1 : 0);
-    } else gl.uniform4f(area,0,0,0,0);
+      gl.uniform1i(finish,last.room>=6 ? 3 : last.room ? 2 : 1);
+    } else gl.uniform1i(finish,0);
   }
   return {draw,bind,changed:frame=>!failed && last!==frame};
 }

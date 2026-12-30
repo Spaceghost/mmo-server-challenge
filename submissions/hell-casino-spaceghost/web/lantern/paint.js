@@ -370,7 +370,7 @@ export async function landing(canvas, gpu, lost, {
           model ? [place, "belle"] : [place];
         // Fetch each room only once. SplatMesh may transfer its input.
         // Keep the same URLs for devices using the low-cost renderer.
-        const source = hall && !hall.wide && !software
+        const source = hall && !software
           ? await get(place + ".spz", signal) : null;
         clouds = files.map(name => name === "belle" ? (packet ??= makeMesh(name))
           : makeMesh(name, source ? new Uint8Array(source.slice(0)) : undefined));
