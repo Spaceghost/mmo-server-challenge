@@ -132,6 +132,7 @@ export async function landing(canvas, gpu, lost, {
   let painter;
   // The table model and the full-size ship share the same GPU buffers.
   // Only a single scene is active. Retain the ship until its last use.
+  let cartRequest, carriageLight;
   let packet, belle, cart, cartReady = false, cartFailed = false;
   function release(clouds) {
     for (const mesh of clouds) {
@@ -147,6 +148,9 @@ export async function landing(canvas, gpu, lost, {
     releaseWalls?.();
     deck?.dispose();
     revue?.dispose();
+    cartRequest?.abort();
+    if (carriageLight) reflect({carrier:true,clear:true});
+    carriageLight = null;
     cart?.dispose();
     cart = belle = null;
     for (const mesh of new Set([...sets.values()].flat())) mesh.dispose();
@@ -163,23 +167,44 @@ export async function landing(canvas, gpu, lost, {
     let lastTide, oldX, oldY, oldEye, oldYaw, oldHorizon, oldDoor, refineAfter = 0;
     // The cart moves once per minute. Keep one copy on this device
     // across visits, and never delay a floor or a room on its download.
+    async function orderCart() {
+      const request = cartRequest = new AbortController();
+      const {signal} = request;
+      try {
+        const bytes = !software && typeof DecompressionStream === "function"
+          ? await get("chip-cart.spz",signal) : null;
+        if (signal.aborted) return;
+        cart = makeMesh("chip-cart",bytes ? new Uint8Array(bytes.slice(0)) : undefined);
+        await cart.initialized;
+        if (signal.aborted) return;
+        if (!cart.numSplats || cart.splats.getNumSh() !== 4)
+          throw Error("Incomplete chip cart");
+        cartReady = true;
+        if (bytes) {
+          try {
+            const {hallCloud,transforms} = await import("./mirror-cloud.js");
+            if (signal.aborted) return;
+            const vertices = await hallCloud(bytes);
+            if (signal.aborted) return;
+            carriageLight = {vertices,transforms};
+            dirty = true;
+          } catch (e) {
+            if (!signal.aborted) console.warn("Keeping the cart lamps alone",e.message);
+          }
+        }
+      } catch (error) {
+        if (signal.aborted) return;
+        cart?.dispose();
+        cart = null;
+        cartFailed = true;
+        console.warn("Using the register without the chip cart",error.message);
+      } finally {
+        if (cartRequest===request) cartRequest = null;
+      }
+    }
     function carriage(stop) {
       if (!stop) cartFailed = false;
-      if (stop && !cart && !cartFailed) {
-        cart = makeMesh("chip-cart");
-        cart.initialized.then(() => {
-          if (!cart) return;
-          if (!cart.numSplats || cart.splats.getNumSh() !== 4)
-            throw Error("Incomplete chip cart");
-          cartReady = true;
-        }).catch(error => {
-          if (!cart) return;
-          cart.dispose();
-          cart = null;
-          cartFailed = true;
-          console.warn("Using the register without the chip cart", error.message);
-        });
-      }
+      if (stop && !cart && !cartRequest && !cartFailed) orderCart();
       if (!cartReady) return;
       if (!stop) {
         if (cart.parent) {
@@ -195,6 +220,21 @@ export async function landing(canvas, gpu, lost, {
       cart.rotation.y = stop.yaw;
       if (!cart.parent) scene.add(cart);
       dirty = true;
+    }
+    function presentCart(stop) {
+      const light = carriageLight;
+      if (!light) return;
+      if (!stop || !cart.parent) {
+        if (light.shown) reflect({carrier:true});
+        light.shown = null;
+        return;
+      }
+      const {x,y,h,yaw} = stop;
+      const old = light.shown;
+      if (old && old.x===x && old.y===y && old.h===h && old.yaw===yaw && old.kind===active) return;
+      light.shown = {x,y,h,yaw,kind:active};
+      reflect({carrier:true,stop:light.shown,pose:light.transforms([cart]),vertices:light.vertices});
+      light.vertices = null;
     }
     let fittings = 0;
     function draw(x, y, eye, yaw, width, height, pixelRatio, horizon = 0, doorY, seconds, stop, instruments) {
@@ -261,6 +301,7 @@ export async function landing(canvas, gpu, lost, {
       // Report only models submitted with this frame. A transfer may
       // finish while the device is still busy with the previous view.
       fittings = deck ? deck.fittings() : 0;
+      presentCart(stop);
       deck?.presented();
       revue?.presented();
       return true;

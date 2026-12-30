@@ -372,6 +372,20 @@ The built-in image generator painted a three-strip scenic atlas from this brief.
 
 </details>
 
+## The chip cart
+
+| [Closing time](proof/last-call.webp) | [At Signal Yard](proof/signal-box.webp) |
+| --- | --- |
+| [![The chip cart, a passenger and their reflections in the aisle](proof/last-call.webp)](proof/last-call.webp) | [![The brass chip sign seen across the table at Signal Yard](proof/signal-box.webp)](proof/signal-box.webp) |
+
+Watch the brass feet of the cart when the cashier changes platforms. The old reflection disappears with the cart. At the next stop, the new reflection waits for the renderer to present the matching position and angle.
+
+The [cart](../web/lantern/carrier.js) brings 108,864 above-floor Gaussians to a stop. On the promenade it joins the nearest fittings. In the table rooms the [renderer](../web/lantern/stand-frame.js) merges two height-ordered lists once per stop so the legs and chairs can hide one another. Crown Keep uses 496,818 reflected instances with the cart, Winter Garden 381,867 and Signal Yard 367,892. Both views above are 3,840 × 2,400 and use walkable camera positions.
+
+Run `node checks/carrier-mirrors.mjs` to verify the order, color and pose of the combined clouds. With the bridge running, `node checks/carrier.mjs http://127.0.0.1:8090/ webgpu` also checks a failed request and the next arrival. Substitute `webgl2` to test the other backend.
+
+The [live exchange check](../checks/exchange.mjs) follows the cashier to the next stop. With 1,000 stock bots, each browser opened one bridge connection and requested the cart once. Doom on WebGPU saw 1,526 consecutive ticks and JFBuild on WebGL2 saw 992. Both rendered at 4,096 × 2,560 on a Quadro P4000. Over 26 headings the foreground averaged 58.3 and 58.6 frames per second respectively. The scenery worker presents its own frames asynchronously.
+
 ## Reflections on the promenade
 
 | [At the pressure gauges](proof/pressure-room.webp) | [Under the glass roof](proof/orchard-at-midnight.webp) |

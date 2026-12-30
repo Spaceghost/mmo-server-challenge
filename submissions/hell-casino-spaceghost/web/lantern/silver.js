@@ -365,13 +365,15 @@ function visibleLevels(facets,heights) {
 // boundary its taxicab distance from the origin tile grows by one.
 // Draw in reverse order, retaining the baked height order within each
 // tile. The cabinets are separate foreground meshes on those tiles.
-function backToFront(parts,x,y) {
+function backToFront(parts,x,y,carrier) {
   const col = Math.round(x/tileSize), row = Math.round(y/tileSize);
   function distance({pose:p,fitting}) {
     return fitting ? Math.hypot(x-p[0],y+p[2])/2048
       : 1+Math.abs(col-p[0]/tileSize)+Math.abs(row+p[2]/tileSize);
   }
-  return parts.slice().sort((a,b) => distance(b)-distance(a));
+  const visible = parts.slice();
+  if (carrier) visible.push(carrier);
+  return visible.sort((a,b) => distance(b)-distance(a));
 }
 
 // One texture holds a room or the visible deck and its moving instrument.
@@ -433,7 +435,7 @@ export function silver(gl,link,floor,software) {
   const bank = new Map();
   function retire(frame) {
     for (const [key,slot] of bank) {
-      if (frame?.vertices===key || frame?.live?.vertices===key ||
+      if (frame?.vertices===key || frame?.live?.vertices===key || frame?.carrier?.vertices===key ||
           frame?.panels?.some(p => p.vertices===key)) continue;
       gl.deleteVertexArray(slot.vao);
       gl.deleteBuffer(slot.buffer);
@@ -490,7 +492,7 @@ export function silver(gl,link,floor,software) {
       clip ??= walls(gl,link);
       gl.enable(gl.DEPTH_TEST);
     }
-    const ordered = deck && !reuse && backToFront(deck,x,y);
+    const ordered = deck && !reuse && backToFront(deck,x,y,frame.carrier);
     gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
     function project(index,plane,slope,px,py,width,height,ox,oy,texels,opacity) {
       if (opacity<=0 || h <= plane || !(wanted & (1<<index))) return;
@@ -508,9 +510,9 @@ export function silver(gl,link,floor,software) {
       const threshold = deck && index!==6 ? 1.5 : plane>=6 ? 2 : -1;
       gl.uniform4f(material,plane,slope,1/(12*texels*texels),threshold);
       gl.enable(gl.BLEND);
-      if (!deck) stamp(frame,frame.room);
+      if (!deck) stamp(frame,frame.room && !frame.moving);
       else if (index===6) stamp(frame.live);
-      else for (const panel of ordered) stamp(panel,true);
+      else for (const panel of ordered) stamp(panel,panel!==frame.carrier);
       gl.disable(gl.BLEND);
       if (district) gl.depthMask(true);
     }
@@ -578,7 +580,7 @@ export function silver(gl,link,floor,software) {
     const still = side===deckSide && x===x0 && y===y0 && h===h0 && !(wanted & ~completed);
     deckSide = side;
     if (last===frame && still) return;
-    const reuse = still && strength && deck && last?.panels===deck;
+    const reuse = still && strength && deck && last?.panels===deck && last.carrier===frame.carrier;
     if (last!==frame) retire(frame);
     completed = wanted;
     last = frame;

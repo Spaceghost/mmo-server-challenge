@@ -18,7 +18,7 @@ import { createCrowd } from "./doom/crowd.js";
 import { coinSound } from "./doom/resources.js";
 import { deck } from "./map.js";
 import { stand } from "./lantern/bandstand.js";
-import { deckFrame, standFrame } from "./lantern/stand-frame.js";
+import { deckFrame, standFrame, withCart } from "./lantern/stand-frame.js";
 import { revueScenery } from "./revue-world.js";
 import { separate, tableRoom } from "./lobby.js";
 import { tableRooms, tableSouth, tableDepth, nearestTable, closestChair } from "./table-rooms.js";
@@ -993,6 +993,8 @@ export function createWorld(canvas, interact, revue, arena, [doom, iwad]) {
     const instruments = scenery.instruments(stands);
     if (onLanding || tableGlass) surfaceCamera.image = standFrame(lantern.canvas,glassKey);
     else if (litDeck) surfaceCamera.image = deckFrame(deckGlass.canvas,instruments?.[0]?.kind);
+    if (surfaceCamera.gleam)
+      surfaceCamera.image = withCart((tableGlass ? lantern : deckGlass).canvas,surfaceCamera.image,cart);
     const shore = river?.draw(deckGlass?.canvas ?? lantern?.canvas, mask && new Uint8Array(memory, mask, 640*400),
       yaw, viewWidth * pixelRatio, {
         sky: !!sky || onLanding || tableGlass,
