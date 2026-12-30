@@ -175,13 +175,15 @@ env PORT=28400 BIND_ADDRESS=127.0.0.1 HOTSPOT_SEED=718494030 REPLAY_CLOCK=1 \
 
 #### Compare traffic and backlog
 
-The [interactive chart source](traffic.html.in) and the [plotter](traffic.py) use the same [archived traces](load.json.gz). Each entry starts with the first measured tick. Its 6,000 traffic samples pair payload bytes with datagram counts. Each timing sample records elapsed, process CPU, input generation and decoder time in nanoseconds. Generate the interactive page and the static graphic from the submission directory. Open `build/traffic.html` locally, choose a seed and select either peak. The slider and arrow keys track both charts in steps of one tick. The lower chart has queue and CPU views. On the two paced pairs **Tick finish** shows the elapsed time since each scheduled start, with a dashed line at the 50 ms budget. In this view, the peak buttons jump to the latest finish and the table shows both kinds of delay. The CPU trace averages the 20 ticks ending at the cursor. The link rate changes only the queue estimate. The five-minute summary stays visible as you move the cursor.
+The [interactive chart source](traffic.html.in) and the [plotter](traffic.py) use the same [archived traces](load.json.gz). Each entry starts with the first measured tick. Its 6,000 traffic samples pair payload bytes with datagram counts. Each timing sample records elapsed, process CPU, input generation and decoder time in nanoseconds. Generate the interactive page and the static graphic from the submission directory. Open `build/traffic.html` locally, choose a seed and select either peak. The slider and arrow keys track both charts in steps of one tick. The lower chart has queue and CPU views. On paced runs **Tick finish** shows the elapsed time since each scheduled start, with a dashed line at the 50 ms budget. In this view, the peak buttons jump to the latest finish and the table shows both kinds of delay. The CPU trace averages the 20 ticks ending at the cursor. The link rate changes only the queue estimate. The five-minute summary stays visible as you move the cursor.
+
+The [paced UDP replays](#delivery-and-cpu-placement-on-four-shared-cores) add five comparisons. Two compare revisions at 6,000 sockets. The other three compare CPU placement with the same workload at 6,000 and 7,500 sockets. On these runs the CPU graph includes sending through the kernel. Set a delay threshold under **UDP delivery jitter** to see how many tick markers arrived at least that late. The two receivers pool their counts across the entire run. The archive has no per-tick receiver times, so moving the chart cursor leaves those totals unchanged.
 
 ```sh
 mkdir -p build
 python3 -B research/scaling/traffic.py --archive research/scaling/load.json.gz \
   --admission research/scaling/admission.json.gz --paced research/scaling/paced.json.gz \
-  --html build/traffic.html build/load.svg
+  --udp research/scaling/udp-paced.json.gz --html build/traffic.html build/load.svg
 # Optional browser test with Playwright and Chromium
 node checks/traffic.mjs build/traffic.html
 ```

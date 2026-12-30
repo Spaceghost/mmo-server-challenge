@@ -167,14 +167,53 @@ def read_paced(path):
     return pairs
 
 
-def interactive(runs, extra=None, paced=None):
+def read_udp(path, modes):
+    """Pair fixed socket counts, comparing either revisions or placement."""
+    with gzip.open(path, "rt") as src:
+        data = json.load(src)
+    seed = data["hotspot_seed"]
+    runs = data["runs"]
+    if seed != 718494030 or len(runs) != 11:
+        raise ValueError("Expected eleven paced UDP replays on the Subota route")
+    revisions = data["builds"]
+    pairs = {}
+    # The single 9,000-socket run has no comparison at its population.
+    for mode, title, first, second in (
+        ("udp1", "6,000 · UDP pair 1", 7, 8), ("udp2", "6,000 · UDP pair 2", 10, 9),
+        ("cpus6", "6,000 · CPU split", 0, 2),
+        ("cpus7a", "7,500 · CPU split 1", 1, 3), ("cpus7b", "7,500 · CPU split 2", 6, 5),
+    ):
+        placement = mode.startswith("cpus")
+        players = 7500 if mode.startswith("cpus7") else 6000
+        for side, index in (("before", first), ("after", second)):
+            run = runs[index]
+            report = run["report"]
+            cpus = 2 if placement and side == "before" else 3
+            build = "after" if placement else side
+            hist = report["delivery_histogram_ms"]
+            if (run["build"] != build or run["first"] != 2400 or
+                    report["players"] != players or report["server_cpus"] != cpus or
+                    report["receiver_cpus"] != 4-cpus or len(run["completion_ns"]) != 6000 or
+                    sum(hist.values()) != report["received_tick_ends"] or
+                    report["received_tick_ends"] != players*6000 or
+                    any(not 1 <= int(k) <= 2001 or k != str(int(k)) or type(n) is not int or n <= 0 for k, n in hist.items())):
+                raise ValueError(f"Unexpected UDP replay at position {index+1}")
+            pairs[f"{seed}-{mode}-{side}"] = run
+        rev = revisions["after"]["revision"][:7]
+        modes[mode] = [title, players, [(18, seed, rev)], first < second]
+    return pairs
+
+
+def interactive(runs, extra=None, paced=None, udp=None):
     modes = {}
-    if extra or paced:
+    if extra or paced or udp:
         runs = runs.copy()
     if paced:
         runs.update(read_paced(paced))
         for pair in (1, 2):
             modes[f"clock{pair}"] = [f"30,000 · Paced pair {pair}", 30000, [(18, 718494030, "7e4e028")]]
+    if udp:
+        runs.update(read_udp(udp, modes))
     if extra:
         with gzip.open(extra, "rt") as src:
             added = json.load(src)
@@ -195,6 +234,9 @@ def interactive(runs, extra=None, paced=None):
         if "completion_ns" in run:
             elapsed = [t[0] for t in run["nanoseconds"]]
             payload[key].append([elapsed, run["completion_ns"]])
+            if "report" in run and "delivery_histogram_ms" in run["report"]:
+                hist = run["report"]["delivery_histogram_ms"]
+                payload[key].append(sorted((int(k), v) for k, v in hist.items()))
     template = Path(__file__).with_name("traffic.html.in").read_text()
     return (template.replace("@MODES@", json.dumps(modes))
                     .replace("@TICKS@", json.dumps(payload, separators=(",", ":"))))
@@ -210,7 +252,10 @@ if __name__ == "__main__":
     parser.add_argument("--html", type=Path, help="Write a self-contained interactive comparison")
     parser.add_argument("--admission", type=Path, help="Also include the 28k and 30k varied-name replays in the HTML")
     parser.add_argument("--paced", type=Path, help="Include the two 20 Hz pairs in the HTML")
+    parser.add_argument("--udp", type=Path, help="Include the paced UDP delivery comparisons in the HTML")
     args = parser.parse_args()
+    if args.udp and not args.html:
+        parser.error("--udp needs --html")
     if args.paced and not args.html:
         parser.error("--paced needs --html")
     if args.admission and not args.html:
@@ -234,4 +279,4 @@ if __name__ == "__main__":
         data = json.dumps(runs, separators=(",", ":")).encode()
         args.save.write_bytes(gzip.compress(data, mtime=0))
     if args.html:
-        args.html.write_text(interactive(runs, args.admission, args.paced))
+        args.html.write_text(interactive(runs, args.admission, args.paced, args.udp))

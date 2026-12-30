@@ -88,6 +88,16 @@ section+section{margin-top:16px}
  .inspect button{font-size:12px;padding:4px 6px}
  .metric button{font-size:12px;padding:6px}
 }
+#delivery{border-top:1px solid #d3ddd8;margin-top:18px;padding-top:17px}
+#delivery input{margin:12px 0}
+#delivery .note{margin:10px 0}
+#cutoff{color:#006c61}
+.socket-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}
+.socket-pair h3{margin:0 0 6px;font-size:15px}
+.socket-pair output{display:block;line-height:1.6;font-size:14px;font-variant-numeric:tabular-nums}
+.socket-pair div{border-top:3px solid currentColor;padding-top:10px}
+.socket-pair small{display:block}
+@media(max-width:540px){.socket-pair{grid-template-columns:1fr;gap:12px}}
 </style>
 <main>
 <header>
@@ -134,10 +144,20 @@ section+section{margin-top:16px}
     <div class="before"><button type="button" data-peak="0">PR #3 peak</button><output id="old" for="tick"></output></div>
     <div class="after"><button type="button" data-peak="1">New peak</button><output id="new" for="tick"></output></div>
   </div>
+  <section id="delivery" hidden>
+    <div class="summary"><h2>UDP delivery jitter</h2><small>All sockets · five minutes</small></div>
+    <p class="note">Each socket measures its delay against its best recent 20 Hz schedule. These counts include time in the local socket queue and time waiting for CPU. Moving the link slider only changes the queue model.</p>
+    <label for="delay">Tick markers at least <output id="cutoff" for="delay">100 ms</output> late</label>
+    <input type="range" id="delay" min="1" max="2000" value="100">
+    <div class="socket-pair">
+      <div class="before"><h3></h3><output for="delay"></output><small></small></div>
+      <div class="after"><h3></h3><output for="delay"></output><small></small></div>
+    </div>
+  </section>
 </div>
 <p class="note" id="method"></p>
-<p class="note">CPU time adds up work across threads on a shared i7-9700K. It excludes the replay’s simulated input, client decoder and kernel send. A CPU reading of 50 ms can fit within a 50 ms tick when multiple cores share the work.</p>
-<p class="note">The chart uses 6,000 measured ticks from each build. Each datagram adds 28 bytes for UDP and IPv4.
+<p class="note">CPU time adds up work across threads on a shared i7-9700K. It excludes simulated input and client decoding. Only UDP replays include kernel sends. A CPU reading of 50 ms can fit within a 50 ms tick when multiple cores share the work.</p>
+<p class="note">The chart uses 6,000 measured ticks from each run. Each datagram adds 28 bytes for UDP and IPv4.
 The queue starts empty. Every 50 ms it receives one tick of data and drains up to the selected capacity.
 The model assumes perfect scheduling and a constant rate. It excludes retransmissions caused by loss, network credits, pacing within a tick and client work. The queue times cannot predict a referee score.</p>
 </main>
@@ -237,18 +257,69 @@ function inspect(tick) {
     get(id).textContent = value;
     return value;
   });
-  get("tick").setAttribute("aria-valuetext",time+", PR #3 "+readings[0]+", new server "+readings[1]);
+  get("tick").setAttribute("aria-valuetext",time+", "+sample.names[0]+" "+readings[0]+", "+sample.names[1]+" "+readings[1]);
 }
 function peak(index) {
   const timed = metric === "finish";
   const data = timed ? sample.finish[index] : sample.ipv4[index];
   inspect((timed ? 1 : 20) + data.indexOf(Math.max(...data)));
 }
+// Jitter histograms are pooled across all sockets and all ticks. Keep
+// them separate from the per-tick sender times above. A bucket labelled
+// 100 covers [99, 100) ms. The last includes everything from 2 s on.
+function delivery() {
+  get("delivery").hidden = !sample.hist.length;
+  if (!sample.hist.length) return;
+  const threshold = +get("delay").value;
+  get("cutoff").textContent = threshold.toLocaleString("en-US")+" ms";
+  get("delay").setAttribute("aria-valuetext",get("cutoff").textContent);
+  const boxes = document.querySelectorAll(".socket-pair div");
+  sample.hist.forEach((hist,i) => {
+    let late = 0, total = 0;
+    for (const [edge,n] of hist) {
+      if (edge > threshold) late += n;
+      total += n;
+    }
+    function percentile(p) {
+      let count = 0;
+      for (const [edge,n] of hist) {
+        count += n;
+        if (count*100 >= total*p) return edge > 2000 ? "≥2 s" : edge+" ms";
+      }
+    }
+    boxes[i].querySelector("h3").textContent = sample.names[i];
+    const fraction = (100*late/total).toFixed(3);
+    boxes[i].querySelector("output").textContent = late.toLocaleString("en-US")+
+      " of "+total.toLocaleString("en-US")+" ("+fraction+"%)";
+    boxes[i].querySelector("small").textContent = [50,95,99]
+      .map(p => "p"+p+" "+percentile(p)).join(" · ");
+  });
+}
+get("delay").oninput = delivery;
 function update() {
-  const mode = get("mode").value, rate = +get("rate").value;
-  const paced = mode.startsWith("clock");
+  const mode = get("mode").value;
+  const placement = mode.startsWith("cpus");
+  const udp = placement || mode.startsWith("udp");
+  const paced = udp || mode.startsWith("clock");
+  const names = placement ? ["2 / 2 CPUs", "3 / 1 CPUs"] : ["PR #3", "New server"];
+  if (udp !== (sample?.udp ?? false)) {
+    const rate = get("rate");
+    const presets = udp ? [1, 2.5] : [12.5, 40];
+    rate.min = udp ? .5 : 12.5;
+    rate.max = udp ? 5 : 50;
+    rate.step = udp ? .1 : .5;
+    rate.value = presets[1];
+    document.querySelectorAll("[data-rate]").forEach((b,i) => {
+      b.textContent = b.dataset.rate = presets[i];
+    });
+  }
+  const rate = +get("rate").value;
   if (!sample || mode !== sample.mode) {
     document.querySelector('[data-plot="finish"]').hidden = !paced;
+    headings.cells[0].textContent = placement ? "Send / receive" : "Server";
+    document.querySelectorAll("[data-peak]").forEach((b,i) => {
+      b.textContent = (placement ? names[i] : i ? "New" : "PR #3")+" peak";
+    });
     if (paced) metric = "finish";
     else if (metric === "finish") metric = "queue";
     const [,players,routes] = modes[mode], select = get("route");
@@ -256,7 +327,9 @@ function update() {
     select.replaceChildren();
     for (const [pr,seed] of routes) select.add(new Option("PR #"+pr+"  ·  "+seed,seed));
     if (routes.some(([,s]) => s === previous)) select.value = previous;
-    const title = "Server load at " + players.toLocaleString("en-US") + " players";
+    const size = players.toLocaleString("en-US");
+    const title = udp ? "UDP delivery to " + size + " sockets" : "Server load at " + size + " players";
+    document.querySelector(".tag").textContent = udp ? "Local loopback" : "Local replay";
     document.querySelector("h1").textContent = title;
     document.title = "Hell Casino · " + title;
   }
@@ -264,10 +337,11 @@ function update() {
   get("limit").textContent = rate.toFixed(1) + " Gbit/s";
   const ipv4 = [], queue = [], cpu = [], slots = rate * 6250000;
   let start;
-  const totals = [], deadlines = [], finish = [];
+  const totals = [], deadlines = [], finish = [], hist = [];
   report.replaceChildren();
   ["before","after"].forEach((build,i) => {
-    const [first,bytes,ns,timing] = traces[seed+"-"+mode+"-"+build];
+    const [first,bytes,ns,timing,buckets] = traces[seed+"-"+mode+"-"+build];
+    if (buckets) hist.push(buckets);
     start = first;
     let sum=0, second=0, backlog=0, late=0, work=0, total=0;
     const demand=[], time=[], costs=[];
@@ -291,7 +365,7 @@ function update() {
     const row = report.insertRow(), label = document.createElement("th");
     label.scope = "row";
     label.className = build;
-    label.textContent = i ? "New server" : "PR #3";
+    label.textContent = names[i];
     row.append(label);
     for (let k=0; k<5; k++) row.insertCell();
     totals.push([(sum*8e-9/300).toFixed(2),Math.max(...demand).toFixed(2),ms(Math.max(...time)),
@@ -305,20 +379,30 @@ function update() {
       finish.push(ends.map(t => t/1e6));
     }
   });
-  const ceiling = Math.max(50, Math.ceil(Math.max(...ipv4[0], ...ipv4[1])/10)*10);
+  const scale = udp ? 5 : 10;
+  const ceiling = Math.max(+get("rate").max, Math.ceil(Math.max(...ipv4[0], ...ipv4[1])/scale)*scale);
   draw("demand",ipv4,ceiling,start,rate);
   const revision = modes[mode][2].find(([,s]) => s === +seed)[2];
   get("method").textContent = (mode === "fixed" || paced
     ? "Fixed load admits 100 players per tick and reuses each chaser’s target offset."
     : "Gradual admission adds 1,000 players a minute in groups of 40 per tick.") +
     " The chart begins at tick "+start.toLocaleString("en-US")+". Both servers run Hell Casino. " +
-    (revision ? "The bundled runs compare f71818a and "+revision+" with names from one to sixteen bytes."
+    (placement ? "Each run used "+revision+" on four cores. CPU counts list the sender first." :
+     revision ? "The bundled runs compare f71818a and "+revision+" with names from one to sixteen bytes."
             : "The bundled runs compare f71818a and f9be357 with everyone named Guest.") +
     " The PR numbers identify the sources of the seeds.";
   const changed = !sample || mode !== sample.mode || seed !== sample.seed;
-  if (paced) get("method").textContent += " The shared host scheduled ticks at 20 Hz. " +
-    (mode === "clock1" ? "Pair 1 ran PR #3 first." : "Pair 2 ran the new server first.");
-  sample = {start, ipv4, queue, cpu, mode, seed, network:totals, deadlines, finish};
+  if (udp) {
+    const earlier = names[modes[mode][3] ? 0 : 1];
+    get("method").textContent += " Each player had a UDP socket on the same desktop. "+
+      "The sender ran at 20 Hz"+(placement ? "" : " on three CPUs with both receivers on a fourth")+
+      ". The first run used "+earlier+".";
+  } else if (paced) {
+    get("method").textContent += " The shared host scheduled ticks at 20 Hz. " +
+      (mode === "clock1" ? "Pair 1 ran PR #3 first." : "Pair 2 ran the new server first.");
+  }
+  sample = {start, ipv4, queue, cpu, mode, seed, network:totals, deadlines, finish, names, udp, hist};
+  delivery();
   drawMetric();
   if (changed) peak(0);
   else inspect(+get("tick").value);

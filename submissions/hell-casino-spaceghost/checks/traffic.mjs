@@ -1,4 +1,4 @@
-// Pass a local HTML file from traffic.py --html ... --admission ... --paced ...
+// Pass a local HTML file from traffic.py --html ... --admission ... --paced ... [--udp ...]
 import assert from "node:assert/strict";
 import { gunzipSync } from "node:zlib";
 import { readFile } from "node:fs/promises";
@@ -47,6 +47,47 @@ try {
     assert.equal(await plot("queue").getAttribute("aria-pressed"), "true");
     assert.equal(await page.locator("#budget").isVisible(), false);
   }
+  const udp = await mode.locator('option[value="udp1"]').count();
+  if (udp) {
+    const zipped = await readFile(new URL("../research/scaling/udp-paced.json.gz", import.meta.url));
+    const logs = JSON.parse(gunzipSync(zipped)).runs;
+    for (const [name, pair] of [
+      ["udp1",[7,8]], ["udp2",[10,9]], ["cpus6",[0,2]], ["cpus7a",[1,3]], ["cpus7b",[6,5]],
+    ]) {
+      await mode.selectOption(name);
+      const delay = page.locator("#delay");
+      assert.equal(await delay.isVisible(), true);
+      for (const [i, index] of pair.entries()) {
+        const { report } = logs[index];
+        const panel = page.locator(".socket-pair div").nth(i);
+        const p = rank => "p"+rank+" "+report["delivery_p"+rank+"_ms"]+" ms";
+        assert.equal(await panel.locator("small").textContent(), [50,95,99].map(p).join(" · "));
+        assert.equal(await rows.nth(i).locator("td").nth(1).textContent(), String(report.missed_deadlines));
+        for (const cut of [1, 100, 2000]) {
+          await delay.fill(String(cut));
+          const total = report.received_tick_ends;
+          const early = Object.entries(report.delivery_histogram_ms)
+            .reduce((sum, [t,n]) => sum + (Number(t) <= cut ? n : 0), 0);
+          const value = n => n.toLocaleString("en-US");
+          assert.equal(await panel.locator("output").textContent(),
+            value(total-early)+" of "+value(total)+" ("+(100*(total-early)/total).toFixed(3)+"%)");
+        }
+      }
+      await delay.fill("100");
+      const actual = await page.locator("#delivery").textContent();
+      const finish = await rows.allTextContents();
+      await page.locator('[data-rate="1"]').click();
+      assert.equal(await page.locator("#delivery").textContent(), actual);
+      assert.deepEqual(await rows.allTextContents(), finish);
+      await plot("queue").click();
+      const low = await rows.allTextContents();
+      await page.locator('[data-rate="2.5"]').click();
+      assert.notDeepEqual(await rows.allTextContents(), low);
+    }
+    await mode.selectOption("clock1");
+    assert.equal(await page.locator("#rate").inputValue(), "40");
+    assert.equal(await page.locator("#delivery").isVisible(), false);
+  }
   let routes = 0;
   for (const choice of await mode.locator("option").evaluateAll(opts => opts.map(o => o.value))) {
     await mode.selectOption(choice);
@@ -58,18 +99,21 @@ try {
       ++routes;
     }
   }
-  assert.equal(routes, 15);
+  assert.equal(routes, udp ? 20 : 15);
   await mode.selectOption("clock1");
-  for (const width of [320, 390, 600, 768, 1366]) {
-    await page.setViewportSize({width, height:960});
-    await page.waitForFunction(() => {
-      const canvas = document.getElementById("queue");
-      return canvas.width === Math.ceil(canvas.clientWidth * devicePixelRatio);
-    });
-    assert.equal(await page.evaluate(() => document.body.scrollWidth), width);
+  for (const name of udp ? ["clock1","cpus7b"] : ["clock1"]) {
+    await mode.selectOption(name);
+    for (const width of [320, 390, 600, 768, 1366]) {
+      await page.setViewportSize({width, height:960});
+      await page.waitForFunction(() => {
+        const canvas = document.getElementById("queue");
+        return canvas.width === Math.ceil(canvas.clientWidth * devicePixelRatio);
+      });
+      assert.equal(await page.evaluate(() => document.body.scrollWidth), width);
+    }
   }
   assert.deepEqual(errors, []);
-  console.log("Both 20 Hz pairs, fifteen comparisons, queue controls, peak ticks and five widths passed.");
+  console.log("All "+routes+" comparisons, queue controls, peak ticks and five widths passed.");
 } finally {
   await browser.close();
 }
