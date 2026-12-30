@@ -51,11 +51,12 @@ canvas{display:block;width:100%;height:170px;cursor:crosshair}
 .metric{display:inline-flex;margin-right:10px;white-space:nowrap}
 .metric button{padding:6px 10px}
 .metric button:first-child{border-radius:5px 0 0 5px}
-.metric button:last-child{border-radius:0 5px 5px 0}
+.metric button:last-child,.metric button:has(+ [hidden]){border-radius:0 5px 5px 0}
 .metric [aria-pressed=true]{background:#153e3a;color:white;border-color:#153e3a}
 .summary{display:flex;gap:18px;justify-content:space-between;align-items:baseline}
 section+section{margin-top:16px}
 .note{margin:18px 0 4px;max-width:90ch}
+#budget{font-size:14px;color:#48615c;margin:-4px 0 16px}
 @media(max-width:760px){
  main{padding:20px 14px}
  form{grid-template-columns:1fr 1fr;gap:14px}
@@ -85,6 +86,7 @@ section+section{margin-top:16px}
  .inspect{gap:12px 4px}
  .inspect output{white-space:normal}
  .inspect button{font-size:12px;padding:4px 6px}
+ .metric button{font-size:12px;padding:6px}
 }
 </style>
 <main>
@@ -108,6 +110,7 @@ section+section{margin-top:16px}
     <thead><tr><th>Server</th><th>Mean Gbit/s</th><th>Peak Gbit/s</th><th>Peak queue</th><th>Ticks with &gt;100 ms queued</th><th>Mean CPU/tick</th></tr></thead>
     <tbody aria-live="polite"></tbody>
   </table>
+  <p id="budget" hidden>Work counts ticks that took over 50 ms to run. Missed deadlines also count short ticks that finished late. Both include the simulated clients. The link slider changes only the network model.</p>
   <section>
     <div class="summary"><h2>IPv4 demand</h2><small>Gbit/s over one second · dashed line shows capacity</small></div>
     <div class="plot"><canvas id="demand" role="img" aria-label="Network demand for each server over 300 seconds"></canvas></div>
@@ -117,6 +120,7 @@ section+section{margin-top:16px}
       <div class="metric" role="group" aria-label="Second chart">
         <button type="button" data-plot="queue" aria-pressed="true">Time to drain</button>
         <button type="button" data-plot="cpu" aria-pressed="false">Server CPU</button>
+        <button type="button" data-plot="finish" aria-pressed="false" hidden>Tick finish</button>
       </div>
       <small id="units"></small>
     </div>
@@ -182,16 +186,34 @@ function draw(id, series, maxY, first, capacity) {
   });
 }
 let metric = "queue";
+const report = document.querySelector("tbody");
+const headings = document.querySelector("thead tr");
+const network = [...headings.cells].slice(1).map(th => th.textContent);
+function summary() {
+  const deadlines = metric === "finish";
+  const columns = deadlines
+    ? ["Work over 50 ms", "Missed deadlines", "Finish p95", "Finish p99", "Latest finish"]
+    : network;
+  columns.forEach((title,i) => { headings.cells[i+1].textContent = title; });
+  const records = deadlines ? sample.deadlines : sample.network;
+  for (let i=0; i<records.length; i++) {
+    const row = report.rows[i];
+    for (const [k,val] of records[i].entries()) row.cells[k+1].textContent = val;
+  }
+  get("budget").hidden = !deadlines;
+}
 function drawMetric() {
-  const cpu = metric === "cpu";
+  const cpu = metric === "cpu", deadlines = metric === "finish";
   const values = sample[metric];
   const high = Math.max(...values.map(q => Math.max(...q)));
-  draw("queue",values,cpu ? Math.ceil(high/10)*10 : Math.max(100, high),sample.start);
-  get("units").textContent = (cpu ? "CPU per tick over one second" : "After each tick") +
-    " · grey lines mark cart jumps";
-  get("queue").setAttribute("aria-label",cpu
-    ? "Mean server CPU time per tick over 300 seconds"
-    : "Modelled queue time for each server over 300 seconds");
+  draw("queue",values,cpu ? Math.ceil(high/10)*10 : Math.max(100, high),sample.start,deadlines ? 50 : 0);
+  get("units").textContent = deadlines ? "Time from scheduled start · dashed line at 50 ms" :
+    (cpu ? "CPU per tick over one second" : "After each tick") + " · grey lines mark cart jumps";
+  get("queue").setAttribute("aria-label",deadlines
+    ? "Time from each scheduled tick start to completion over 300 seconds"
+    : cpu ? "Mean server CPU time per tick over 300 seconds"
+          : "Modelled queue time for each server over 300 seconds");
+  summary();
   for (const b of document.querySelectorAll("[data-plot]"))
     b.setAttribute("aria-pressed",String(b.dataset.plot === metric));
 }
@@ -210,19 +232,25 @@ function inspect(tick) {
   const readings = ["old","new"].map((id,i) => {
     const demand = tick < 20 ? "—" : ipv4[i][tick-20].toFixed(2)+" Gbit/s";
     const work = tick < 20 ? "—" : ms(cpu[i][tick-20]);
-    const value = demand + " · " + (metric === "cpu" ? work : ms(queue[i][tick-1]));
+    const value = demand + " · " + (metric === "finish" ? ms(sample.finish[i][tick-1]) :
+      metric === "cpu" ? work : ms(queue[i][tick-1]));
     get(id).textContent = value;
     return value;
   });
   get("tick").setAttribute("aria-valuetext",time+", PR #3 "+readings[0]+", new server "+readings[1]);
 }
 function peak(index) {
-  const data = sample.ipv4[index];
-  inspect(20 + data.indexOf(Math.max(...data)));
+  const timed = metric === "finish";
+  const data = timed ? sample.finish[index] : sample.ipv4[index];
+  inspect((timed ? 1 : 20) + data.indexOf(Math.max(...data)));
 }
 function update() {
   const mode = get("mode").value, rate = +get("rate").value;
+  const paced = mode.startsWith("clock");
   if (!sample || mode !== sample.mode) {
+    document.querySelector('[data-plot="finish"]').hidden = !paced;
+    if (paced) metric = "finish";
+    else if (metric === "finish") metric = "queue";
     const [,players,routes] = modes[mode], select = get("route");
     const previous = Number(select.value) || 718494030;
     select.replaceChildren();
@@ -236,10 +264,10 @@ function update() {
   get("limit").textContent = rate.toFixed(1) + " Gbit/s";
   const ipv4 = [], queue = [], cpu = [], slots = rate * 6250000;
   let start;
-  const table = document.querySelector("tbody");
-  table.replaceChildren();
+  const totals = [], deadlines = [], finish = [];
+  report.replaceChildren();
   ["before","after"].forEach((build,i) => {
-    const [first,bytes,ns] = traces[seed+"-"+mode+"-"+build];
+    const [first,bytes,ns,timing] = traces[seed+"-"+mode+"-"+build];
     start = first;
     let sum=0, second=0, backlog=0, late=0, work=0, total=0;
     const demand=[], time=[], costs=[];
@@ -260,18 +288,27 @@ function update() {
     ipv4.push(demand);
     queue.push(time);
     cpu.push(costs);
-    const row = table.insertRow(), label = document.createElement("th");
+    const row = report.insertRow(), label = document.createElement("th");
     label.scope = "row";
     label.className = build;
     label.textContent = i ? "New server" : "PR #3";
     row.append(label);
-    for (const text of [(sum*8e-9/300).toFixed(2),Math.max(...demand).toFixed(2),ms(Math.max(...time)),late,(total/6e9).toFixed(2)+" ms"])
-      row.insertCell().textContent = text;
+    for (let k=0; k<5; k++) row.insertCell();
+    totals.push([(sum*8e-9/300).toFixed(2),Math.max(...demand).toFixed(2),ms(Math.max(...time)),
+      late,(total/6e9).toFixed(2)+" ms"]);
+    if (timing) {
+      // Keep the original order for the plot and use integer nanoseconds at the 50 ms boundary.
+      const [elapsed,ends] = timing;
+      const sorted = ends.slice().sort((a,b) => a-b);
+      const late = ns => ns.filter(v => v>50000000).length;
+      deadlines.push([late(elapsed), late(ends), ...[5699,5939,5999].map(k => ms(sorted[k]/1e6))]);
+      finish.push(ends.map(t => t/1e6));
+    }
   });
   const ceiling = Math.max(50, Math.ceil(Math.max(...ipv4[0], ...ipv4[1])/10)*10);
   draw("demand",ipv4,ceiling,start,rate);
   const revision = modes[mode][2].find(([,s]) => s === +seed)[2];
-  get("method").textContent = (mode === "fixed"
+  get("method").textContent = (mode === "fixed" || paced
     ? "Fixed load admits 100 players per tick and reuses each chaser’s target offset."
     : "Gradual admission adds 1,000 players a minute in groups of 40 per tick.") +
     " The chart begins at tick "+start.toLocaleString("en-US")+". Both servers run Hell Casino. " +
@@ -279,7 +316,9 @@ function update() {
             : "The bundled runs compare f71818a and f9be357 with everyone named Guest.") +
     " The PR numbers identify the sources of the seeds.";
   const changed = !sample || mode !== sample.mode || seed !== sample.seed;
-  sample = {start, ipv4, queue, cpu, mode, seed};
+  if (paced) get("method").textContent += " The shared host scheduled ticks at 20 Hz. " +
+    (mode === "clock1" ? "Pair 1 ran PR #3 first." : "Pair 2 ran the new server first.");
+  sample = {start, ipv4, queue, cpu, mode, seed, network:totals, deadlines, finish};
   drawMetric();
   if (changed) peak(0);
   else inspect(+get("tick").value);

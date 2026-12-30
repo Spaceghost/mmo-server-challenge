@@ -113,6 +113,23 @@ The CSV gains one column, `completion_ns`, measured from the scheduled start to 
 
 These timings include input generation, decoding, worker scheduling and any delay carried over from diagnostics on the previous tick. The command above runs entirely in memory. It can't measure network delivery or the referee's jitter. The [replay check](../../checks/replay.py) verifies the schedule, traffic, send order and visibility against an unpaced run.
 
+#### Two paced pairs at 30,000
+
+I ran the command above on CPUs 0–3 of the shared i7-9700K with the same driver ([157f862](https://github.com/Spaceghost/mmo-server-challenge/commit/157f8628a14729b8574d1ad4095b8f98a0f785a1)). Each server used its own terrain, fixed admission of 100 players per tick, names of one to sixteen bytes and the seed from [#18](https://github.com/arjaythedev/mmo-server-challenge/pull/18#issuecomment-8000132092). The second pair reversed the order. Each row covers 6,000 ticks after 2,400 warmup ticks.
+
+| Run | Server | Server CPU ms/tick | Work over 50 ms | Missed deadlines | Finish p95 / p99 ms | Latest finish ms |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | f71818a | 51.320 | 78 | 164 | 41.494 / 110.401 | 308.017 |
+| 2 | 7e4e028 | 28.758 | 7 | 7 | 24.229 / 32.290 | 73.790 |
+| 3 | 7e4e028 | 28.528 | 6 | 6 | 20.171 / 25.795 | 72.500 |
+| 4 | f71818a | 51.217 | 31 | 68 | 35.265 / 52.824 | 196.972 |
+
+Across the two runs per build, mean server CPU fell **44.1%**, from 51.27 to 28.64 ms per tick. This sums work on all threads and subtracts input generation and decoding. Work and finish times use elapsed time, including the clients. A long tick can make later ticks late too. The first run missed 164 deadlines despite only 78 ticks taking over 50 ms to execute. The host was shared, and delays varied even between repeats of the same binary.
+
+Each run delivered **180,000,000 TICK_ENDs**, with no gaps, incomplete snapshots or decoding errors. All 11,997 chasers reached all five stops. Each build repeated its own traffic counts exactly on every tick. The new server sent 73,588,012,041 position records per run, up from 72,984,009,162. Mean IPv4 demand rose from 26.854 to 27.052 Gbit/s. The busiest second rose from 38.307 to 39.452 Gbit/s. The [gradual runs](#gradual-arrivals-with-varied-names) start the measurement later on a different stretch of the route.
+
+[All four traces and reports](paced.json.gz) · [Archive checks](../../checks/traffic.py) · [Open the interactive chart](#compare-traffic-and-backlog)
+
 ### Gradual admission
 
 The published bytes per player per second use the [whole run](../../../../crates/bot/src/main.rs), including the initial climb. The five-minute check uses the final population. To separate these, `ramp.so` starts after three seconds, adds groups of 1,000 every minute at 40 per tick, then allows thirteen seconds from the start of the final group before measuring. At 28,000 players that is 32,720 warmup ticks and 6,000 measured ticks. All traffic measurements count game payload, unless explicitly labelled IPv4.
@@ -158,12 +175,15 @@ env PORT=28400 BIND_ADDRESS=127.0.0.1 HOTSPOT_SEED=718494030 REPLAY_CLOCK=1 \
 
 #### Compare traffic and backlog
 
-The [interactive chart source](traffic.html.in) and the [plotter](traffic.py) use the same [archived traces](load.json.gz). Each entry starts with the first measured tick. Its 6,000 traffic samples pair payload bytes with datagram counts. Each timing sample records elapsed, process CPU, input generation and decoder time in nanoseconds. Generate the interactive page and the static graphic from the submission directory. Open `build/traffic.html` locally, choose a seed and select either peak. The slider and arrow keys track both charts in steps of one tick. Switch the lower chart between queue time and server CPU. The CPU trace averages the 20 ticks ending at the cursor. The link rate changes only the queue estimate. The five-minute summary stays visible as you move the cursor.
+The [interactive chart source](traffic.html.in) and the [plotter](traffic.py) use the same [archived traces](load.json.gz). Each entry starts with the first measured tick. Its 6,000 traffic samples pair payload bytes with datagram counts. Each timing sample records elapsed, process CPU, input generation and decoder time in nanoseconds. Generate the interactive page and the static graphic from the submission directory. Open `build/traffic.html` locally, choose a seed and select either peak. The slider and arrow keys track both charts in steps of one tick. The lower chart has queue and CPU views. On the two paced pairs **Tick finish** shows the elapsed time since each scheduled start, with a dashed line at the 50 ms budget. In this view, the peak buttons jump to the latest finish and the table shows both kinds of delay. The CPU trace averages the 20 ticks ending at the cursor. The link rate changes only the queue estimate. The five-minute summary stays visible as you move the cursor.
 
 ```sh
 mkdir -p build
 python3 -B research/scaling/traffic.py --archive research/scaling/load.json.gz \
-  --admission research/scaling/admission.json.gz --html build/traffic.html build/load.svg
+  --admission research/scaling/admission.json.gz --paced research/scaling/paced.json.gz \
+  --html build/traffic.html build/load.svg
+# Optional browser test with Playwright and Chromium
+node checks/traffic.mjs build/traffic.html
 ```
 
 To record fresh data, collect a `CROWD_TICK_TRACE` for each build and seed. Use `fixed/SEED-before.csv` for the old build and `fixed/SEED-after.csv` for the new one, replacing `SEED` with the number in the table. Repeat in `gradual/` with `ramp.so`, then run `python3 -B research/scaling/traffic.py fixed gradual build/load.svg --save build/load.json.gz --html build/traffic.html`. The plotter checks the 6,000 consecutive ticks and adds 28 bytes per datagram for IPv4 and UDP.

@@ -152,10 +152,30 @@ def chart(runs, rate):
     return "\n".join(lines)+"\n"
 
 
-def interactive(runs, extra=None):
+def read_paced(path):
+    """Read the four chronological runs, pairing the first two and last two."""
+    with gzip.open(path, "rt") as src:
+        runs = json.load(src)["runs"]
+    order = ["before", "after", "after", "before"]
+    pairs = {}
+    for i, (build, run) in enumerate(zip(order, runs, strict=True)):
+        mode = "clock1" if i < 2 else "clock2"
+        if (run["build"] != build or run["first"] != 2400 or run["report"]["players"] != 30000 or
+                len(run["completion_ns"]) != 6000):
+            raise ValueError(f"Unexpected paced replay at position {i+1}")
+        pairs[f"718494030-{mode}-{build}"] = run
+    return pairs
+
+
+def interactive(runs, extra=None, paced=None):
     modes = {}
-    if extra:
+    if extra or paced:
         runs = runs.copy()
+    if paced:
+        runs.update(read_paced(paced))
+        for pair in (1, 2):
+            modes[f"clock{pair}"] = [f"30,000 · Paced pair {pair}", 30000, [(18, 718494030, "7e4e028")]]
+    if extra:
         with gzip.open(extra, "rt") as src:
             added = json.load(src)
         for players, routes in ADMISSION.items():
@@ -171,6 +191,10 @@ def interactive(runs, extra=None):
     modes["gradual"] = ["28,000 · Gradual", 28000, ROUTES]
     modes["fixed"] = ["28,000 · Fixed", 28000, ROUTES]
     payload = {name: [run["first"], ipv4(run), server_ns(run)] for name, run in runs.items()}
+    for key, run in runs.items():
+        if "completion_ns" in run:
+            elapsed = [t[0] for t in run["nanoseconds"]]
+            payload[key].append([elapsed, run["completion_ns"]])
     template = Path(__file__).with_name("traffic.html.in").read_text()
     return (template.replace("@MODES@", json.dumps(modes))
                     .replace("@TICKS@", json.dumps(payload, separators=(",", ":"))))
@@ -185,7 +209,10 @@ if __name__ == "__main__":
     parser.add_argument("--rate", type=float, default=40., help="Ideal IPv4 capacity in Gbit/s")
     parser.add_argument("--html", type=Path, help="Write a self-contained interactive comparison")
     parser.add_argument("--admission", type=Path, help="Also include the 28k and 30k varied-name replays in the HTML")
+    parser.add_argument("--paced", type=Path, help="Include the two 20 Hz pairs in the HTML")
     args = parser.parse_args()
+    if args.paced and not args.html:
+        parser.error("--paced needs --html")
     if args.admission and not args.html:
         parser.error("--admission needs --html")
     if args.archive and not args.folders:
@@ -207,4 +234,4 @@ if __name__ == "__main__":
         data = json.dumps(runs, separators=(",", ":")).encode()
         args.save.write_bytes(gzip.compress(data, mtime=0))
     if args.html:
-        args.html.write_text(interactive(runs, args.admission))
+        args.html.write_text(interactive(runs, args.admission, args.paced))

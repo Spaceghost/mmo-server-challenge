@@ -38,6 +38,53 @@ def check_archive():
     print("All 16 traces reproduced the committed traffic chart.")
 
 
+def check_paced():
+    path = scaling / "paced.json.gz"
+    runs = traffic.read_paced(path)
+    assert len(runs) == 4
+    for key, run in runs.items():
+        report = run["report"]
+        assert report["transport"] == "memory"
+        assert report["online"] == report["players"] == 30000
+        assert report["sample_ticks"] == 6000 and report["tick_ends"] == 180_000_000
+        assert report["tick_gaps"] == report["errors"] == report["incomplete"] == 0
+        assert run["first"] == report["warm_ticks"] == 2400
+        assert run["arrivals"] == [[3579 + 1200*i, 11997, 11997] for i in range(5)]
+        data = traffic.ipv4(run)
+        assert round(max(v for _, v in traffic.series(data)), 3) == report["peak_ipv4_gbps"]
+        assert round(sum(data)*8e-9/300, 3) == report["mean_ipv4_gbps"]
+        cpu, p95, p99, slow = traffic.timing(run)
+        assert round(cpu, 3) == report["server_cpu_ms_per_tick"]
+        assert round(p95, 3) == report["work_p95_ms"] and round(p99, 3) == report["work_p99_ms"]
+        ends = run["completion_ns"]
+        # The start time is measured on the host. A tick cannot start before
+        # its scheduled release or before the preceding tick has finished.
+        last = 0
+        for finish, (elapsed, *_) in zip(ends, run["nanoseconds"], strict=True):
+            assert 0 < elapsed <= finish
+            assert finish - elapsed >= last - 50_000_000
+            last = finish
+        assert abs(5999/20 + ends[-1]*1e-9 - report["wall_seconds"]) <= .00051
+        assert slow == report["over_50ms"] <= report["missed_deadlines"]
+        assert sum(t > 50_000_000 for t in ends) == report["missed_deadlines"]
+        ordered = sorted(ends)
+        for idx, field in ((5699, "p95"), (5939, "p99"), (5999, "max")):
+            assert abs(ordered[idx]*1e-6 - report[f"completion_{field}_ms"]) <= .00051
+        if "clock2" in key:
+            first = runs[key.replace("clock2", "clock1")]
+            assert first["traffic"] == run["traffic"]
+            assert first["report"]["state_records"] == report["state_records"]
+    with gzip.open(scaling / "load.json.gz", "rt") as src:
+        original = json.load(src)
+    page = traffic.interactive(original, scaling / "admission.json.gz", path)
+    for key, run in runs.items():
+        elapsed = [r[0] for r in run["nanoseconds"]]
+        payload = [run["first"], traffic.ipv4(run), traffic.server_ns(run), [elapsed, run["completion_ns"]]]
+        assert f'"{key}":' + json.dumps(payload, separators=(",", ":")) in page
+    assert len(original) == 16
+    print("Verified 24,000 paced ticks, their scheduled starts and both pairs in the HTML.")
+
+
 def check_openwater():
     with gzip.open(scaling / "openwater.json.gz", "rt") as source:
         runs = json.load(source)
@@ -466,6 +513,7 @@ if __name__ == "__main__":
     check_archive()
     check_openwater()
     check_admission()
+    check_paced()
     check_holds()
     check_referee()
     check_confirmation()
