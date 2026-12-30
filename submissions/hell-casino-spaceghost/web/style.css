@@ -673,9 +673,14 @@ body.at-table .lanes button {
 .lantern-base {
   pointer-events: none;
 }
+/* The native colour under translucent splats can show through fine
+   woodwork. Filter that layer only. Preserve the indexed foreground,
+   classic camera, automap and input masks at their original scale. */
+#scene[data-ring-splats="webgpu"],
+#scene[data-ring-splats="webgl2"],
 .portal-base,
 .lantern-base {
-  image-rendering: pixelated;
+  image-rendering: auto;
 }
 /* HCHAND starts at (438,264). Its extended cuff occupies 184 by 136. */
 canvas.gratuity {

@@ -11,6 +11,8 @@ const pipe = output === "-";
 const log = pipe ? console.error : console.log;
 const revue = process.env.REVUE === "1";
 const gallery = process.env.GALLERY === "1";
+const samples = Number(process.env.SPLAT_GRID || (gallery ? 4 : 1));
+if (![1, 2, 3, 4].includes(samples)) throw Error("SPLAT_GRID must be an integer from 1 to 4.");
 const frames = gallery ? 60 : Number(process.env.FPS || 30);
 const width = Number(process.env.WIDTH || 3840);
 const height = (width * 5) / 8;
@@ -94,7 +96,7 @@ try {
   await p.goto(new URL("screening", base).href);
   log(
     await p.evaluate(
-      async ({ width, height, duels, revue }) => {
+      async ({ width, height, duels, revue, samples }) => {
         const [
           { default: createDoom },
           { resources },
@@ -145,6 +147,8 @@ try {
         if (view.backend !== "webgpu") throw Error("The recorder requires synchronous WebGPU sorting");
         const surfaces = waterline({ capture: true });
         const video = new OffscreenCanvas(width, height).getContext("2d");
+        const photograph = samples > 1 && (await import("/lantern/photograph.js")).photograph;
+        let plateGlass;
         const meter = new OffscreenCanvas(32, 20).getContext("2d", { willReadFrequently: true });
         function glassDrawn() {
           meter.clearRect(0, 0, 32, 20);
@@ -341,10 +345,15 @@ try {
           if (!arena) lightActors(fg, pixels, mask, layer, lights, key,
             xx - (room?.x ?? 0), yy - (room?.y ?? 0), eye, yaw, clothes);
           plate.putImageData(base, 0, 0);
-          video.imageSmoothingEnabled = false;
+          // Filter the native backdrop as in the live glass layers.
+          // The indexed actor mask stays sharp above the scenery.
+          video.imageSmoothingEnabled = true;
           video.drawImage(plate.canvas, 0, 0, width, height);
+          video.imageSmoothingEnabled = false;
           if (layered) video.drawImage(canvas.previousElementSibling,0,0,width,height);
-          video.drawImage(canvas, 0, 0, width, height);
+          // Keep the clock, floor, actor masks and engine poses fixed.
+          if (photograph && !plateGlass) plateGlass = photograph(canvas, view, samples);
+          video.drawImage(plateGlass ? plateGlass() : canvas, 0, 0, width, height);
           if (duel) {
             paint(duel, now, true, false, null, lights.get(key), width);
             video.drawImage(ink, 0, 0, width, height);
@@ -376,7 +385,7 @@ try {
         };
         return [view.backend, build.sectors];
       },
-      { width, height, duels, revue },
+      { width, height, duels, revue, samples },
     ),
   );
   if (!pipe) await mkdir(output, { recursive: true });

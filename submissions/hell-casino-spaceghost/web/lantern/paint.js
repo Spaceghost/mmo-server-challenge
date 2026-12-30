@@ -257,6 +257,12 @@ export async function landing(canvas, gpu, lost, {
         h = Math.max(1, Math.round(height * ratio));
       if (w !== priorWidth || h !== priorHeight) {
         renderer.setSize(w, h, false);
+        // Small WebGL targets benefit from a slightly wider footprint.
+        // Fade to the full-resolution filter as the display grows.
+        if (!capture && !renderer.backend?.isWebGPUBackend) {
+          const high = Math.min(1, Math.max(0, (w - 2048) / 2048));
+          painter.blurAmount = (1 - high) / 3 + high * .3;
+        }
         priorWidth = w;
         priorHeight = h;
         dirty = true;
@@ -315,6 +321,32 @@ export async function landing(canvas, gpu, lost, {
       if (!draw(...pose)) return false;
       if (!capture) device.submitted();
       return true;
+    }
+    // A grid of off-axis projections covers the same sample centres as
+    // one much larger render. Keep the actual target within the GPU limit.
+    function samples(grid, collect) {
+      if (!camera.view?.enabled || oldDoor !== undefined || !priorWidth ||
+          !Number.isInteger(grid) || grid < 2 || grid > 4)
+        throw Error("Capture needs an unclipped view and a 2 to 4 sample grid");
+      const { fullWidth, fullHeight, offsetX, offsetY, width, height } = camera.view;
+      const variance = painter.blurAmount;
+      try {
+        // Blur is a variance in pixel units. One subpixel spans 1/grid.
+        painter.blurAmount = variance / (grid * grid);
+        for (let j = 0; j < grid; ++j) {
+          const y = offsetY + ((j + .5) / grid - .5) * height / priorHeight;
+          for (let i = 0; i < grid; ++i) {
+            const x = offsetX + ((i + .5) / grid - .5) * width / priorWidth;
+            camera.setViewOffset(fullWidth, fullHeight, x, y, width, height);
+            renderer.render(scene, camera);
+            collect();
+          }
+        }
+      } finally {
+        camera.setViewOffset(fullWidth, fullHeight, offsetX, offsetY, width, height);
+        painter.blurAmount = variance;
+        dirty = true;
+      }
     }
     function park() {
       if (capture || priorWidth <= 640) return;
@@ -483,6 +515,7 @@ export async function landing(canvas, gpu, lost, {
     return {
       get cartSplats() { return cartSize(); },
       draw: present,
+      samples: capture ? samples : undefined,
       select,
       park,
       stats() {

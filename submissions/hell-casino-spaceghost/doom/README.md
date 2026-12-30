@@ -612,6 +612,30 @@ ffmpeg -y -i "$master" -vf scale=1920:1200:flags=lanczos \
 
 To reproduce all 24 [gallery](../web/compare.html) views as numbered PNGs, set `GALLERY=1` and pass an empty output directory in place of `-`. This samples one exact frame in each shot at 60 fps regardless of the `FPS` setting. The last six views (`PICK=18,19,20,21,22,23`) are stationary portraits of the four parlor games, taken half a second into each shot. Omit `GALLERY` to save every frame of the 18 film shots. In either mode, set `PICK=0,1,2` to record only the saloon, the tip and the stained glass. The [shot list](lantern/record.mjs) starts at zero. To record in smaller batches, use `0,1,2`, `3,4,5`, `6,7,8,9,10`, `11,12`, `13,14` and `15,16,17` for six separate masters, then join them in order with FFmpeg’s concat demuxer and `-c:v copy`.
 
+#### Sixteen samples per pixel
+
+The [gallery recorder](lantern/record.mjs) holds the simulation, lights and animation clock at one instant. It shifts the projection by fractions of a pixel on a 4 × 4 grid and scales the Gaussian filter’s variance by 1/16. The [integrator](../web/lantern/photograph.js) converts each sample to linear light, weights it by its coverage and converts back to sRGB after averaging. Each 3,840 × 2,400 photograph samples the 3D splats at **147,456,000 positions** without allocating a 15,360 × 9,600 render target. The river, reflections and costumes retain their own filters. Both engines interpolate the native colour behind the splats while keeping the indexed sprite masks and classic view sharp.
+
+Set `SPLAT_GRID` to 1, 2, 3 or 4 for one, four, nine or sixteen samples per pixel. Gallery mode defaults to 4. Films default to 1. The live renderer has no readback or capture buffer. On smaller WebGL 2 displays the filter variance increases from 0.30 to 1/3 through 2,048 pixels wide and tapers back to 0.30 at 4,096. WebGPU keeps 0.30.
+
+The [image test](../checks/photograph.mjs) compares twelve camera positions and two nearby headings per position on a Quadro P4000. It renders a 768 × 480 crop of a 4,096 × 2,560 view and uses a separate 3,072 × 1,920 render of the same crop as reference. The comparison excludes a 42-pixel border. Errors are mean squared differences over coverage and linear, premultiplied RGB on a 0–255 scale. The motion column measures the change in error after a turn of 0.94/4096 radians. Results describe the 3D splat layer alone.
+
+| Backend | Samples per pixel | Image error | Motion error | Channels off by more than 12 |
+| --- | ---: | ---: | ---: | ---: |
+| WebGPU | 1 | 0.4140 | 0.2544 | 7,369 |
+| WebGPU | 4 | 0.1128 | 0.1509 | 186 |
+| WebGPU | 16 | 0.0631 | 0.1121 | 0 |
+| WebGL 2 | 1 | 0.7791 | 0.8894 | 8,914 |
+| WebGL 2 | 4 | 0.1936 | 0.2616 | 257 |
+| WebGL 2 | 16 | 0.0603 | 0.1136 | 0 |
+
+Run the checks from the submission directory with the bridge serving the game and the same Chromium settings as the recorder.
+
+```sh
+node checks/photograph.mjs http://127.0.0.1:8090/ webgpu 4096
+node checks/photograph.mjs http://127.0.0.1:8090/ webgl2 4096
+```
+
 To measure fidelity after encoding, use an FFmpeg build with `libvmaf`. The JSON reports give the minimum and mean under `pooled_metrics`. Keep both inputs on the same time base so the WebM time stamps line up with the master.
 
 ```bash
