@@ -184,6 +184,43 @@ if (base) {
         if (!blocked && (!light || Math.abs(at/light-expect)>2))
           throw Error("Reflected height "+[key,z,at/light,expect]);
       }
+      // A change of resolution can happen without a step or turn.
+      // Keep the very same frame, then return to the first density.
+      async function resize(camera,stage,yaw,shape) {
+        const before = await read(camera,stage,yaw);
+        const gl = anchor.previousElementSibling.getContext("webgl2");
+        const allocate = gl.texImage2D, sizes = [];
+        gl.texImage2D = function(...args) {
+          if (this.getParameter(this.ACTIVE_TEXTURE)===this.TEXTURE13 && args.length===9)
+            sizes.push(args[3],args[4]);
+          return allocate.apply(this,args);
+        };
+        try {
+          floor.draw(anchor,stage?.mask,yaw,3840,{camera,sky:false,...stage});
+          if (gl.drawingBufferWidth!==3840 || gl.getError()) throw Error("Resize failed");
+          if (camera.image.room>0 && camera.image.room<=5) {
+            // A small turn can reuse a cropped atlas. A turn the
+            // other way must project again. Compare the same view
+            // on both sides of the bearing cache boundary.
+            function turn(angle) {
+              floor.draw(anchor,stage?.mask,angle,3840,{camera,sky:false,...stage});
+              const pixels = new Uint8Array(3840*256*4);
+              gl.readPixels(0,144,3840,256,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
+              if (gl.getError() || gl.isContextLost()) throw Error("Turn failed");
+              return pixels;
+            }
+            const reused = turn(yaw+.1745);
+            turn(yaw-.8);
+            const fresh = turn(yaw+.1745);
+            if (fresh.some((v,i)=>v!==reused[i])) throw Error("Reflection clipped on turn");
+          }
+          const after = await read(camera,stage,yaw);
+          if (after.some((v,i)=>v!==before[i])) throw Error("Stale reflection after resize");
+          if (sizes.join()!==shape) throw Error("Unexpected mirror sizes "+sizes+" for "+shape);
+        } finally {
+          gl.texImage2D = allocate;
+        }
+      }
       const coverage = {};
       try {
         let prior;
@@ -233,6 +270,12 @@ if (base) {
             if (key === "bonded-freight")
               for (const rise of [8,16,24]) await probe(key,-912-4*rise,0,rise,320);
           }
+          if (!coverage[key]) {
+            const stage = wide && quay(key,0,y);
+            const eye = pavilionCamera(key,0,y,stage ? stage.h : 41);
+            await resize({...eye,image:frame},stage,0,
+              wide ? "3840,2304,1920,1152" : "2304,2304,1152,1152");
+          }
           coverage[key] = a.changed;
         }
         // One continuous walk over both SPZ halves. Check every tread
@@ -251,6 +294,7 @@ if (base) {
               if (eye.y !== distance*side) throw Error("Discontinuous landing");
               const a = await read(eye,null,yaw);
               const b = await read({...eye,image:frame},null,yaw);
+              if (distance===304) await resize({...eye,image:frame},null,yaw,"3072,2432,1536,1216");
               for (let row=0; row<400; ++row) for (let col=0; col<640; ++col) {
                 const i = 4*(row*640+col);
                 if (a[i+3] !== b[i+3]) throw Error("Landing alpha changed");

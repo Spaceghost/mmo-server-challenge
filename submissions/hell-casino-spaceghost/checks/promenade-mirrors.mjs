@@ -255,10 +255,28 @@ if (base) {
             sizes.push(args[3],args[4]);
           return allocate.apply(this,args);
         };
+        // At 4K a moved instrument may reuse the deck's large projection.
+        // Read a small patch around its first reflection. Leaving the deck
+        // untouched must still clear the entire old instrument.
+        function patch(live) {
+          const camera = {...eye,image:{...eye.image,live}};
+          floor.draw(anchor,mask,Math.PI/2,3840,{camera,sky:false,...stage});
+          const pixels = new Uint8Array(128*128*4);
+          const scale = 1920/(90-camera.x);
+          const u = Math.round(1920+(camera.y-98)*scale);
+          const v = Math.round(1200-(camera.h+42)*scale);
+          gl.readPixels(u-64,v-64,128,128,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
+          if (gl.drawingBufferWidth!==3840 || gl.getError()) throw Error("Resize failed");
+          return pixels;
+        }
         let base;
         try {
-          floor.draw(anchor,mask,Math.PI/2,3840,{camera:eye,sky:false,...stage});
-          if (gl.drawingBufferWidth!==3840 || gl.getError()) throw Error("Resize failed");
+          const clear = patch();
+          const left = patch(moving(98));
+          const right = patch(moving(190));
+          if (!left.some((v,i)=>i%4===1 && v>clear[i]+4))
+            throw Error("No high resolution reflection");
+          if (right.some((v,i)=>v!==clear[i])) throw Error("Trail on turning");
           base = await read(eye,stage,Math.PI/2);
         } finally {
           gl.texImage2D = allocate;

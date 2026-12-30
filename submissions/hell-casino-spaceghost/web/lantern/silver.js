@@ -18,6 +18,7 @@ uniform vec4 pose[10];
 uniform bool fixedFrame;
 uniform vec3 observer;
 uniform vec4 patchView;
+uniform vec4 bounds;
 uniform vec4 surface;
 out vec2 delta;
 flat out vec4 energy;
@@ -144,6 +145,13 @@ void main() {
     gl_Position=vec4(2.,2.,2.,1.);
     return;
   }
+  // Each normal points into the expanded view. Include any
+  // ellipsoid touching it, plus the minimum filtered footprint.
+  vec2 r = centre-observer.xy;
+  if (min(dot(bounds.xy,r),dot(bounds.zw,r)) < -length(reach)-6.) {
+    gl_Position=vec4(2.,2.,2.,1.);
+    return;
+  }
   float u = sqrt(xx), v = xy/u;
   mat2 root = mat2(u,v,0.,sqrt(max(0.,yy-v*v)));
   delta = (corner*2.-1.)*extent;
@@ -188,8 +196,11 @@ vec4 sampleMirror(int plane, vec3 p, vec2 pixel, bool tile, bool iron) {
   if (margin<=0.) return vec4(0.);
   float coverage = area.w;
   if (finishKind == 3 || finishKind == 5) {
-    if (plane==0) coverage *= smoothstep(0.,finishKind==5 ? 70.4*texels : 88.,margin);
-    else coverage *= smoothstep(0.,12.,margin);
+    // Keep edge fades fixed in world space at either resolution.
+    float border = 12.;
+    if (plane==0) border = (finishKind==5 ? 70.4 : 88.)*texels;
+    else if (finishKind==3) border *= cut.z/(plane<=2 ? 576. : 64.);
+    coverage *= smoothstep(0.,border,margin);
   }
   vec2 st = (cut.xy+.5*cut.zw+local)/vec2(textureSize(instrument,0));
   float spread = .09;
@@ -390,13 +401,15 @@ export function silver(gl,link,floor,software) {
   gl.bindTexture(t,texture);
   gl.texParameteri(t,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
   gl.texImage2D(t,0,gl.RGBA8,1,1,0,gl.RGBA,gl.UNSIGNED_BYTE,null);
-  let deckSide, span, material, half, depth, clip, completed = 0;
+  let full, span, rows, material, half, depth, clip, completed = 0;
   let view, fixedFrame, patch, camera, geometry, target, corners, last, failed;
   let x0, y0, h0, size, strength, cx, cy, ex, ey;
+  let bounds, cropped, bearing;
   function setup() {
     view = link(gl,fragment,vertex);
     fixedFrame = gl.getUniformLocation(view,"fixedFrame");
     patch = gl.getUniformLocation(view,"patchView");
+    bounds = gl.getUniformLocation(view,"bounds");
     camera = gl.getUniformLocation(view,"observer");
     geometry = gl.getUniformLocation(view,"pose[0]");
     material = gl.getUniformLocation(view,"surface");
@@ -412,10 +425,10 @@ export function silver(gl,link,floor,software) {
     gl.texParameteri(t,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
     half = gl.getExtension("EXT_color_buffer_float");
   }
-  function resolution(side,district,stairs,deck) {
-    const width = deck ? side+1152 : stairs ? 1536 : district ? side+768 : side;
-    if (span === width) return;
+  function resolution(width,side,district) {
+    if (span === width && rows === side && !!depth === district) return;
     span = width;
+    rows = side;
     gl.texImage2D(t,0,half ? gl.RGBA16F : gl.RGBA8,width,side,0,
       gl.RGBA,half ? gl.HALF_FLOAT : gl.UNSIGNED_BYTE,null);
     if (district) {
@@ -474,13 +487,21 @@ export function silver(gl,link,floor,software) {
     const district = !!charts;
     const stairs = frame.room === -1;
     const deck = frame.panels;
+    const deckSide = full ? 2048 : 1280;
     const side = software ? 160 : stairs ? 1216 : deck ? deckSide : frame.room ? 1152 : 640;
-    resolution(side,district,stairs,deck);
+    const width = deck ? side+1152 : stairs ? 1536 : district ? side+768 : side;
+    // Scale the whole atlas on one grid. World coordinates, chart
+    // bounds, wall depths and lamp positions stay in map units.
+    const density = full && !deck ? 2 : 1;
+    // The area above the five deck bands can hold a larger
+    // instrument without enlarging the promenade texture.
+    const instrument = full ? 1152 : 640;
+    resolution(width*density,side*density,district);
     if (reuse) {
       // When only the instrument moves, retain the much larger static
       // reflection and the stair bands. Only the stand needs a new map.
       gl.enable(gl.SCISSOR_TEST);
-      gl.scissor(side,640,640,640);
+      gl.scissor(side,640,instrument,instrument);
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
       gl.disable(gl.SCISSOR_TEST);
       areas[27] = 0;
@@ -493,9 +514,17 @@ export function silver(gl,link,floor,software) {
       gl.enable(gl.DEPTH_TEST);
     }
     const ordered = deck && !reuse && backToFront(deck,x,y,frame.carrier);
+    gl.useProgram(view);
+    if (cropped) {
+      const a = bearing-Math.PI/9, b = bearing+Math.PI/9;
+      gl.uniform4f(bounds,Math.sin(a),Math.cos(a),Math.sin(b),Math.cos(b));
+    } else gl.uniform4f(bounds,0,0,0,0);
     gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
     function project(index,plane,slope,px,py,width,height,ox,oy,texels,opacity) {
       if (opacity<=0 || h <= plane || !(wanted & (1<<index))) return;
+      width *= density; height *= density;
+      ox *= density; oy *= density;
+      texels *= density;
       areas.set([px,py,texels,opacity],4*index);
       tiles.set([ox,oy,width,height],4*index);
       const sx = 2*texels/width, sy = 2*texels/height;
@@ -518,9 +547,9 @@ export function silver(gl,link,floor,software) {
     }
     if (deck) {
       if (!reuse) {
-        const density = side/1024;
-        const px = Math.round(x*density)/density, py = Math.round(y*density)/density;
-        project(0,0,.018,px,py,side,side,0,0,density,1);
+        const grid = side/1024;
+        const px = Math.round(x*grid)/grid, py = Math.round(y*grid)/grid;
+        project(0,0,.018,px,py,side,side,0,0,grid,1);
         for (let i=1;i<=5;++i) {
           const north = i<=2 ? 2528+64*i : -2336-64*i;
           const distance = Math.hypot(Math.max(0,Math.abs(x)-512),y-north);
@@ -529,7 +558,8 @@ export function silver(gl,link,floor,software) {
         }
       }
       if (frame.live)
-        project(6,0,0,cx,cy,640,640,side,640,640/size,Math.min(1,(600-Math.hypot(ex-x,ey-y))/140));
+        project(6,0,0,cx,cy,instrument,instrument,side,640,instrument/size,
+                Math.min(1,(600-Math.hypot(ex-x,ey-y))/140));
     } else if (stairs) {
       // The lowest boards span both ends of the gallery. Each inner
       // plane fits a shorter patch, including a guard for the mip chain.
@@ -543,7 +573,7 @@ export function silver(gl,link,floor,software) {
       // A 1152-square moving map, two 576-square lift maps and
       // three 64-wide strips for the iron steps. Snap the moving
       // axes to whole texels to keep fine detail stable while walking.
-      const px = Math.round(x), py = Math.round(y);
+      const px = Math.round(x*density)/density, py = Math.round(y*density)/density;
       project(0,0,.012,px,py,side,side,0,0,1,1);
       const weight = Math.min(1,(640-Math.hypot(x,y))/144);
       for (let i=1; i<=2; ++i) {
@@ -576,9 +606,10 @@ export function silver(gl,link,floor,software) {
     // The floor doubles its sampling width when the camera settles.
     // Keep full detail at 4K, including a stationary resize or a moving
     // instrument over a stationary room. The world footprint stays fixed.
-    const side = deck && gl.drawingBufferWidth>=3072 ? 2048 : 1280;
-    const still = side===deckSide && x===x0 && y===y0 && h===h0 && !(wanted & ~completed);
-    deckSide = side;
+    const large = !software && gl.drawingBufferWidth>=3072;
+    const still = large===full && x===x0 && y===y0 && h===h0 && !(wanted & ~completed) &&
+      (!cropped || Math.cos(yaw-bearing) >= Math.cos(Math.PI/18));
+    full = large;
     if (last===frame && still) return;
     const reuse = still && strength && deck && last?.panels===deck && last.carrier===frame.carrier;
     if (last!==frame) retire(frame);
@@ -587,6 +618,12 @@ export function silver(gl,link,floor,software) {
     x0=x; y0=y; h0=h;
     strength = 0;
     if (!frame || h<=(stairs ? -40 : deck ? -36 : 0)) return;
+    // 45 degrees each side of the view, 10 to turn on the spot and
+    // 15 for mip filtering. Only crop if the farthest sample is within
+    // 22 eye heights. Otherwise even the last mip may be visible.
+    cropped = full && frame.room>0 && frame.room<=5 &&
+      Math.hypot(x,y)+384 <= 22*(h-.14);
+    bearing = yaw;
     const pose = deck ? frame.live?.pose : frame.pose;
     ex = pose ? pose[0] : 0;
     ey = pose ? -pose[2] : 0;

@@ -38,6 +38,8 @@ On hardware the [deck loader](../web/lantern/sight.js) traces 577 rays along ope
 
 The [streamer](../web/lantern/stream.js) keeps nearby tiles decoded for the return trip. It can also hold up to 300,000 recently hidden splats when there’s room within a total of 1,200,000. A file that finishes decoding mid-turn can use that space without appearing behind the player. On a jump the streamer cancels downloads outside the new view. It reserves the first slot for the floor underfoot even if every old tile is still visible down the corridor. Requests for the new view reserve their full counts and take priority over the cache. Software adapters use a smaller radius and fetch the nearest tiles first.
 
+On a hardware deck the first network error, HTTP 408 or 5xx response gets one retry after 250 ms. Jumping away cancels the transfer or its pending retry. Only the film recorder gives the first request a seven-second deadline. The [jump test](../checks/jump.mjs) stalls the engine room tile and checks temporary and permanent failures separately. In a separate capture with the first download of `1_-5.spz` held open, the recorder waited for all 317,984 splats. The resulting 4,096 × 2,560 frame matched the uninterrupted capture in every pixel.
+
 The [jump check](../checks/jump.mjs) holds the old server responses open and jumps to the north stair. It checks that the browser closes the old requests, lights the stair and can fetch the floor again on the way back. A second page disables the worker and stalls the initial tile. Aborting boarding must close that request, return `AbortError` and start no further downloads. Run `node checks/jump.mjs` for one software slot. On a Vulkan host with Chromium, run `CASINO_VULKAN=1 node checks/jump.mjs webgl2` and repeat with `webgpu` for four slots.
 
 A worker can also fall behind while the last floor is still available. The check stalls its next pose for 300 ms at rest and then moves the camera. The browser keeps the still image at rest. If the most recent submitted pose trails by more than 320 map units on either axis or by over 60 degrees for 100 ms, the native deck takes over until the view catches up. A reply from a busy renderer only counts when it submitted a draw.
@@ -363,7 +365,7 @@ The pavilions share a graphics context with the two stair landings. All three us
 
 Look under the [Crown Keep table at 3,840 × 2,400](proof/crown-keep.webp). The apron encloses a walnut panel with a pair of brass fillets. The reflected view sees the underside of that panel. The felt stays on top. Across the three tables and both fighting rings, the [floor renderer](../web/lantern/silver.js) uses 1,206,879 of the rooms’ Gaussians, excluding the floors themselves and their contact shadows.
 
-On hardware, the painter shares the compressed room with the mirror. Only the current room gets a second set of vertices. A ray from below the boards meets the splats in height order, so one sort lasts for the whole visit. Each splat’s height, angle to the eye and the finish on the boards determine how far its light spreads. The renderer integrates that footprint into a 1,152 × 1,152 texture, using half floats where available. Turning in place reuses the result. Software renderers retain the baked floor light.
+On hardware, the painter shares the compressed room with the mirror. Only the current room gets a second set of vertices. A ray from below the boards meets the splats in height order, so one sort lasts for the whole visit. Each splat’s height, angle to the eye and the finish on the boards determine how far its light spreads. The renderer integrates that footprint into a 1,152 × 1,152 texture or [2,304 × 2,304 at 4K](#reflections-at-4k), using half floats where available. Small turns in place reuse the result. Software renderers retain the baked floor light.
 
 Run `node checks/pavilion-mirrors.mjs` from the submission directory to compare each reflected ellipsoid and its 24 RGB harmonics with the SPZ. Append a running bridge URL and `webgpu` or `webgl2` to check parallax, coverage, room changes and a return to the original seat.
 
@@ -373,6 +375,23 @@ Run `node checks/pavilion-mirrors.mjs` from the submission directory to compare 
 The built-in image generator painted a three-strip scenic atlas from this brief. An amber sandstone keep and aqueduct rise above the broad Mississippi at copper dusk. The waterfront signal yard catches coral lamps and indigo semaphore arms in wet cobbles. Beyond a moonlit Victorian glasshouse, a winter magnolia and stone fountain reflect pearl light against malachite leaves. The [original triptych](lantern/table-vistas.webp) supplied the reference for the three new paintings.
 
 </details>
+
+### Reflections at 4K
+
+Look at the pool of light under the cargo lift in [Bonded Freight](proof/bonded-freight.webp) or follow the blue ribs of the arcade [under the clock](proof/under-the-clock.webp). These views use the same ellipsoids, depth masks and fourth-order lighting at every resolution. When the hardware floor buffer reaches 3,072 pixels across, the renderer doubles the resolution of the room projections along both axes. The border fades remain the same width on the boards. Resizing in place refreshes the reflection.
+
+| Surface | Regular projection | Large projection | Median moving draw, ms | Reduction in squared RGB error |
+| --- | ---: | ---: | ---: | ---: |
+| Tables | 1,152 × 1,152 | 2,304 × 2,304 | 5.65 → 11.20 | 92.5% |
+| Fighting rings | 1,152 × 1,152 | 2,304 × 2,304 | 7.70 → 19.60 | 72.7% |
+| Quays and lifts | 1,920 × 1,152 | 3,840 × 2,304 | 8.00 → 16.30 | 79.6% |
+| Stairs and gallery | 1,536 × 1,216 | 3,072 × 2,432 | 6.50 → 8.75 | 82.3% |
+
+I compared 20 views on a Quadro P4000, two in each table room, ring and quay, plus three on each half of the stair. The reference used four times the regular resolution along each axis. The comparison covers the bottom 3,840 × 1,200 pixels of the floor pass. Across the set, squared RGB error fell **82.3%**. The number of channels off by more than two 8-bit steps fell from 1,856,673 to 194,443. Each timing includes 18 moving draws per position and a one-pixel readback. These figures cover just the floor, with the whole room projected.
+
+The floor can skip ellipsoids outside a 140° cone in the table rooms and rings. This leaves room to turn up to 10° without a new projection and another 15° on either edge for filtering. Low viewpoints that could see a wider footprint keep the full projection. Across ten headings at each of ten positions, turns just inside and outside the reuse limit matched the full projection in all 1,843,200,000 RGBA samples. Median moving time across those positions fell from 12.3 to 11.6 ms at the larger resolution.
+
+A freestanding instrument gets a 1,280 × 1,280 projection at 4K. For instruments on the promenade, a 1,152 × 1,152 patch fits beside the main deck, above the five narrow bands for the steps. A moving instrument reuses the deck reflection. [The promenade check](../checks/promenade-mirrors.mjs) exercises that update and a resize. [The room check](../checks/pavilion-mirrors.mjs) also compares a turn with a freshly projected view.
 
 ## The chip cart
 
@@ -414,7 +433,7 @@ Climb beside the carpet and look down the length of the gallery. The boards catc
 
 The [mirror pass](../web/lantern/silver.js) sorts 483,843 Gaussians from the two halves of the stair by height, keeping the original ellipsoids and all 24 RGB coefficients per point. The crest and five lower levels share one texture. Ten risers write depth before the splats. Each view skips levels behind the camera, outside the viewing angle or completely hidden behind higher treads. The moving Belle still has a separate reflection in the river. Returning through the table rooms reuses her 1,167,130-byte archive even after the GPU releases her model.
 
-The [landing check](../checks/pavilion-mirrors.mjs) samples sight lines at 960 camera poses and checks both sides of the crest in a browser. In a separate comparison against projecting every level, 90 views at 640 × 400 matched in all 92,160,000 RGBA samples. On the Quadro P4000, the median time for the 3,840 × 2,400 floor pass at map north 3,536 fell from 10.0 to 4.8 ms. At 3,446 it fell from 12.2 to 9.2 ms. Each draw moved the eye and read back a pixel.
+The [landing check](../checks/pavilion-mirrors.mjs) samples sight lines at 960 camera poses and checks both sides of the crest in a browser. In a separate comparison against projecting every level, 90 views at 640 × 400 matched in all 92,160,000 RGBA samples. With the regular 1,536 × 1,216 projection on the Quadro P4000, the median time for the 3,840 × 2,400 floor pass at map north 3,536 fell from 10.0 to 4.8 ms. At 3,446 it fell from 12.2 to 9.2 ms. Each draw moved the eye and read back a pixel.
 
 ## Light on the quays
 
@@ -422,13 +441,13 @@ The [landing check](../checks/pavilion-mirrors.mjs) samples sight lines at 960 c
 | --- | --- |
 | [![Warm brass lamps reflected on the loading deck](proof/bonded-freight.webp)](proof/bonded-freight.webp) | [![The blue lift and its iron surround](proof/dead-letter-quay.webp)](proof/dead-letter-quay.webp) |
 
-Walk toward the lift to see light move under the hoist. Bonded Freight contributes 341,873 Gaussians and Dead Letter Quay adds 316,249. The floor pass uses all 24 RGB coefficients per splat and the native wall coordinates. The walls write depth first, so a lamp in the next aisle cannot shine through a crate. A 1,920 × 1,152 texture holds the main floor, two raised lift planes and three narrow iron steps. Only the elevations in the current floor mask need a projection.
+Walk toward the lift to see light move under the hoist. Bonded Freight contributes 341,873 Gaussians and Dead Letter Quay adds 316,249. The floor pass uses all 24 RGB coefficients per splat and the native wall coordinates. The walls write depth first, so a lamp in the next aisle cannot shine through a crate. A 1,920 × 1,152 texture ([3,840 × 2,304 at 4K](#reflections-at-4k)) holds the main floor, two raised lift planes and three narrow iron steps. Only the elevations in the current floor mask need a projection.
 
 A filtered Gaussian fades below half an 8-bit opacity step at `sqrt(2 log(510 × peak))` standard deviations. The vertex shader trims the quad there with a rounding allowance. Across seven 3,840 × 2,400 views of the tables, rings and quays, no color channel changed by more than one 8-bit step against the fixed quads.
 
-On the Quadro P4000, the moving Boiler Ring floor pass at 3,840 × 2,400 took a median 9.2 ms, down from 11.7 ms with fixed quads. The same floor with the mirror disabled took 1.3 ms. Each median covers 36 draws with a one-pixel readback. These timings cover the floor alone.
+With the regular 1,152 × 1,152 projection on the Quadro P4000, the moving Boiler Ring floor pass at 3,840 × 2,400 took a median 9.2 ms, down from 11.7 ms with fixed quads. The same floor with the mirror disabled took 1.3 ms. Each median covers 36 draws with a one-pixel readback. These timings cover the floor alone.
 
-The [projection check](../checks/pavilion-mirrors.mjs) follows a single red Gaussian over all six heights and then behind a wall. During development two live [quay visits](../checks/quays.mjs) timed out before entering the instance, one at Odette’s conversation in WebGL2 and one at the boarding screen in WebGPU. Both passed on isolated reruns and again with the tighter splat bounds.
+The [projection check](../checks/pavilion-mirrors.mjs) follows a single red Gaussian over all six heights and then behind a wall. During development two live [quay visits](../checks/quays.mjs) timed out before entering the instance, one at Odette’s conversation in WebGL2 and one at the boarding screen in WebGPU. Both passed on isolated reruns and again with the tighter splat bounds. In the 4K comparison a WebGPU visit also timed out on the way to Odette. The next WebGL2 and WebGPU runs reached both hosts, completed the lift delivery, played the hunt and restored the equipped card after reconnecting.
 
 ## The Build-engine Hellboat
 
