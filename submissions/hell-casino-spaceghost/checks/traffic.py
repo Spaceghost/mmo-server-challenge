@@ -426,7 +426,7 @@ def check_receive():
     print("Verified early receive, the 5,500-player hold and four repeats.")
 
 
-def check_routes(name, players, schedule):
+def current_trials(name):
     data = json.loads((scaling / name).read_text())
     prior = json.loads((scaling / "receive.json").read_text())
     for key in ("map_sha256", "referee_sha256", "sender_threads", "receiver_threads",
@@ -434,8 +434,58 @@ def check_routes(name, players, schedule):
         assert data[key] == prior[key]
     assert data["server"] == "7e4e028210e9c4f32b4934ab3102ad9a7d982284"
     assert data["server_sha256"] == "60856e5996601f77372cc943a7897c200fc6652605850eb7867207a80a77a104"
+    return data["trials"]
+
+
+def check_live_ramp():
+    trials = current_trials("live-ramp.json")
+    ramp, *holds = trials
+    assert ramp["report"]["mode"] == "ramp"
+    assert [s["players"] for s in ramp["report"]["steps"]] == [
+        1000, 2000, 3000, 4000, 5000, 6000, 7000, 6500]
+    assert [t["report"]["score"] for t in trials] == [6500, 0, 0, 4500]
+    for trial in trials:
+        assert (trial["workers"], trial["bot_threads"], trial["advance_us"]) == (4, 6, 10500)
+        assert trial["rx_budget_hits"] == trial["tx_unsent"] == 0
+        assert trial["hotspot_seed"] == 42
+        report = trial["report"]
+        assert report["valid"] and not report["void"] and report["odds_pass"]
+        best = 0
+        for step in report["steps"]:
+            if check_step(step) == "pass":
+                best = max(best, step["players"])
+            c = step["counters"]
+            assert step["missed"] == c["move_ack_fail"] == c["use_noreply"] == 0
+            assert c["over_fail"] == c["pos_fail"] == c["terrain_fail"] == c["layer_fail"] == 0
+            assert c["hotspot_fail"] == c["hotspot_missing"] == c["ledger_fail"] == 0
+            assert 2*c["chase_near"] >= c["chase_n"] > 0
+        assert report["score"] == best
+
+    measured = []
+    for trial in holds:
+        assert trial["report"]["mode"] == "hold" and trial["sample_seconds"] == 300
+        step, = trial["report"]["steps"]
+        c = step["counters"]
+        row = [step["players"], step["tick_p95"], step["tick_p99"], c["vis_near"] + c["vis_far"]]
+        for role, count in [("game", 4), ("bot", 6)]:
+            threads = trial["threads"][role]
+            assert len(threads) == count
+            assert all(298e9 < t["ns"] <= 300e9 for t in threads)
+            assert all(t["majflt"] == 0 for t in threads)
+            cores = sum(t["run_ns"] / t["ns"] for t in threads)
+            wait = sum(t["runnable_ns"] / t["ns"] for t in threads) / count
+            row.extend([round(cores, 3), round(100*wait, 1)])
+        measured.append(row)
+    assert measured == [
+        [6500, 556, 1003, 34558719, .704, 41.5, .909, 62.6],
+        [5500, 96, 851, 28487707, .581, 33.1, .719, 51.6],
+        [4500, 20, 31, 22750250, .464, 23.7, .549, 38.9]]
+    print("Verified the 6,500-player ramp, three confirmations and ten threads per hold.")
+
+
+def check_routes(name, players, schedule):
     results = []
-    for config, trial in zip(schedule, data["trials"], strict=True):
+    for config, trial in zip(schedule, current_trials(name), strict=True):
         assert (trial["seconds"], trial["warmup"], trial["hotspot_seed"],
                 trial["workers"], trial["bot_threads"]) == config
         assert trial["advance_us"] == 10500
@@ -519,6 +569,7 @@ if __name__ == "__main__":
     check_confirmation()
     check_receive()
     check_5600()
+    check_live_ramp()
     check_cpu()
     if len(sys.argv) > 1:
         check_census(sys.argv[1])

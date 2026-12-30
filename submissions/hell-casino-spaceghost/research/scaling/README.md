@@ -456,6 +456,30 @@ Across the eight holds the referee recorded 231,624,293 visibility checks, 268,6
 
 To repeat a row, use the [two commands above](#five-minutes-with-5000-live-clients). Match `HOTSPOT_SEED` and `--seed` to the first column. Set `FANOUT_WORKERS` and `--threads` to the second column. On the server set `FANOUT_ADVANCE_US=10500 FANOUT_RECEIVERS=0 FANOUT_SENDERS=0 FANOUT_GATHER=1 TICK_END_SKIP=0`. On the referee use `--count 5600 --secs 300 --warmup ramp` and leave `--bot-seed 713921` in place. [All eighteen reports and file digests](holds-5600.json) · [Archive checks](../../checks/traffic.py)
 
+#### How 6,500 on a ramp became 4,500 in confirmation
+
+On a separate run of [7e4e028](https://github.com/Spaceghost/mmo-server-challenge/commit/7e4e028210e9c4f32b4934ab3102ad9a7d982284), the stock referee passed 1,000 through 6,000 in steps of 1,000. At 7,000 it measured 398 / 516 ms jitter. Its final ramp step at **6,500 passed at 34 / 46 ms**. That population failed when we restarted both processes for five minutes of scoring.
+
+| Fresh hold | Jitter p95 / p99 ms | Input p95 / p99 ms | Latest start ms | Visibility checks passed | Verdict |
+| ---: | ---: | ---: | ---: | ---: | --- |
+| 6,500 | 556 / 1,003 | 92 / 123 | 1,130.18 | 34,558,719 | Fail |
+| 5,500 | 96 / 851 | 76 / 99 | 1,441.13 | 28,487,707 | Fail |
+| 4,500 | 20 / 31 | 65 / 76 | 25.01 | 22,750,250 | Pass |
+
+The server delivered every tick. The referee recorded zero drops, one late USE at 6,500 and no failed visibility checks. “Latest start” includes admission. At 5,500, a lower p95 coincided with a longer single delay than at 6,500.
+
+The processes shared CPUs 0–3 with other applications. The table below measures how much time each set of threads spent running and waiting for a CPU. A thread waiting for its next tick or for network input is asleep and contributes to neither column.
+
+| Players | Server cores | Server wait | Referee cores | Referee wait |
+| ---: | ---: | ---: | ---: | ---: |
+| 6,500 | 0.704 | 41.5% | 0.909 | 62.6% |
+| 5,500 | 0.581 | 33.1% | 0.719 | 51.6% |
+| 4,500 | 0.464 | 23.7% | 0.549 | 38.9% |
+
+I sampled Linux `/proc/PID/task/TID/schedstat` once a second. The [archive](live-ramp.json) stores differences for each worker over the last 299 seconds of each hold. Cores sum the run time divided by elapsed time for each thread. Wait is the mean percentage of elapsed time that a thread was runnable but waiting. The four server and six referee threads all had zero major page faults in those windows. These figures show contention on the shared desktop. They cannot attribute individual delays to a particular thread.
+
+Repeat the [local commands](#five-minutes-with-5000-live-clients) with seed 42, bot seed 713921, `FANOUT_WORKERS=4 FANOUT_GATHER=1 FANOUT_RECEIVERS=0 FANOUT_SENDERS=0 FANOUT_ADVANCE_US=10500 TICK_END_SKIP=0` and `--threads 6`. Use `--mode ramp` without a count or duration. Restart for each row with `--mode hold --count N --secs 300 --warmup ramp`. The [archive check](../../checks/traffic.py) recomputes the verdicts and thread statistics.
+
 #### Two runs per build at 5,000
 
 We restarted the server and the stock referee four times, alternating which build ran first in each pair. Every hold used instant admission, seed 42, bot seed 713921 and 300 measured seconds. Both programs shared CPUs 0–3. Each server used its own terrain and three workers, with inline receive and send. The referee used three threads.
