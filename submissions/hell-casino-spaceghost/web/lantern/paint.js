@@ -117,9 +117,9 @@ export async function landing(canvas, gpu, lost, {
   async function roomLight(hall, bytes) {
     const ticket = reflecting = { key:hall.key };
     try {
-      const { hallCloud } = await import("./mirror-cloud.js");
+      const { hallCloud, stairCloud } = await import("./mirror-cloud.js");
       if (reflecting !== ticket) return;
-      const vertices = await hallCloud(bytes);
+      const vertices = hall.id === -1 ? await stairCloud(...bytes) : await hallCloud(bytes[0]);
       if (reflecting !== ticket) return;
       const pose = new Float32Array([0,0,0,1,0,0,0,1]);
       reflect({ kind:hall.key, room:hall.id, vertices, pose });
@@ -132,7 +132,7 @@ export async function landing(canvas, gpu, lost, {
   let painter;
   // The table model and the full-size ship share the same GPU buffers.
   // Only a single scene is active. Retain the ship until its last use.
-  let packet, cart, cartReady = false, cartFailed = false;
+  let packet, belle, cart, cartReady = false, cartFailed = false;
   function release(clouds) {
     for (const mesh of clouds) {
       if (mesh === packet) {
@@ -148,7 +148,7 @@ export async function landing(canvas, gpu, lost, {
     deck?.dispose();
     revue?.dispose();
     cart?.dispose();
-    cart = null;
+    cart = belle = null;
     for (const mesh of new Set([...sets.values()].flat())) mesh.dispose();
     sets.clear();
     painter?.dispose();
@@ -368,17 +368,26 @@ export async function landing(canvas, gpu, lost, {
       if (!clouds) {
         const files = place === "lantern" ? ["gilt-stair", "moon-deck", "belle"] :
           model ? [place, "belle"] : [place];
-        // Fetch each room only once. SplatMesh may transfer its input.
-        // Keep the same URLs for devices using the low-cost renderer.
-        const source = hall && !software
-          ? await get(place + ".spz", signal) : null;
-        clouds = files.map(name => name === "belle" ? (packet ??= makeMesh(name))
-          : makeMesh(name, source ? new Uint8Array(source.slice(0)) : undefined));
-        if (source) sources.set(clouds[0], source);
+        // Decode from a copy because SplatMesh can transfer its input.
+        // Keep the Belle's small compressed archive across room evictions,
+        // releasing the decoded ship with the last room that uses it.
+        const source = await Promise.all(files.map(name => {
+          if (name === "belle") return belle ?? get("belle.spz",signal);
+          return !software && (hall || place === "lantern") ? get(name + ".spz",signal) : null;
+        }));
+        clouds = files.map((name,i) => {
+          if (name === "belle" && packet) return packet;
+          const bytes = source[i];
+          const mesh = makeMesh(name, bytes ? new Uint8Array(bytes.slice(0)) : undefined);
+          if (name === "belle") packet = mesh;
+          return mesh;
+        });
         try {
           await Promise.all(clouds.map((mesh) => mesh.initialized));
           if (clouds.some(mesh => !mesh.numSplats || mesh.splats.getNumSh() !== 4))
             throw Error("Incomplete lighting for " + place);
+          if (files.at(-1) === "belle") belle = source.pop();
+          if (source[0]) sources.set(clouds[0],source);
         } catch (error) {
           release(clouds);
           throw error;
@@ -414,7 +423,7 @@ export async function landing(canvas, gpu, lost, {
       leaveRoom();
       const bytes = sources.get(clouds[0]);
       if (bytes) {
-        const ready = roomLight(hall, bytes);
+        const ready = roomLight(hall ?? {key:place,id:-1}, bytes);
         if (capture) await ready;
       }
       // Keep the three most recently visited places. Only the current set is drawn.

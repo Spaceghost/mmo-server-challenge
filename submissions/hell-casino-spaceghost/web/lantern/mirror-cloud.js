@@ -101,30 +101,48 @@ function copySplat(data, at, raw, count, sh, i, j, scale) {
 // instruments sixteen. Bring both to 1/1024 of a map unit so the
 // mirror can project either without changing its precision.
 export async function hallCloud(bytes) {
-  const {raw,count} = await unpack(bytes,12,500000);
-  // A reflected ray rises monotonically. Sort by height once and
-  // keep all 24 SH triples for every visible angle. The floor's own
-  // grouting, contact shadows and metal inlay stay in the direct view.
-  const bins = new Uint32Array(32768);
-  const order = new Uint16Array(count);
+  return packRoom([await unpack(bytes,12,500000)],false);
+}
+
+export async function stairCloud(gilt, moon) {
+  const halves = await Promise.all([gilt,moon].map(b => unpack(b,12,500000)));
+  return packRoom(halves,true);
+}
+
+function packRoom(parts,stairs) {
+  // A reflected ray rises monotonically. One height sort across the
+  // seam keeps the two halves in the right order from either landing.
+  // SPZ coordinates in these archives are in 1/64 of a map unit.
+  const zero = stairs ? 40*64 : 0;
+  const bins = new Uint32Array(32768+zero);
   let n = 0;
-  for (let i=0; i<count; ++i) {
-    const y = raw.getInt32(18+9*i,true)>>8;
-    // The floor inlays reach .37 units. Contact splats sit under
-    // the feet of the tables at .71 and .79 units.
-    if (y <= 51) continue;
-    const bin = Math.min(bins.length-1,y);
-    order[i] = bin;
-    ++bins[bin];
-    ++n;
+  for (const part of parts) {
+    const {raw,count} = part;
+    const order = part.order = new Uint16Array(count);
+    for (let i=0; i<count; ++i) {
+      const y = raw.getInt32(18+9*i,true)>>8;
+      // Exclude the boards, their inlays and contact shadows. The
+      // landing descends eight units per tread on both sides.
+      let floor = 0;
+      if (stairs) {
+        const d = Math.abs(raw.getInt32(21+9*i,true)>>8);
+        floor = -8*64*Math.max(0,Math.min(5,Math.ceil((d-128*64)/(32*64))));
+      }
+      if (y <= floor+51) continue;
+      const bin = Math.min(bins.length-1,y+zero);
+      order[i] = bin;
+      ++bins[bin];
+      ++n;
+    }
   }
   descending(bins);
   const data = new Int32Array(n*24);
-  const sh = new Int32Array(raw.buffer,16+20*count);
-  for (let i=0; i<count; ++i) {
-    const bin = order[i];
-    if (!bin) continue;
-    copySplat(data,bins[bin]++ * 24,raw,count,sh,i,0,16);
+  for (const {raw,count,order} of parts) {
+    const sh = new Int32Array(raw.buffer,16+20*count);
+    for (let i=0; i<count; ++i) {
+      const bin = order[i];
+      if (bin) copySplat(data,bins[bin]++*24,raw,count,sh,i,0,16);
+    }
   }
   if (!data.length) throw Error("Empty pavilion");
   return data;

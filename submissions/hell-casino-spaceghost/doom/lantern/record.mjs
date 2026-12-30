@@ -323,7 +323,7 @@ try {
           // simulation still and draw both layers in the same event turn.
           for (let i=0; ; ++i) {
             view.draw(...pose);
-            if (venue) surfaceView.camera.image = standFrame(canvas,key);
+            if (venue || aboard) surfaceView.camera.image = standFrame(canvas,key);
             else if (scenery && subject !== "boat") surfaceView.camera.image = standFrame(canvas,subject);
             if (layered) surfaces.draw(canvas,spans,yaw,width,surfaceView);
             if (ready(view.stats()) && (!layered || surfaces.ready()) && glassDrawn()) break;

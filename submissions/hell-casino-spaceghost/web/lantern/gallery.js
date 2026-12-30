@@ -123,7 +123,10 @@ void galleryFinish() {
   float occlusion = .72+.28*smoothstep(0.,20.,223.-abs(p.x));
   if (face == 3) occlusion = 1.;
   finish *= mix(vec3(1.),value,.90);
-  if (face==0) finish = coat(finish,p.xy,dx.xy,dy.xy,layer);
+  if (face==0) {
+    finish = coat(finish,p.xy,dx.xy,dy.xy,layer);
+    if (layer==0) finish = lacquer(finish,p,dx.xy,dy.xy,layer);
+  }
   color = vec4(occlusion*finish,1.);
 }
 `;

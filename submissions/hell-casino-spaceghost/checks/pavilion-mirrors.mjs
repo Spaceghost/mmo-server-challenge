@@ -1,29 +1,75 @@
 // Verify the actual SPZ samples independently of the direct-view renderer.
-// A bridge URL adds the GPU checks for the three table rooms, both rings and the two quays.
+// A bridge URL adds the GPU checks for the three table rooms, both rings, the quays and the stairs.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { gunzipSync, gzipSync } from "node:zlib";
-import { hallCloud } from "../web/lantern/mirror-cloud.js";
+import { hallCloud, stairCloud } from "../web/lantern/mirror-cloud.js";
+import { visibleTreads } from "../web/lantern/silver.js";
 import { graphicsArgs } from "./graphics.mjs";
+
+// Sample the full gallery, including diagonal views over the inside
+// edges of risers. A candidate pass may paint extra boards, but every
+// horizontal hit on the wood must have its height in the draw list.
+function checkTreads() {
+  let hits = 0, skipped = 0;
+  for (const side of [-1,1]) for (const d of [3,114,128,137,180,217,235,271,356,472]) {
+    const y = side*d;
+    const h = 41-8*[128,160,192,224,256].filter(edge => d>edge).length;
+    for (const x of [-180,0,114]) for (let turn=0; turn<16; ++turn) {
+      const yaw = Math.PI*turn/8;
+      const s = Math.sin(yaw), c = Math.cos(yaw);
+      const mask = visibleTreads(x,y,h,yaw);
+      if (mask!==63) ++skipped;
+      for (let row=0; row<30; ++row) for (let col=0; col<96; ++col) {
+        const lateral = (col+.5)/48-1;
+        const north = c-s*lateral;
+        for (let k=0; k<=5; ++k) {
+          const t = (h+8*k)*48/(29.5-row);
+          const v = Math.abs(y+north*t);
+          if (v>(k===5 ? 576 : 128+32*k)) continue;
+          const u = Math.abs(x+(s+c*lateral)*t);
+          if (u>=65 && u<=223 && (!k || v>=96+32*k)) {
+            hits |= 1<<k;
+            if (!(mask & (1<<k))) throw Error("Culled visible tread "+[k,x,y,h,yaw]);
+          }
+          break;
+        }
+      }
+    }
+  }
+  assert.equal(hits,63);
+  assert.ok(skipped>0);
+}
+checkTreads();
 
 const rooms = ["crown-keep","signal-yard","winter-garden","boiler-ring","moonwake-ring",
   "bonded-freight","dead-letter-quay"];
 const visible = {};
-async function compare(key) {
-  const file = new URL("../web/lantern/"+key+".spz", import.meta.url);
-  const source = await readFile(file);
-  const vertices = await hallCloud(source);
+async function compare(...keys) {
+  const archives = await Promise.all(keys.map(key =>
+    readFile(new URL("../web/lantern/"+key+".spz",import.meta.url))));
+  const stairs = keys.length === 2;
+  const vertices = await (stairs ? stairCloud(...archives) : hallCloud(archives[0]));
   const bytes = Buffer.from(vertices.buffer);
-  const raw = gunzipSync(source);
-  const count = raw.readUInt32LE(8);
-  const coord = (i,d) => raw.readIntLE(16+i*9+d*3,3);
+  const sources = archives.map(source => gunzipSync(source));
   const rows = [];
-  for (let i=0; i<count; ++i) if (coord(i,1)>51) rows.push(i);
-  rows.sort((a,b) => coord(b,1)-coord(a,1));
+  for (const raw of sources) {
+    const count = raw.readUInt32LE(8);
+    for (let i=0; i<count; ++i) {
+      const h = raw.readIntLE(19+i*9,3);
+      let height = 0;
+      if (stairs) {
+        const d = Math.abs(raw.readIntLE(22+i*9,3))/64;
+        for (const edge of [128,160,192,224,256]) if (d>edge) height -= 8;
+      }
+      if (h>64*height+51) rows.push({raw,count,i,h});
+    }
+  }
+  rows.sort((a,b) => b.h-a.h);
   assert.equal(bytes.length,96*rows.length);
   for (let j=0; j<rows.length; ++j) {
-    const i = rows[j], k = 24*j;
-    for (let d=0;d<3;++d) assert.equal(vertices[k+d],coord(i,d)*16);
+    const {raw,count,i} = rows[j], k = 24*j;
+    for (let d=0;d<3;++d) assert.equal(vertices[k+d],raw.readIntLE(16+i*9+d*3,3)*16);
     assert.equal(vertices[k+3],raw.readInt32LE(16+16*count+4*i));
     assert.equal(vertices[k+4]&0xffffff,raw.readUIntLE(16+13*count+3*i,3));
     assert.equal(vertices[k+4]>>>24,raw[16+9*count+i]);
@@ -34,6 +80,7 @@ async function compare(key) {
   return rows.length;
 }
 for (const key of rooms) visible[key] = await compare(key);
+visible.lantern = await compare("gilt-stair","moon-deck");
 console.log("Reflected Gaussians",visible);
 
 const one = Buffer.alloc(16+92);
@@ -67,7 +114,7 @@ if (base) {
     await page.route(url.href,r => r.fulfill({ contentType:"text/html",body:"<!doctype html><body>" }));
     await page.goto(url.href);
     const coverage = await page.evaluate(async ({rooms,visible,backend}) => {
-      const [{landing},{standFrame},{waterline,pavilionCamera}] = await Promise.all([
+      const [{landing},{standFrame},{waterline,pavilionCamera,stairCamera}] = await Promise.all([
         import("/lantern/paint.js"), import("/lantern/stand-frame.js"), import("/lantern/waterline.js"),
       ]);
       const anchor = document.createElement("canvas");
@@ -94,9 +141,9 @@ if (base) {
         return { h, mask:take(d._casino_floor(),640*400), facets:take(d._casino_facets(),1024),
           finishes:d._casino_finishes() };
       }
-      async function read(camera,stage) {
+      async function read(camera,stage,yaw=0) {
         for (let i=0; i<250; ++i) {
-          floor.draw(anchor,stage?.mask,0,640,{camera,sky:false,...stage});
+          floor.draw(anchor,stage?.mask,yaw,640,{camera,sky:false,...stage});
           if (!floor.ready()) { await pause(); continue; }
           const gl = anchor.previousElementSibling.getContext("webgl2");
           const data = new Uint8Array(640*400*4);
@@ -104,7 +151,7 @@ if (base) {
           if (gl.getError() || gl.isContextLost()) throw Error("Surface read failed");
           return data;
         }
-        throw Error("Surface didn't load for "+camera.hall.key);
+        throw Error("Surface didn't load for "+(camera.hall?.key || "lantern"));
       }
       // Project a single Gaussian onto a mask containing one floor.
       // The map's north wall at y=768 must completely obscure a sample
@@ -188,14 +235,55 @@ if (base) {
           }
           coverage[key] = a.changed;
         }
+        // One continuous walk over both SPZ halves. Check every tread
+        // on both sides of the seam. The centre runner stays matte.
+        await view.select("lantern",[0,3424,41,0,1280,800,1]);
+        const frame = standFrame(anchor,"lantern");
+        if (anchor.width > 960) {
+          if (frame?.vertices.length !== visible.lantern*24) throw Error("Missing stair cloud");
+          for (const side of [-1,1]) {
+            const levels = [0,0,0,0,0,0];
+            for (const distance of [367,304,265,208,118,30]) {
+              let step = 0;
+              for (const edge of [128,160,192,224,256]) if (distance>edge) step++;
+              const yaw = side>0 ? Math.PI : 0;
+              const eye = stairCamera(19,side*(distance-3744),81-step*8);
+              if (eye.y !== distance*side) throw Error("Discontinuous landing");
+              const a = await read(eye,null,yaw);
+              const b = await read({...eye,image:frame},null,yaw);
+              for (let row=0; row<400; ++row) for (let col=0; col<640; ++col) {
+                const i = 4*(row*640+col);
+                if (a[i+3] !== b[i+3]) throw Error("Landing alpha changed");
+                if (a[i]===b[i] && a[i+1]===b[i+1] && a[i+2]===b[i+2]) continue;
+                if (row>=200) throw Error("Reflection above landing floor");
+                // Intersect the camera ray with each horizontal plane,
+                // then test its bounds independently of the shaders.
+                let k = 0;
+                for (; k<=5; ++k) {
+                  const t = (eye.h-40+8*k)*320/(199.5-row);
+                  const y = Math.abs(distance-t);
+                  const x = eye.x-side*t*(col-319.5)/320;
+                  if (t<=0 || y>(k===5 ? 576 : 128+32*k)+.01) continue;
+                  if (Math.abs(x)<64.99 || Math.abs(x)>223.01 || (k>0 && y<95.99+32*k))
+                    throw Error("Reflection outside the wood "+[side,distance,k,x,y]);
+                  ++levels[k];
+                  break;
+                }
+                if (k>5) throw Error("No tread at reflected pixel");
+              }
+            }
+            if (levels.some(n=>n<100)) throw Error("Missing tread "+levels);
+            coverage[side===1 ? "moon-deck" : "gilt-stair"] = levels;
+          }
+        } else if (frame) throw Error("Software device allocated a stair cloud");
       } finally {
         view.dispose();
       }
-      if (standFrame(anchor,rooms[4]) || errors.length) throw Error("Failed to release mirror");
+      if (standFrame(anchor,"lantern") || errors.length) throw Error("Failed to release mirror");
       return coverage;
     },{rooms,visible,backend});
     assert.deepEqual(errors,[]);
-    for (const key of rooms) assert.equal(fetched.filter(f=>f===key+".spz").length,1,key);
+    for (const key of [...rooms,"gilt-stair","moon-deck","belle"]) assert.equal(fetched.filter(f=>f===key+".spz").length,1,key);
     console.log("Floor-only RGB changes",backend,coverage);
   } finally {
     await browser.close();

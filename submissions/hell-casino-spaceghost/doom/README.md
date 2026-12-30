@@ -372,6 +372,18 @@ The built-in image generator painted a three-strip scenic atlas from this brief.
 
 </details>
 
+## Under the clock
+
+| [On the last step](proof/under-the-clock.webp) | [Along the moon deck](proof/moonlit-arcade.webp) |
+| --- | --- |
+| [![Blue lanterns reflected in the warm boards under the clock](proof/under-the-clock.webp)](proof/under-the-clock.webp) | [![The rail, the cold lamps and the Belle on the river](proof/moonlit-arcade.webp)](proof/moonlit-arcade.webp) |
+
+Climb beside the carpet and look down the length of the gallery. The boards catch the lanterns on both sides of the clock. The runner and the vertical risers stay matte. The two 3,840 × 2,400 views above use the same camera and splats as the [tour](lantern/record.mjs).
+
+The [mirror pass](../web/lantern/silver.js) sorts 483,843 Gaussians from the two halves of the stair by height, keeping the original ellipsoids and all 24 RGB coefficients per point. The crest and five lower levels share one texture. Ten risers write depth before the splats. Each view skips levels behind the camera, outside the viewing angle or completely hidden behind higher treads. The moving Belle still has a separate reflection in the river. Returning through the table rooms reuses her 1,167,130-byte archive even after the GPU releases her model.
+
+The [landing check](../checks/pavilion-mirrors.mjs) samples sight lines at 960 camera poses and checks both sides of the crest in a browser. In a separate comparison against projecting every level, 90 views at 640 × 400 matched in all 92,160,000 RGBA samples. On the Quadro P4000, the median time for the 3,840 × 2,400 floor pass at map north 3,536 fell from 10.0 to 4.8 ms. At 3,446 it fell from 12.2 to 9.2 ms. Each draw moved the eye and read back a pixel.
+
 ## Light on the quays
 
 | [Bonded Freight at 3,840 × 2,400](proof/bonded-freight.webp) | [Dead Letter Quay at 3,840 × 2,400](proof/dead-letter-quay.webp) |

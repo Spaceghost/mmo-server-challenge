@@ -991,7 +991,7 @@ export function createWorld(canvas, interact, revue, arena, [doom, iwad]) {
     const stands = withProps && litDeck && !glass ? Number(deckGlass.canvas.dataset.stands) : 0;
     if (stands & stand.boat) surfaceCamera.crossing = true;
     const instruments = scenery.instruments(stands);
-    if (tableGlass) surfaceCamera.image = standFrame(lantern.canvas,glassKey);
+    if (onLanding || tableGlass) surfaceCamera.image = standFrame(lantern.canvas,glassKey);
     else if (instruments?.length) surfaceCamera.image = standFrame(deckGlass.canvas,instruments[0].kind);
     const shore = river?.draw(deckGlass?.canvas ?? lantern?.canvas, mask && new Uint8Array(memory, mask, 640*400),
       yaw, viewWidth * pixelRatio, {
