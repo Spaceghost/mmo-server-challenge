@@ -1,4 +1,4 @@
-// node checks/photograph.mjs http://localhost:8000/ webgpu 4096
+// node checks/photograph.mjs http://localhost:8000/ webgpu 4096 [gpu]
 // Compare one, four and sixteen samples per pixel against a native
 // render at four times the width and height. The test injects a crop
 // control so a 4K field of view never needs a 16K hardware buffer.
@@ -6,8 +6,9 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { graphicsArgs } from "./graphics.mjs";
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || "playwright-core");
-const [base, backend = "webgpu", size = "4096"] = process.argv.slice(2);
+const [base, backend = "webgpu", size = "4096", resolve = "cpu"] = process.argv.slice(2);
 const width = +size;
+assert(["cpu","gpu"].includes(resolve));
 assert([640,1024,2048,4096].includes(width));
 assert(["webgl2","webgpu"].includes(backend));
 const source = await readFile(new URL("../web/lantern/paint.js",import.meta.url),"utf8");
@@ -31,7 +32,7 @@ try {
   }));
   page.on("console", m => { if (m.text().startsWith("test ")) console.log(m.text()); });
   await page.goto(url);
-  const result = await page.evaluate(async ({width,backend}) => {
+  const result = await page.evaluate(async ({width,backend,resolve}) => {
     const { landing } = await import("/lantern/control.js");
     const { photograph } = await import("/lantern/photograph.js");
     // One pixel sees black, white and two transparent samples. It must
@@ -96,8 +97,16 @@ try {
       if (!view.draw(...key,w*scale,h*scale,1,0,undefined,0) || lost || canvas.width!==w*scale)
         throw Error("Incomplete hardware draw at " + w*scale);
       ctx.clearRect(0,0,w*scale,h*scale);
-      const getPlate = grid > 1 && (glass[grid] ??= photograph(canvas, view, grid));
-      ctx.drawImage(getPlate ? getPlate() : canvas,0,0);
+      let source = canvas;
+      if (grid > 1) {
+        if (resolve === "gpu") {
+          if (!view.samples(grid)) throw Error("GPU accumulation unavailable");
+        } else {
+          const getPlate = glass[grid] ??= photograph(canvas, view, grid);
+          source = getPlate();
+        }
+      }
+      ctx.drawImage(source,0,0);
       const data = ctx.getImageData(0,0,w*scale,h*scale).data;
       const pixels = new Float32Array(w*h*4);
       let alpha = 0;
@@ -174,13 +183,13 @@ try {
       }
     } finally { view.dispose(); }
     return {width,backend,samples};
-  },{width,backend});
+  },{width,backend,resolve});
   const totals = result.samples[0].row.map(({grid},i) => {
     const sum = field => result.samples.reduce((n,s)=>n+s.row[i][field],0);
     const area = sum("area");
     return [grid,sum("error")/area,2*sum("flicker")/area,sum("outliers")];
   });
-  console.log("TOTAL",backend,width,JSON.stringify(totals));
+  console.log("TOTAL",backend,width,JSON.stringify(totals),resolve);
   // Leave headroom for backend differences in blending and rounding.
   const [plain,,plate] = totals;
   assert(plain[1]>0 && plain[2]>0);

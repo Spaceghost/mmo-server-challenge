@@ -11,7 +11,9 @@ const pipe = output === "-";
 const log = pipe ? console.error : console.log;
 const revue = process.env.REVUE === "1";
 const gallery = process.env.GALLERY === "1";
-const samples = Number(process.env.SPLAT_GRID || (gallery ? 4 : 1));
+const samples = Number(process.env.SPLAT_GRID || 4);
+const resolve = process.env.SPLAT_RESOLVE || (gallery ? "cpu" : "auto");
+if (!["cpu", "auto", "gpu"].includes(resolve)) throw Error("SPLAT_RESOLVE must be auto, cpu or gpu.");
 if (![1, 2, 3, 4].includes(samples)) throw Error("SPLAT_GRID must be an integer from 1 to 4.");
 const frames = gallery ? 60 : Number(process.env.FPS || 30);
 const width = Number(process.env.WIDTH || 3840);
@@ -77,12 +79,14 @@ const duels = revue ? [] : [0, 1].map(site => [...execFileSync(driver, [String(s
 const browser = await chromium.launch({
   executablePath: process.env.CHROME_BIN,
   headless: true,
+  timeout: 120000,
   args: process.env.CASINO_VULKAN === "1"
     ? (await import("../../checks/graphics.mjs")).graphicsArgs("webgpu")
     : ["--no-proxy-server", "--enable-unsafe-webgpu", "--disable-gpu-watchdog"],
 });
 try {
   const p = await browser.newPage({ viewport: { width, height } });
+  p.setDefaultNavigationTimeout(120000);
   p.on("console", (m) => {
     if (["warning", "error"].includes(m.type())) log(m.text().slice(0, 156));
   });
@@ -96,7 +100,7 @@ try {
   await p.goto(new URL("screening", base).href);
   log(
     await p.evaluate(
-      async ({ width, height, duels, revue, samples }) => {
+      async ({ width, height, duels, revue, samples, resolve }) => {
         const [
           { default: createDoom },
           { resources },
@@ -149,6 +153,13 @@ try {
         const video = new OffscreenCanvas(width, height).getContext("2d");
         const photograph = samples > 1 && (await import("/lantern/photograph.js")).photograph;
         let plateGlass;
+        function exposeGlass() {
+          if (samples === 1) return canvas;
+          if (resolve !== "cpu" && view.samples(samples)) return canvas;
+          if (resolve === "gpu") throw Error("GPU accumulation unavailable");
+          plateGlass ??= photograph(canvas, view, samples);
+          return plateGlass();
+        }
         const meter = new OffscreenCanvas(32, 20).getContext("2d", { willReadFrequently: true });
         function glassDrawn() {
           meter.clearRect(0, 0, 32, 20);
@@ -228,6 +239,9 @@ try {
             throw Error("Lost sight of " + subject + " at " + [x,y,yaw].join(", "));
           pose.push(0, undefined, seconds, undefined, models);
         }
+        // A storage stall can outlast the first transfer and its retry.
+        // Hold the exact simulation pose instead of emitting a partial frame.
+        const maxPolls = 1800;
         function ready(state) {
           return state.complete && (!scenery || ((state.stands & stand[subject]) &&
             (subject === "boat" || standFrame(canvas,subject))));
@@ -273,7 +287,7 @@ try {
           await view.select(name, pose);
           let count = -1,
             stable = 0;
-          for (let i = 0; i < 240 && stable < 10; i++) {
+          for (let i = 0; i < maxPolls && stable < 10; i++) {
             view.draw(...pose);
             await new Promise((done) => setTimeout(done, 65));
             const state = view.stats();
@@ -331,7 +345,7 @@ try {
             else if (key === "promenade") surfaceView.camera.image = deckFrame(canvas,subject);
             if (layered) surfaces.draw(canvas,spans,yaw,width,surfaceView);
             if (ready(view.stats()) && (!layered || surfaces.ready()) && glassDrawn()) break;
-            if (i >= 240) {
+            if (i >= maxPolls) {
               throw Error("Missing scenery " + JSON.stringify({
                 key, t, view: view.stats(), surfaces: !layered || surfaces.ready(), glass: glassDrawn(),
               }));
@@ -352,8 +366,7 @@ try {
           video.imageSmoothingEnabled = false;
           if (layered) video.drawImage(canvas.previousElementSibling,0,0,width,height);
           // Keep the clock, floor, actor masks and engine poses fixed.
-          if (photograph && !plateGlass) plateGlass = photograph(canvas, view, samples);
-          video.drawImage(plateGlass ? plateGlass() : canvas, 0, 0, width, height);
+          video.drawImage(exposeGlass(), 0, 0, width, height);
           if (duel) {
             paint(duel, now, true, false, null, lights.get(key), width);
             video.drawImage(ink, 0, 0, width, height);
@@ -383,9 +396,9 @@ try {
             return result;
           });
         };
-        return [view.backend, build.sectors];
+        return [view.backend, build.sectors, samples * samples, resolve];
       },
-      { width, height, duels, revue, samples },
+      { width, height, duels, revue, samples, resolve },
     ),
   );
   if (!pipe) await mkdir(output, { recursive: true });

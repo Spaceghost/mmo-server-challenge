@@ -14,6 +14,12 @@ import { bandstand } from "./bandstand.js";
 import { receiveStand } from "./stand-frame.js";
 import { get } from "./spz-archive.js";
 import { clipDoor } from "./clip.js";
+import { webgpu } from "./integrate.js";
+import { webgl } from "./integrate-gl.js";
+
+// Opposite subpixel positions keep the centroid fixed at every update.
+// The first four are a rotated grid. All eight pairs cover the 4×4 grid.
+const strata = [1, 14, 7, 8, 4, 11, 2, 13, 0, 15, 6, 9, 3, 12, 5, 10];
 
 // The deck and all four parlor games share the same renderer settings.
 // Both live views can receive new poses faster than the device displays
@@ -129,7 +135,20 @@ export async function landing(canvas, gpu, lost, {
     }
   }
   let active, stairs, table, deck, releaseWalls, revue;
-  let painter;
+  let painter, surface, allocate, warming;
+  if ((!software || capture) && !renderer.backend?.isWebGPUBackend) {
+    allocate = () => webgl(canvas, renderer);
+  }
+  // WebGPU configures its canvas only on the first render. Start both
+  // pipelines then. A live frame never waits for either compiler.
+  function warmSurface() {
+    if (warming || !renderer.backend?.isWebGPUBackend || (software && !capture)) return;
+    warming = webgpu(canvas, renderer.backend.device).then(
+      make => { allocate = make; },
+      error => console.warn("Keeping the standard splat filter", error.message),
+    );
+  }
+  let collected = 0, stableAfter = 0;
   // The table model and the full-size ship share the same GPU buffers.
   // Only a single scene is active. Retain the ship until its last use.
   let cartRequest, carriageLight;
@@ -143,7 +162,13 @@ export async function landing(canvas, gpu, lost, {
       mesh.dispose();
     }
   }
+  function dropSurface() {
+    surface?.dispose();
+    surface = undefined;
+    collected = 0;
+  }
   function dispose() {
+    dropSurface();
     leaveRoom();
     releaseWalls?.();
     deck?.dispose();
@@ -256,6 +281,7 @@ export async function landing(canvas, gpu, lost, {
       const w = Math.max(1, Math.round(width * ratio)),
         h = Math.max(1, Math.round(height * ratio));
       if (w !== priorWidth || h !== priorHeight) {
+        dropSurface();
         renderer.setSize(w, h, false);
         // Small WebGL targets benefit from a slightly wider footprint.
         // Fade to the full-resolution filter as the display grows.
@@ -279,21 +305,27 @@ export async function landing(canvas, gpu, lost, {
       }
       // A recording reads back each pose immediately. Once the browser
       // presents the previous frame, that swap texture can be empty.
-      if (!capture && still && !dirty) return;
+      if (!capture && still && !dirty) {
+        // Never mix samples across a scene edit, boat animation, view
+        // change or resize. Once converged the display costs no more draws.
+        if (refine && now >= stableAfter && collected < 16 && openSurface()) {
+          project(4, collected, collected + 2, strata);
+          collected += 2;
+          return true;
+        }
+        return;
+      }
+      collected = 0;
+      stableAfter = now + 200;
       oldX = x;
       oldY = y;
       oldEye = eye;
       oldYaw = yaw;
       if (horizon !== oldHorizon || doorY !== oldDoor || doorY !== undefined) {
         camera.coordinateSystem = renderer.coordinateSystem;
-        camera.setViewOffset(640, 400, 0, -horizon, 640, 400);
-        if (doorY !== undefined && Math.abs(doorY - y) > camera.near * 64) {
-          clipDoor(camera.projectionMatrix.elements, (doorY - y) / 64, yaw, camera.far,
-            renderer.backend?.isWebGPUBackend);
-          camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
-        }
         oldHorizon = horizon;
         oldDoor = doorY;
+        offset(640, 400, 0, -horizon, 640, 400);
       }
       dirty = false;
       const north = y > 0;
@@ -304,6 +336,7 @@ export async function landing(canvas, gpu, lost, {
       );
       camera.rotation.set(0, -yaw, 0);
       renderer.render(scene, camera);
+      warmSurface();
       // Report only models submitted with this frame. A transfer may
       // finish while the device is still busy with the previous view.
       fittings = deck ? deck.fittings() : 0;
@@ -322,34 +355,56 @@ export async function landing(canvas, gpu, lost, {
       if (!capture) device.submitted();
       return true;
     }
+    function offset(fullWidth, fullHeight, x, y, width, height) {
+      camera.setViewOffset(fullWidth, fullHeight, x, y, width, height);
+      if (oldDoor !== undefined && Math.abs(oldDoor - oldY) > camera.near * 64) {
+        clipDoor(camera.projectionMatrix.elements, (oldDoor - oldY) / 64, oldYaw, camera.far,
+          renderer.backend?.isWebGPUBackend);
+        camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
+      }
+    }
+
+    function openSurface() {
+      if (allocate && surface === undefined) surface = allocate() ?? null;
+      return surface;
+    }
+
     // A grid of off-axis projections covers the same sample centres as
     // one much larger render. Keep the actual target within the GPU limit.
-    function samples(grid, collect) {
-      if (!camera.view?.enabled || oldDoor !== undefined || !priorWidth ||
-          !Number.isInteger(grid) || grid < 2 || grid > 4)
-        throw Error("Capture needs an unclipped view and a 2 to 4 sample grid");
+    function project(grid, first, end, order, collect) {
       const { fullWidth, fullHeight, offsetX, offsetY, width, height } = camera.view;
       const variance = painter.blurAmount;
       try {
         // Blur is a variance in pixel units. One subpixel spans 1/grid.
         painter.blurAmount = variance / (grid * grid);
-        for (let j = 0; j < grid; ++j) {
-          const y = offsetY + ((j + .5) / grid - .5) * height / priorHeight;
-          for (let i = 0; i < grid; ++i) {
-            const x = offsetX + ((i + .5) / grid - .5) * width / priorWidth;
-            camera.setViewOffset(fullWidth, fullHeight, x, y, width, height);
-            renderer.render(scene, camera);
-            collect();
-          }
+        for (let k = first; k < end; ++k) {
+          const index = order ? order[k] : k;
+          const x = offsetX + ((index % grid + .5) / grid - .5) * width / priorWidth;
+          const y = offsetY + ((Math.floor(index / grid) + .5) / grid - .5) * height / priorHeight;
+          offset(fullWidth, fullHeight, x, y, width, height);
+          renderer.render(scene, camera);
+          if (collect) collect();
+          else surface.take(k + 1, k + 1 === end);
         }
       } finally {
-        camera.setViewOffset(fullWidth, fullHeight, offsetX, offsetY, width, height);
+        offset(fullWidth, fullHeight, offsetX, offsetY, width, height);
         painter.blurAmount = variance;
-        dirty = true;
       }
     }
+
+    function samples(grid, collect) {
+      if (!camera.view?.enabled || oldDoor !== undefined || !priorWidth ||
+          !Number.isInteger(grid) || grid < 2 || grid > 4)
+        throw Error("Capture needs an unclipped view and a 2 to 4 sample grid");
+      if (!collect && !openSurface()) return false;
+      project(grid, 0, grid * grid, null, collect);
+      dirty = true;
+      return true;
+    }
     function park() {
-      if (capture || priorWidth <= 640) return;
+      if (capture) return;
+      dropSurface();
+      if (priorWidth <= 640) return;
       // setSize alone resizes only the swap chain on WebGPU. A render
       // also resizes the linear-light target. Keep the last camera as
       // a preview until the first full-size frame on the return trip.
@@ -372,6 +427,7 @@ export async function landing(canvas, gpu, lost, {
       const context = probe.getContext("2d", { willReadFrequently: true });
       draw(...pose);
       await painter.update({ scene, camera });
+      if (capture) await warming;
       for (let attempt = 0; attempt < 12; attempt++) {
         renderer.render(scene, camera);
         context.clearRect(0, 0, 8, 6);
@@ -523,6 +579,7 @@ export async function landing(canvas, gpu, lost, {
         const cartSplats = cartSize();
         return {
           cartSplats,
+          samples: collected || 1,
           fittings,
           stands: revue?.mask ?? 0,
           ready: deck ? deck.ready() : true,

@@ -639,9 +639,13 @@ To reproduce all 24 [gallery](../web/compare.html) views as numbered PNGs, set `
 
 The [gallery recorder](lantern/record.mjs) holds the simulation, lights and animation clock at one instant. It shifts the projection by fractions of a pixel on a 4 × 4 grid and scales the Gaussian filter’s variance by 1/16. The [integrator](../web/lantern/photograph.js) converts each sample to linear light, weights it by its coverage and converts back to sRGB after averaging. Each 3,840 × 2,400 photograph samples the 3D splats at **147,456,000 positions** without allocating a 15,360 × 9,600 render target. The river, reflections and costumes retain their own filters. Both engines interpolate the native colour behind the splats while keeping the indexed sprite masks and classic view sharp.
 
-Set `SPLAT_GRID` to 1, 2, 3 or 4 for one, four, nine or sixteen samples per pixel. Gallery mode defaults to 4. Films default to 1. The live renderer has no readback or capture buffer. On smaller WebGL 2 displays the filter variance increases from 0.30 to 1/3 through 2,048 pixels wide and tapers back to 0.30 at 4,096. WebGPU keeps 0.30.
+In the [live view](../web/lantern/paint.js), hardware renderers raise the resolution after 350 ms at rest. Once the scene has stayed unchanged for 200 ms they add two opposite subpixel samples per update. The eight pairs cover all sixteen positions without shifting the centre of the image. A turn, a change of scene, new geometry or a moving hull resets the sum. After convergence a stationary scene needs no more draws. Software rendering keeps the single projection and its 960-pixel cap.
 
-The [image test](../checks/photograph.mjs) compares twelve camera positions and two nearby headings per position on a Quadro P4000. It renders a 768 × 480 crop of a 4,096 × 2,560 view and uses a separate 3,072 × 1,920 render of the same crop as reference. The comparison excludes a 42-pixel border. Errors are mean squared differences over coverage and linear, premultiplied RGB on a 0–255 scale. The motion column measures the change in error after a turn of 0.94/4096 radians. Results describe the 3D splat layer alone.
+[WebGPU](../web/lantern/integrate.js) accumulates three integer colour sums with 16 bits of linear intensity and 8 bits of coverage per sample. The three spare four-bit fields hold the combined alpha. This keeps the sum at 120 MiB for 4,096 × 2,560 and within a 128 MiB binding. [WebGL 2](../web/lantern/integrate-gl.js) blends into a half-float target. Including a copy of the current frame, the temporary surfaces cost 160 MiB and 120 MiB respectively at full size. They are released on resize, parking or disposal. Both paths keep samples on the device during play. Without support for the extra surfaces the renderer keeps its ordinary filter.
+
+Set `SPLAT_GRID` to 1, 2, 3 or 4 for one, four, nine or sixteen samples per pixel in recordings. Both films and galleries default to 4. A 4,096 × 2,560 movie frame then samples the splats at **167,772,160 positions**. `SPLAT_RESOLVE=auto` (films) tries the GPU first and falls back to the CPU. `SPLAT_RESOLVE=cpu` (gallery) uses the reference integrator. `SPLAT_RESOLVE=gpu` requires the GPU path. On smaller WebGL 2 displays the live filter variance increases from 0.30 to 1/3 through 2,048 pixels wide and tapers back to 0.30 at 4,096. WebGPU keeps 0.30.
+
+The [image test](../checks/photograph.mjs) compares twelve camera positions and two nearby headings per position on a Quadro P4000. It renders a 768 × 480 crop of a 4,096 × 2,560 view and uses a separate 3,072 × 1,920 render of the same crop as reference. The comparison excludes a 42-pixel border. Errors are mean squared differences over coverage and linear, premultiplied RGB on a 0–255 scale. The motion column measures the change in error after a turn of 0.94/4096 radians. Results describe the 3D splat layer alone. The first six rows use the reference integrator. The last two resolve the entire grid on the GPU.
 
 | Backend | Samples per pixel | Image error | Motion error | Channels off by more than 12 |
 | --- | ---: | ---: | ---: | ---: |
@@ -651,12 +655,17 @@ The [image test](../checks/photograph.mjs) compares twelve camera positions and 
 | WebGL 2 | 1 | 0.7791 | 0.8894 | 8,914 |
 | WebGL 2 | 4 | 0.1936 | 0.2616 | 257 |
 | WebGL 2 | 16 | 0.0603 | 0.1136 | 0 |
+| WebGPU device | 16 | 0.0668 | 0.1210 | 0 |
+| WebGL 2 device | 16 | 0.0743 | 0.1254 | 0 |
 
 Run the checks from the submission directory with the bridge serving the game and the same Chromium settings as the recorder.
 
 ```sh
-node checks/photograph.mjs http://127.0.0.1:8090/ webgpu 4096
-node checks/photograph.mjs http://127.0.0.1:8090/ webgl2 4096
+for api in webgpu webgl2; do
+  node checks/photograph.mjs http://127.0.0.1:8090/ "$api" 4096
+  node checks/photograph.mjs http://127.0.0.1:8090/ "$api" 4096 gpu
+  node checks/refine.mjs http://127.0.0.1:8090/ "$api" 4096
+done
 ```
 
 To measure fidelity after encoding, use an FFmpeg build with `libvmaf`. The JSON reports give the minimum and mean under `pooled_metrics`. Keep both inputs on the same time base so the WebM time stamps line up with the master.
