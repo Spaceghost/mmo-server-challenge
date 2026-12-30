@@ -379,6 +379,50 @@ def check_receive():
     print("Verified early receive, the 5,500-player hold and four repeats.")
 
 
+def check_routes(name, players, schedule):
+    data = json.loads((scaling / name).read_text())
+    prior = json.loads((scaling / "receive.json").read_text())
+    for key in ("map_sha256", "referee_sha256", "sender_threads", "receiver_threads",
+                "gather", "bot_seed", "cpus", "tick_end_skip"):
+        assert data[key] == prior[key]
+    assert data["server"] == "7e4e028210e9c4f32b4934ab3102ad9a7d982284"
+    assert data["server_sha256"] == "60856e5996601f77372cc943a7897c200fc6652605850eb7867207a80a77a104"
+    results = []
+    for config, trial in zip(schedule, data["trials"], strict=True):
+        assert (trial["seconds"], trial["warmup"], trial["hotspot_seed"],
+                trial["workers"], trial["bot_threads"]) == config
+        assert trial["advance_us"] == 10500
+        assert trial["rx_budget_hits"] == trial["tx_unsent"] == 0
+        report = trial["report"]
+        assert report["mode"] == "hold" and report["valid"]
+        step, = report["steps"]
+        assert step["players"] == players
+        verdict = check_step(step)
+        assert report["void"] == (verdict == "void")
+        assert report["score"] == (players if verdict == "pass" else 0)
+        c = step["counters"]
+        assert c["move_ack_fail"] == c["ledger_fail"] == 0
+        assert c["pos_fail"] == c["over_fail"] == c["layer_fail"] == c["terrain_fail"] == 0
+        results.append((step["tick_p95"], step["tick_p99"], verdict))
+    return results
+
+
+def check_5600():
+    short = [(3, 3), (4, 4), (4, 3), (3, 4), (5, 4), (4, 5), (6, 4), (4, 6), (4, 4), (3, 3)]
+    routes = [42, 718494030, 371462461, 188726638]
+    schedule = [(120, "instant", 42, *pair) for pair in short]
+    schedule += [(300, "ramp", seed, *pair) for pair in [(3, 3), (4, 6)] for seed in routes]
+    results = check_routes("holds-5600.json", 5600, schedule)
+    assert [(i, v[:2]) for i, v in enumerate(results[:10]) if v[2] == "pass"] == [
+        (7, (33, 66)), (9, (45, 74))]
+    assert sum(v[2] == "void" for v in results[:10]) == 5
+    assert results[10:] == [
+        (74, 708, "fail"), (44, 105, "fail"), (48, 83, "pass"),
+        (57, 202, "fail"), (29, 61, "pass"), (46, 302, "fail"),
+        (42, 194, "fail"), (19, 28, "pass")]
+    print("Verified 10 short holds and both five-minute configurations on four routes at 5,600.")
+
+
 def check_census(program):
     # Exhaust every ordered pair. Include the exact radii, map corners, a
     # stationary crowd and a far pair that ends outside the 150-unit circle.
@@ -426,6 +470,7 @@ if __name__ == "__main__":
     check_referee()
     check_confirmation()
     check_receive()
+    check_5600()
     check_cpu()
     if len(sys.argv) > 1:
         check_census(sys.argv[1])

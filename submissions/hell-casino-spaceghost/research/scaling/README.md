@@ -411,6 +411,31 @@ I then repeated the 5,500-player hold four times with instant admission on the s
 
 At 5,600 players I tried two five-minute holds after gradual admission. Both used three server workers, three referee threads, inline receive 10.5 ms early and the same seeds on CPUs 0–3. The previous build recorded 64 / 126 ms of jitter (p95 / p99) and passed all 28,981,666 visibility checks. The new build recorded 60 / 112 ms and passed all 29,512,576. Both missed the jitter limits.
 
+#### Four routes at 5,600
+
+[Server 7e4e028](https://github.com/Spaceghost/mmo-server-challenge/commit/7e4e028210e9c4f32b4934ab3102ad9a7d982284) and the unmodified referee shared CPUs 0–3 on the desktop. I first tried ten combinations and repeats with instant admission, seed 42 and 120 measured seconds. Two passed, three failed and five were void. All 110,849,300 visibility checks passed. The two configurations with a pass went on to the full hold.
+
+The table shows fresh starts with gradual admission and 300 measured seconds. Seed 718494030 comes from [#18](https://github.com/arjaythedev/mmo-server-challenge/pull/18#issuecomment-8000132092), 371462461 from [#25](https://github.com/arjaythedev/mmo-server-challenge/pull/25#issuecomment-8201055751) and 188726638 from [#26](https://github.com/arjaythedev/mmo-server-challenge/pull/26#issuecomment-8201034567). Those seeds choose a cart route on our map. The other games used their own maps and separate load generators.
+
+| Seed | Workers / referee threads | Jitter p95 / p99 ms | Input p95 / p99 ms | Latest start ms | Slow loops | Late USE | Verdict |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| 42 | 3 / 3 | 74 / 708 | 76 / 105 | 791.17 | 0.28% | 36 | Fail |
+| 718494030 | 3 / 3 | 44 / 105 | 80 / 103 | 302.71 | 0.47% | 2 | Fail |
+| 371462461 | 3 / 3 | 48 / 83 | 76 / 95 | 187.50 | 0.36% | 0 | Pass |
+| 188726638 | 3 / 3 | 57 / 202 | 82 / 109 | 362.52 | 0.59% | 0 | Fail |
+| 42 | 4 / 6 | 29 / 61 | 73 / 87 | 103.93 | 0.26% | 0 | Pass |
+| 718494030 | 4 / 6 | 46 / 302 | 74 / 92 | 437.15 | 0.27% | 0 | Fail |
+| 371462461 | 4 / 6 | 42 / 194 | 76 / 92 | 388.95 | 0.30% | 0 | Fail |
+| 188726638 | 4 / 6 | 19 / 28 | 69 / 79 | 29.59 | 0.18% | 0 | Pass |
+
+**3 of 8 five-minute holds passed.** The lowest passing p99 was 28 ms on seed 188726638. That run acknowledged 33,566,343 moves and passed 28,828,625 visibility checks. The whole run including admission averaged 17,504 bytes per player per second.
+
+Across the eight holds the referee recorded 231,624,293 visibility checks, 268,618,967 moves and 1,948,582 USEs. It reported 0 missed ticks, 0 drops, 0 failed visibility checks, 38 late USEs and 6 unexpected rejections.
+
+“Latest start” measures the server's worst reported delay starting a tick, including admission. “Slow loops” is the percentage of referee iterations taking over 10 ms during scoring. Above 1% the referee voids an under-budget run. Host load varied, so this series can't isolate the effect of route or thread count.
+
+To repeat a row, use the [two commands above](#five-minutes-with-5000-live-clients). Match `HOTSPOT_SEED` and `--seed` to the first column. Set `FANOUT_WORKERS` and `--threads` to the second column. On the server set `FANOUT_ADVANCE_US=10500 FANOUT_RECEIVERS=0 FANOUT_SENDERS=0 FANOUT_GATHER=1 TICK_END_SKIP=0`. On the referee use `--count 5600 --secs 300 --warmup ramp` and leave `--bot-seed 713921` in place. [All eighteen reports and file digests](holds-5600.json) · [Archive checks](../../checks/traffic.py)
+
 #### Two runs per build at 5,000
 
 We restarted the server and the stock referee four times, alternating which build ran first in each pair. Every hold used instant admission, seed 42, bot seed 713921 and 300 measured seconds. Both programs shared CPUs 0–3. Each server used its own terrain and three workers, with inline receive and send. The referee used three threads.
