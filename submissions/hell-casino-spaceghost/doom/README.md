@@ -311,7 +311,9 @@ The [light field](lantern/footlights.py) evaluates the Blood materials, lamps, o
 
 The moving chip cart adds two hurricane lamps and three downlights at the active stop. The [carrier](../web/lantern/carrier.js) traces their shadows against the deck’s navigation grid or the poker table in short passes while the cart loads. Each pass yields between rows after about 0.75 ms. The renderer adds the five maps in a single instanced draw when the cart is present. Looking around reuses the result. The same test checks that the reflection disappears when the lights leave, fails to pass through a blocked ray and still appears if the room’s static atlas fails.
 
-A second instanced draw mirrors the cart’s two brass uprights. Each upright uses two contact shadows, eight samples of the turned foot and 25 along the shaft. The shader projects each Gaussian onto the floor, stretches it along the viewing ray and widens the reflection with distance from the boards. It samples the nearest hurricane lamp’s visibility map. Turning in place reuses both draws. The [pixel test](../checks/varnish.mjs) turns the bulbs off and locates the dark contact and reflected brass for both posts, both orientations and two eye positions.
+The cart’s brass posts leave two small contact shadows apiece. Until a full reflection is ready, eight samples of each foot and 25 along each shaft give the brass a reflection in the floor. The shader stretches these Gaussians along the viewing ray, widens them with distance and checks the nearest hurricane lamp’s visibility map. As soon as the [cart cloud](#the-chip-cart) takes over, only the four contact shadows remain in this pass. The lights stay on. If the cloud disappears, the simpler profile returns, even when the eye stays still.
+
+The [pixel test](../checks/varnish.mjs) switches off the bulbs and checks each foot and shaft from two positions at two cart angles. It then supplies a transparent model in both the table room and promenade formats. Dark contacts must remain, with no brass showing through. Removing the model must restore the previous pixels exactly.
 
 ### Rebuilding the light and models
 

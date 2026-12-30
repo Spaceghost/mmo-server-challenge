@@ -103,6 +103,27 @@ try {
         for (const x of [0, 64]) {
           const plain = x ? before : start;
           const pixels = await take(x,0,3,frame);
+          // With the lamps off, an occluded cart should leave contact
+          // shadows alone. A transparent cloud stands in for a fully
+          // occluded model. Do not move the eye between these captures.
+          const pose = new Float32Array(16);
+          pose.set([0,0,0,1,0,0,0,1,64,0,-280,1,0,0,0,1]);
+          const vertices = new Int32Array(24);
+          vertices[1] = 48*1024;
+          vertices[3] = 3<<30;
+          const table = {vertices,pose,moving:true,room:1};
+          const deck = {panels:[],carrier:{vertices,pose,fitting:true},room:-2};
+          for (const cloud of [table,deck]) {
+            const shadow = await take(x,0,3,frame,cloud);
+            let dark = 0;
+            for (let i=0; i<shadow.length; ++i) {
+              if (shadow[i]>plain[i]) throw Error("Duplicate cart profile at "+i);
+              if (shadow[i]+4<plain[i]) ++dark;
+            }
+            if (!dark) throw Error("No cart contacts under the model");
+          }
+          const restored = await take(x,0,3,frame);
+          if (restored.some((v,i)=>v!==pixels[i])) throw Error("Missing cart fallback");
           for (const end of [-63,63]) {
             const depth = 280+end*Math.sin(yaw);
             const u = Math.floor(320+320*(64+end*Math.cos(yaw)-x)/depth);

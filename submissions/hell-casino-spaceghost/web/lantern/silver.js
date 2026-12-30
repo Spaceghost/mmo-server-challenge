@@ -632,5 +632,8 @@ export function silver(gl,link,floor,software) {
       gl.uniform1i(finish,last.panels ? 5 : last.room===-1 ? 4 : last.room>=6 ? 3 : last.room ? 2 : 1);
     } else gl.uniform1i(finish,0);
   }
-  return {draw,bind,changed:frame=>!failed && last!==frame};
+  return {
+    draw, bind, changed: frame => !failed && last!==frame,
+    reflectsCart: () => !!(strength && (last.carrier || last.moving)),
+  };
 }

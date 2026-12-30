@@ -417,7 +417,7 @@ export async function surfaceGlass(gl, link, bitmap, software) {
     for (let i=0; i<last.length; ++i) if (last[i] !== facets[i]) return true;
     return false;
   }
-  let x0, y0, h0, lastRegion, lastGleam;
+  let x0, y0, h0, lastRegion, lastGleam, lastCart;
   function draw({x,y,h, landing: aboard, hall, gleam, image, horizon = 0}, yaw, layers, facets) {
     if (aboard) h -= 40;
     if (facets && changed(facets,gleam)) {
@@ -425,11 +425,20 @@ export async function surfaceGlass(gl, link, bitmap, software) {
       gl.texSubImage2D(kind,0,0,0,256,1,gl.RGBA_INTEGER,gl.UNSIGNED_BYTE,facets);
       last.set(facets);
     }
+    mirror.draw(x,y,h,image,image?.panels ? barriers : local.get(hall)?.charts,facets,yaw);
     const region = hall || !!aboard;
-    if (x !== x0 || y !== y0 || h !== h0 || region !== lastRegion || gleam !== lastGleam || sheen.changed()) {
+    // The cloud arrives separately from the lights. It can appear
+    // or disappear while the eye and the two lamp maps stay still.
+    const cart = !!gleam && mirror.reflectsCart();
+    const lightChanged = x !== x0 || y !== y0 || h !== h0 || region !== lastRegion ||
+      gleam !== lastGleam || sheen.changed();
+    if (cart !== lastCart || lightChanged) {
+      lastCart = cart;
+      sheen.draw(x,y,h,gleam,cart);
+    }
+    if (lightChanged) {
       lastRegion = region;
       lastGleam = gleam;
-      sheen.draw(x,y,h,gleam);
       gl.bindFramebuffer(gl.FRAMEBUFFER, field);
       gl.activeTexture(gl.TEXTURE2);
       gl.bindTexture(gl.TEXTURE_2D_ARRAY,local.get(hall).field);
@@ -444,7 +453,6 @@ export async function surfaceGlass(gl, link, bitmap, software) {
       gl.bindFramebuffer(gl.FRAMEBUFFER,null);
       x0=x; y0=y; h0=h;
     }
-    mirror.draw(x,y,h,image,image?.panels ? barriers : local.get(hall)?.charts,facets,yaw);
     const { width: w, height: v } = gl.canvas;
     gl.viewport(0,0,w,v);
     gl.useProgram(floor);

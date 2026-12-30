@@ -218,7 +218,7 @@ function reflections(gl, link, bitmap, software) {
     });
   }
   let mobile, uploaded;
-  function draw(x,y,h,gleam) {
+  function draw(x,y,h,gleam,contactsOnly) {
     const page = sheets.get(key);
     previous = page;
     gl.bindFramebuffer(gl.FRAMEBUFFER,target);
@@ -249,8 +249,10 @@ function reflections(gl, link, bitmap, software) {
         const stop = gleam.stop;
         gl.uniform3f(viewer,x,y,h);
         gl.uniform4f(rack,stop.x,stop.y,stop.h,stop.yaw);
-        // Per post, two contacts, eight rings at the foot and 25 on the shaft.
-        gl.drawArraysInstanced(gl.TRIANGLE_STRIP,0,4,2*(2+8+25));
+        // Keep the contact shadows. The extra 33 samples per shaft
+        // stand in for a cart whose full reflection is unavailable.
+        const samples = contactsOnly ? 2 : 2+8+25;
+        gl.drawArraysInstanced(gl.TRIANGLE_STRIP,0,4,2*samples);
       }
       gl.disable(gl.BLEND);
     }
