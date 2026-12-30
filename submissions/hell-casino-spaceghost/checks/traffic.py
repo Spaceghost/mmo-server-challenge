@@ -505,6 +505,31 @@ def thread_stats(trial):
     return result
 
 
+def check_batch():
+    name = "holds-batch.json"
+    seeds = (42, 188726638, 718494030)
+    schedule = [(120, "instant", 42, 3, 3)] * 8 + [(300, "ramp", seed, 3, 3) for seed in seeds]
+    assert check_routes(name, 5750, schedule) == [
+        (86, 226, "fail"), (38, 71, "pass"), (38, 221, "fail"), (78, 187, "fail"),
+        (31, 208, "fail"), (27, 52, "pass"), (51, 86, "fail"), (44, 77, "pass"),
+        (80, 222, "fail"), (34, 58, "pass"), (68, 102, "fail")]
+    trials = current_trials(name)
+    policies = [(False, False), (True, False), (False, True), (True, True)]
+    assert [(t["batch_server"], t["batch_bot"]) for t in trials] == (
+        policies + policies[::-1] + [(True, False)] * 3)
+    holds = []
+    for trial in trials:
+        step, = trial["report"]["steps"]
+        c = step["counters"]
+        assert step["missed"] == c["udp_gap"] == c["unexpected_rejects"] == c["use_noreply"] == 0
+        if trial["seconds"] == 300:
+            holds.append((step["input_p95"], step["input_p99"], c["vis_near"] + c["vis_far"], c["use_late"]))
+            if step["verdict"] == "pass":
+                assert (c["ticks"], step["bytes_per_player_s"], c["uses"]) == (34465650, 21822, 248670)
+    assert holds == [(82, 110, 30251786, 5), (75, 87, 29820705, 0), (81, 104, 31284120, 9)]
+    print("Verified the 5,750-player scheduling sweep and three gradual holds.")
+
+
 def check_live_ramp():
     trials = current_trials("live-ramp.json")
     ramp, *holds = trials
@@ -713,6 +738,7 @@ if __name__ == "__main__":
     check_receive()
     check_5600()
     check_5750()
+    check_batch()
     check_live_ramp()
     check_cpu()
     if len(sys.argv) > 1:

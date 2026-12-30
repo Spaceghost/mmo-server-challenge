@@ -498,6 +498,31 @@ The two CPU columns give the server first and the referee second. CPU usage sums
 
 Repeat the same [hold commands](#four-routes-at-5600) with `--count 5750` and each seed and thread count above. Run `python3 -B checks/traffic.py` to verify the tables.
 
+#### Batch scheduling at 5,750
+
+One more run crossed the five-minute threshold on the same four CPUs. With Linux `SCHED_BATCH` on the server and normal scheduling on the referee, seed 188726638 passed. It delivered **34,465,650 player ticks** at 21,822 payload bytes per player per second. The referee recorded 29,820,705 successful visibility checks, 248,670 USEs, zero late results and zero unexpected rejections on that run.
+
+| Seed | Jitter p95 / p99 ms | Input p95 / p99 ms | Visibility checks | Late USE | Verdict |
+| ---: | ---: | ---: | ---: | ---: | --- |
+| 42 | 80 / 222 | 82 / 110 | 30,251,786 | 5 | Fail |
+| 188726638 | 34 / 58 | 75 / 87 | 29,820,705 | 0 | Pass |
+| 718494030 | 68 / 102 | 81 / 104 | 31,284,120 | 9 | Fail |
+
+All three holds had zero missed ticks, drops, visibility failures and unexpected rejections. Jitter exceeded both limits in the two failures. The earlier [ten runs with normal scheduling](#five-routes-at-5750) produced nine failures and one void.
+
+Before these holds, I ran two short trials of each scheduling combination on seed 42, first in the order below and then in reverse. Each used instant admission and 120 measured seconds.
+
+| Processes using batch scheduling | First jitter p95 / p99 ms | Second jitter p95 / p99 ms |
+| --- | ---: | ---: |
+| Neither | 86 / 226 | **44 / 77** |
+| Server | **38 / 71** | 51 / 86 |
+| Referee | 38 / 221 | **27 / 52** |
+| Both | 78 / 187 | 31 / 208 |
+
+Bold entries passed. The server alone had the most consistent p99 in this small sample, so I tried it with gradual admission and the full duration. The control also passed once and host load varied. This evidence doesn't establish an advantage on a dedicated host. Normal scheduling remains the default.
+
+Use the [5,600 setup](#four-routes-at-5600) with three workers, three referee threads and `--count 5750`. For the five-minute rows put `chrt --batch 0` immediately before the server executable, after the environment assignments. Keep the referee on its default policy. For the shorter runs, apply that prefix to the indicated process or processes and switch to `--warmup instant --secs 120`. The [eleven reports, thread samples and file digests](holds-batch.json) use server 7e4e028. Verify them with `python3 -B checks/traffic.py`.
+
 #### How 6,500 on a ramp became 4,500 in confirmation
 
 On a separate run of [7e4e028](https://github.com/Spaceghost/mmo-server-challenge/commit/7e4e028210e9c4f32b4934ab3102ad9a7d982284), the stock referee passed 1,000 through 6,000 in steps of 1,000. At 7,000 it measured 398 / 516 ms jitter. Its final ramp step at **6,500 passed at 34 / 46 ms**. That population failed when we restarted both processes for five minutes of scoring.
