@@ -14,7 +14,7 @@ try {
   await page.route(url, r => r.fulfill({ contentType: "text/html", body: "<!doctype html>" }));
   await page.goto(url);
   const result = await page.evaluate(async () => {
-    const { costumeMirror, floorMask } = await import("/lantern/costume-mirror.js");
+    const { costumeMirror, floorMask, chipCast } = await import("/lantern/costume-mirror.js");
     const canvas = document.createElement("canvas");
     canvas.width = 640;
     canvas.height = 400;
@@ -160,6 +160,39 @@ try {
     const inside = die(0,17,0,table);
     if (!inside.alpha(319,266) || inside.alpha(320,266)) throw Error("Table bounds");
     if (die(0,17,0,{ ...table, clip: () => 290 }).mass) throw Error("Behind chair");
+    // Remove the mirror sheet entirely. The projected die still shades
+    // cloth and metal, and remains clipped to the correct stair tread.
+    const up = { across: 0, forward: 0 };
+    function shade(lift, material, axis=up, panel) {
+      rows[0] = 112;
+      columns.fill(material);
+      c.clearRect(0,0,640,400);
+      const sole = panel ? 232 : 280;
+      unavailable.reflect(c,panel || map,eye,rows,0,313,sole-2*lift-8,2,2,white,axis);
+      return (x=320,y=sole) => c.getImageData(x,y,1,1).data[3];
+    }
+    const close = shade(4,4)();
+    if (close < 45 || close !== shade(4,3)() || close !== shade(4,6)() ||
+        !(close > shade(10,5)() && shade(10,5)() > shade(22,5)()))
+      throw Error("Shadow did not soften with height");
+    for (const code of [0,7,8,255]) if (shade(4,code)()) throw Error("Shadow on wall " + code);
+    if (shade(32,4)() || shade(-1,3)()) throw Error("Shadow outside throw");
+    rows[10+320] = 279<<16;
+    const clipped = shade(4,4);
+    if (clipped() || !clipped(319)) throw Error("Shadow through the wall");
+    rows[10+320] = 400<<16;
+    const chair = shade(4,0,up,table);
+    if (chair() || !chair(319) || shade(4,0,up,{ ...table, clip: () => 300 })(319))
+      throw Error("Table shadow clip");
+    const side = shade(7,3,{ across: .4, forward: 0 });
+    if (side(313) >= side(325)) throw Error("Shadow ignored the lamp");
+    const flat = chipCast(0,320,160,200,40,4,up);
+    const edgeOn = chipCast(Math.PI/2,320,160,200,40,4,up);
+    if (flat.x !== 320 || flat.y !== 280 || flat.axes.a < 2*edgeOn.axes.a ||
+        flat.axes.d >= edgeOn.axes.d) throw Error("Coin axle");
+    const tilt = chipCast(Math.PI/8,320,160,200,40,4,up).axes;
+    const turn = chipCast(-Math.PI/8,320,160,200,40,4,up).axes;
+    if (!(tilt.b < 0 && tilt.b === -turn.b)) throw Error("Die rotation");
     const [{ default: createDoom }, { resources }, { mapBytes }, { loadWardrobe },
       { lightActors, loadLights }, { deck }] = await Promise.all([
       "doom/engine","doom/resources","map","lantern/wardrobe","lantern/bounce","layout",
@@ -234,8 +267,12 @@ try {
       for (let k = 640*Math.ceil(mid+5*sy); k < lit.length; ++k) {
         if (!rgba[4*k+3]) continue;
         const p = 4*columns[(k%640)*400+Math.floor(k/640)];
-        if (planes[p+1] !== 2 || ![1,2,3,6].includes(planes[p])) throw Error("Airborne reflection");
-        ++count;
+        if (planes[p+1] !== 2 || planes[p] < 1 || planes[p] > 6) throw Error("Airborne light");
+        // Only the reflection has colour. A black cast may reach the runner.
+        if (rgba[4*k] || rgba[4*k+1] || rgba[4*k+2]) {
+          if (![1,2,3,6].includes(planes[p])) throw Error("Airborne reflection");
+          ++count;
+        }
       }
       throws.push(count);
     }

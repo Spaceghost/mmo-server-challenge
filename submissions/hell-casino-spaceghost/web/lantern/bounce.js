@@ -113,6 +113,16 @@ export function shadowAxis(field, x, y, h, height) {
   return { x: east*length, y: north*length, strength: Math.min(.52, 3.8*tilt) };
 }
 
+// Sample the illumination at the centre of the die. The one-unit axis
+// gives an offset per unit of flight, in camera right and forward axes.
+export function chipLight(fields, key, x, y, h, yaw) {
+  const [field, z, height] = room(fields, key, y, h);
+  const a = shadowAxis(field, x, z, height-.5, 1);
+  if (!a) return { across: 0, forward: 0 };
+  const c = Math.cos(yaw), s = Math.sin(yaw);
+  return { across: a.strength*(c*a.x-s*a.y), forward: a.strength*(s*a.x+c*a.y) };
+}
+
 // Transform the feet into local probe coordinates, including the 40-unit
 // rise at either landing.
 export function deckShadow(camera, q, floor) {

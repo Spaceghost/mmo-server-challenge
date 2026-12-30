@@ -1,6 +1,7 @@
 // Doom's surfaces[x][y] indexes the same signed-height facet as the
 // grain and light pass. Only polished horizontal faces can reflect.
 // Numbers match the one-based finish IDs in doom/engine/facets.h.
+import { contactStamp, filteredEllipse } from "./contact.js";
 import { dyeCache } from "./dye.js";
 
 const finish = [
@@ -26,10 +27,14 @@ function planeHeight(planes, p) {
   return planes[p+2] + 256*planes[p+3] - (planes[p+3] >= 128 ? 65536 : 0);
 }
 
+function receiver(material, shade) {
+  return finish[material] || (shade && (material === 4 || material === 5));
+}
+
 // The native wall clips are vertical runs. Intersect them with the floor
 // codes under this pose. A wall, a higher step and the runner can all
 // interrupt a reflection in the same column.
-export function floorPaths({ columns, planes }, feet, floor, end, x0, x1, rows, start) {
+export function floorPaths({ columns, planes }, feet, floor, end, x0, x1, rows, start, shade = false) {
   const result = [];
   // Coalesce identical neighbours. On an open stretch of marble this
   // gives Canvas one rectangle for the whole pose, even at the rail.
@@ -46,8 +51,11 @@ export function floorPaths({ columns, planes }, feet, floor, end, x0, x1, rows, 
       const code = columns[column+y], first = y++;
       while (y < bottom && columns[column+y] === code) ++y;
       if (!code || code === 255) continue;
-      const p = 4*code, material = planes[p];
-      if (planes[p+1] !== 2 || !finish[material]) continue;
+      const p = 4*code;
+      if (planes[p+1] !== 2 || !receiver(planes[p], shade)) continue;
+      // The runner takes a shadow but no reflected image. Join adjoining
+      // strips of different materials into a single shadow path.
+      const material = shade ? 1 : planes[p];
       const height = planeHeight(planes,p);
       if (height !== feet) continue;
       if (material !== last || x !== right || first !== high || y !== low) {
@@ -185,7 +193,7 @@ function coinImage(sheet, angle, levels, radius) {
 // The sprite's wall clips stop at its outline. Continue only the nearest
 // band into the soft fringe. Every pixel must still land on an actual
 // horizontal facet, or inside a table room and clear of its furniture.
-function coinPaths(map, rows, i, z, depth, floor, end, centre, half) {
+function coinPaths(map, rows, i, z, depth, floor, end, centre, half, shade = false) {
   const left = Math.max(0, Math.floor(centre-half));
   const right = Math.min(639, Math.floor(centre+half));
   const first = rows[i+1], last = rows[i+2];
@@ -194,11 +202,52 @@ function coinPaths(map, rows, i, z, depth, floor, end, centre, half) {
   for (let x = left; x <= right; ++x)
     bands[10+x] = rows[i+10+Math.max(first,Math.min(x,last))];
   return map.panel ? tablePaths(map, bands, 0, depth, floor, end)
-    : floorPaths(map, z, floor, end, left, right, bands, 10);
+    : floorPaths(map, z, floor, end, left, right, bands, 10, shade);
 }
 
-function reflectCoin(ctx, map, eye, rows, i, left, top, sx, sy, levels, sheet) {
-  if (!sheet || eye.fade === 0) return;
+// Project the horizontal cross section of a rotating die along the
+// incoming light. The diameter of a uniform disk contributes R²/4,
+// the thickness of the straight rim contributes halfWidth²/3.
+export function chipCast(angle, centre, depth, horizon, above, lift, axis) {
+  if (lift <= 0 || lift >= 32 || above <= 0 || depth < 8) return;
+  const distance = depth + axis.forward*lift;
+  if (distance < 8) return;
+  const u = ((centre-320)*depth/320 + axis.across*lift)/distance;
+  const v = above/distance, k = 320/distance;
+  const c = Math.cos(angle), s = Math.sin(angle);
+  const disk = 3.35**2/4, edge = (.116*3.35)**2/3, height = 3.76**2/4;
+  const penumbra = (.72+.29*Math.max(0,lift-3.76))**2;
+  const xx = disk*c*c + edge*s*s + height*axis.across**2 + penumbra;
+  const xy = (disk-edge)*c*s + height*axis.across*axis.forward;
+  const yy = disk*s*s + edge*c*c + height*axis.forward**2 + penumbra;
+  // Apply the perspective Jacobian for the horizontal plane. The stamp
+  // fades as the same amount of intercepted light spreads over more floor.
+  const axes = filteredEllipse(k*k*(xx-2*u*xy+u*u*yy),
+    k*k*v*(u*yy-xy), k*k*v*v*yy);
+  const strength = Math.min(.68,1.4/Math.sqrt(xx*yy-xy*xy))*Math.min(1,(32-lift)/8);
+  return { x: 320+320*u, y: horizon+320*v, axes, strength };
+}
+
+function shadeCoin(ctx, map, eye, rows, i, z, depth, horizon, centre, lift, axis) {
+  const cast = chipCast((rows[i]-112)*Math.PI/8,centre,depth,horizon,eye.h-z,lift,axis);
+  if (!cast) return;
+  const { x,y,axes,strength } = cast;
+  const reach = 3*Math.hypot(axes.b,axes.d);
+  const low = Math.max(0,Math.floor(y-reach)), high = Math.min(400,Math.ceil(y+reach));
+  if (high<=low) return;
+  const paths = coinPaths(map, rows, i, z, depth, low, high, x, 3*axes.a, true);
+  for (const path of paths) {
+    if (!path) continue;
+    ctx.save();
+    if (map.panel) ctx.clip(map.panel);
+    ctx.clip(path,"evenodd");
+    contactStamp(ctx,x,y,axes,strength*(eye.fade ?? 1));
+    ctx.restore();
+  }
+}
+
+function reflectCoin(ctx, map, eye, rows, i, left, top, sx, sy, levels, sheet, lamp) {
+  if ((!sheet && !lamp) || eye.fade === 0) return;
   const depth = 320/sy, centre = left+3.5*sx, mid = top+4*sy;
   const horizon = 200+(eye.horizon || 0);
   // A throw can cross steps. Project separately onto the signed heights
@@ -206,12 +255,14 @@ function reflectCoin(ctx, map, eye, rows, i, left, top, sx, sy, levels, sheet) {
   const heights = new Set();
   if (map.panel) heights.add(0);
   else for (let p = 4; p < 4*255; p += 4) {
-    if (map.planes[p+1] === 2 && finish[map.planes[p]]) heights.add(planeHeight(map.planes,p));
+    if (map.planes[p+1] === 2 && receiver(map.planes[p], lamp)) heights.add(planeHeight(map.planes,p));
   }
   for (const z of heights) {
     const above = eye.h-z;
     const sole = horizon+above*sy, lift = (sole-mid)/sy;
     if (above <= 0 || lift <= 0) continue;
+    if (lamp) shadeCoin(ctx,map,eye,rows,i,z,depth,horizon,centre,lift,lamp);
+    if (!sheet) continue;
     const y = 2*sole-mid;
     const half = span(upperLevel(lift*.037))/2;
     const floor = Math.max(0, Math.ceil(sole));
@@ -254,12 +305,12 @@ export function costumeMirror(atlas) {
     return sheet;
   }
 
-  function reflect(ctx, map, eye, rows, i, left, top, sx, sy, levels) {
+  function reflect(ctx, map, eye, rows, i, left, top, sx, sy, levels, lamp) {
     const feet = rows[i+9]/65536;
     const depth = 320/sy;
     if (depth >= 768) return;
     if (rows[i] >= 112) {
-      reflectCoin(ctx,map,eye,rows,i,left,top,sx,sy,levels,request(rows[i]).image);
+      reflectCoin(ctx,map,eye,rows,i,left,top,sx,sy,levels,request(rows[i]).image,lamp);
       return;
     }
     if (eye.h <= feet) return;

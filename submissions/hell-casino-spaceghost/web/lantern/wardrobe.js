@@ -3,7 +3,7 @@ import { tableClip } from "./pavilions.js";
 import { fittingClip } from "./parlor-clip.js";
 import { dyeCache } from "./dye.js";
 import { costumeMirror, floorMask, floorPanel } from "./costume-mirror.js";
-import { fabricLight } from "./bounce.js";
+import { chipLight, fabricLight } from "./bounce.js";
 
 // A display-resolution layer just below the native foreground. Doom supplies
 // the exact sprite order, rotation, gait, vertical clips and ownership of the
@@ -82,8 +82,10 @@ export async function loadWardrobe() {
     const xScale = unit/rows[i+4], yScale = rows[i+5]/unit;
     const top = rows[i+6]/unit;
     const pavilion = clip && Math.abs(east) <= origin.width && north >= -264 && north <= 228;
-    if (floor && eye && (key === "promenade" || pavilion))
-      reflect(ctx, floor, eye, rows, i, left, top, xScale, yScale, levels);
+    if (floor && eye && (key === "promenade" || pavilion)) {
+      const lamp = coin && chipLight(fields, key, east, north, feet+4, yaw);
+      reflect(ctx, floor, eye, rows, i, left, top, xScale, yScale, levels, lamp);
+    }
     const clips = i+10;
     ctx.save();
     // Doom's floor and ceiling limits are piecewise constant in screen

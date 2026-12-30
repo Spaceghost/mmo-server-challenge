@@ -42,7 +42,10 @@ function stamp() {
 export function contact(ctx, x, y, depth, horizon, radius, strength = 1, across = 0, forward = 0) {
   if (y > 448 || y < -48) return;
   const axes = footprint(x, y, depth, horizon, radius, across, forward);
-  if (!axes) return;
+  if (axes) contactStamp(ctx, x, y, axes, strength);
+}
+
+export function contactStamp(ctx, x, y, axes, strength) {
   ctx.save();
   ctx.globalAlpha *= strength * axes.opacity;
   ctx.transform(axes.a, axes.b, 0, axes.d, x, y);
