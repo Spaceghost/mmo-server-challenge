@@ -26,7 +26,7 @@ const server = http.createServer(async (req, res) => {
     res.setHeader("Content-Type", "text/html");
     return res.end("<!doctype html><title>Boarding</title><body>");
   }
-  const match = req.url.match(/^\/(\d+)\/(gzip\.js|lantern\/(?:[\w-]+\.js|renderer\.js\.gz|deck\/-?\d+_-?\d+\.spz))$/);
+  const match = req.url.match(/^\/(\d+)\/(gzip\.js|vendor\/wad-parser\.js|lantern\/(?:[\w-]+\.js|renderer\.js\.gz|deck\/-?\d+_-?\d+\.spz))$/);
   if (!match || +match[1] !== samples.length) return res.writeHead(404).end();
   const file = match[2].replace(/^lantern\//, ""), js = file.endsWith(".js");
   if (file.endsWith(".spz")) sample.tiles.push(file);
@@ -98,6 +98,9 @@ try {
     for (const version of i % 2 ? [...versions].reverse() : versions) {
       sample = { version, tiles: [], renderers: [] };
       const page = await browser.newPage({ viewport: { width: 960, height: 600 } });
+      page.on("response", res => {
+        if (!res.ok()) console.warn("Boarding request failed", res.status(), res.url());
+      });
       await page.goto(url, { timeout: 90000 });
       const data = await page.evaluate(measure, { prefix: "/" + samples.length, total });
       assert.equal(data.backend, mode);

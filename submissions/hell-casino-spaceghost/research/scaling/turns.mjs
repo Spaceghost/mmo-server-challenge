@@ -3,6 +3,14 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { graphicsArgs } from "../../checks/graphics.mjs";
+import { neighborhood, inView } from "../../web/lantern/stream.js";
+import { sight } from "../../web/lantern/sight.js";
+
+// The small turn stays inside one selection. Include every SH4 model
+// in the boarding view, even when an artist rebakes a deck tile.
+const start = neighborhood(0, -165, 870, sight(0, -165, 0)).filter(t => inView(t, 0, -165, 0));
+const expected = start.reduce((n, t) => n + t.count, 0);
+assert(expected > 0);
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || "playwright-core");
 const [base, prior, repeats = "2"] = process.argv.slice(2);
 assert(base && Number.isInteger(+repeats) && +repeats > 0);
@@ -97,7 +105,7 @@ try {
       const results = await page.evaluate(measure);
       for (const frame of results) {
         assert.equal(frame.degree, 4);
-        assert.equal(frame.splats, 834007);
+        assert.equal(frame.splats, expected);
         console.log(version, JSON.stringify(frame));
       }
       await page.close();

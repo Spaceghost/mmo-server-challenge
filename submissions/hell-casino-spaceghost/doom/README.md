@@ -32,7 +32,7 @@ Look past the clock at the Belle. The [second packet](lantern/nightboat.py) lies
 | --- | --- |
 | ![The compass and glass screens under the chandelier in Doom](proof/saloon-glass.jpg) | ![The brass gauges and ironwork in JFBuild](proof/boiler-glass.jpg) |
 
-Both engines supply the camera, collision geometry and native frame. The same [deck carver](lantern/promenade.py) follows the WAD floors, walls and fixtures, with separate [furnishings](lantern/rooms.py) in the saloons. The stair, three pavilions, two fighting rings and two freight districts have dedicated models. The [streamer](../web/lantern/stream.js) brings in the rest of the packet in 640-unit tiles, starting with the floor underfoot. There are 97 deck tiles and ten separate models. Each uses a local origin for precision. Materials and light use map coordinates so that a board can cross a tile seam. The native view covers a missing or damaged tile.
+Both engines supply the camera, collision geometry and native frame. The same [deck carver](lantern/promenade.py) follows the WAD floors, walls and fixtures, with separate [furnishings](lantern/rooms.py) in the saloons. The stair, three pavilions, two fighting rings and two freight districts have dedicated models. The [streamer](../web/lantern/stream.js) brings in the rest of the packet in 640-unit tiles, starting with the floor underfoot. The streamer handles 97 deck tiles and 30 independently loaded parlor fittings. Each uses a local origin for precision. Materials and light use map coordinates so that a board can cross a tile seam. The native view covers a missing or damaged tile.
 
 On hardware the [deck loader](../web/lantern/sight.js) traces 577 rays along open sectors. It requests the tile underfoot first. After that, it estimates how much of the picture each tile covers. It projects the floors, ceilings and walls in each sightline and weights a third of the opening for furniture. This puts the hall and chandelier ahead of the closer side cabins when you board. Turning toward a cabin brings it forward in the queue. The ranking never removes a Gaussian from the finished view.
 
@@ -47,17 +47,17 @@ A worker can also fall behind while the last floor is still available. The check
 <details>
 <summary>How much of the view arrives first</summary>
 
-The [WebGPU comparison](../research/scaling/deck-loading.mjs) sampled 160 camera positions in open MAP01 cells. Each view uses Doom’s eye height and the same fourth-order splats for both loading orders. At each budget it draws the tiles that fit, in request order, then compares the image with the complete view. The numbers below are mean absolute differences across premultiplied red, green, blue and alpha channels at 1,024 × 640. Lower is better. The estimates cover the splat layer. They exclude transfer timing, native detail underneath and the foreground.
+The [WebGPU comparison](../research/scaling/deck-loading.mjs) sampled 160 camera positions in open MAP01 cells. Each view uses Doom’s eye height and the same fourth-order splats for both loading orders. Six views include individual machines and tables. Each has its own archive key, even where a floor shares its location. At each budget it draws the deck tiles and fittings that fit, in request order, then compares the image with the complete view. The numbers below are mean absolute differences across premultiplied red, green, blue and alpha channels at 1,024 × 640. Lower is better. The estimates cover the splat layer. They exclude transfer timing, native detail underneath and the foreground.
 
 | Loading budget | Views | Nearest first | Projected coverage | Improved | Unchanged | Worse |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| First 3 tiles | 153 | 9.239 | 5.409 | 109 | 42 | 2 |
-| First 5 tiles | 142 | 4.262 | 2.235 | 113 | 22 | 7 |
-| 25% of remaining bytes | 159 | 9.505 | 6.635 | 81 | 60 | 18 |
-| 50% of remaining bytes | 159 | 4.307 | 2.128 | 105 | 30 | 24 |
-| 75% of remaining bytes | 159 | 1.815 | 0.828 | 106 | 32 | 21 |
+| First 3 models | 153 | 9.804 | 5.867 | 110 | 40 | 3 |
+| First 5 models | 142 | 4.711 | 2.494 | 113 | 22 | 7 |
+| 25% of remaining bytes | 159 | 9.800 | 6.749 | 84 | 54 | 21 |
+| 50% of remaining bytes | 159 | 4.384 | 2.253 | 97 | 31 | 31 |
+| 75% of remaining bytes | 159 | 1.860 | 0.870 | 99 | 33 | 27 |
 
-Each row excludes views already complete within its budget. Byte budgets start after the tile underfoot and use compressed SPZ sizes. When a large tile comes first, fewer tiles may fit in the same number of bytes. At half the remaining bytes the average error dropped **50.6%**.
+Each row excludes views already complete within its budget. Byte budgets start after the tile underfoot and use compressed SPZ sizes. When a large tile comes first, fewer tiles may fit in the same number of bytes. At half the remaining bytes the average error dropped **48.6%**.
 
 With the [bridge running](../README.md#challenge-build), Playwright Core and a WebGPU-capable Chromium, run the comparison from the submission directory. For a Vulkan adapter set `CASINO_VULKAN=1`.
 
@@ -140,7 +140,7 @@ In the [three-player duel](../checks/arena.mjs) on a Quadro P4000, total GPU mem
 <details>
 <summary>Measuring how far the splats trail a turn</summary>
 
-The [WebGL2 test](../research/scaling/turns.mjs) supplies a new heading about every 10 ms for 2.8 seconds at the boarding spot. It checks a fence before the next draw and counts work still pending at the end. The delay starts when the test submits the pose and ends when it observes completion. It includes the polling interval and excludes screen presentation. The rate counts completed draws, including time to finish the queue. These are medians of four pairs in alternating order on a Quadro P4000 with all 834,007 visible deck splats and all four lighting bands above the base colour.
+The [WebGL2 test](../research/scaling/turns.mjs) supplies a new heading about every 10 ms for 2.8 seconds at the boarding spot. It checks a fence before the next draw and counts work still pending at the end. The delay starts when the test submits the pose and ends when it observes completion. It includes the polling interval and excludes screen presentation. The rate counts completed draws, including time to finish the queue. These are medians of four pairs in alternating order on a Quadro P4000 with the earlier 834,007-splat boarding view and all four lighting bands above the base colour. The test reads the current count from the tile manifest.
 
 | Grid | Median delay, ms | 95th percentile delay, ms | Completed draws/s | Time to drain, ms |
 | --- | ---: | ---: | ---: | ---: |
@@ -261,7 +261,7 @@ node research/scaling/imports.mjs http://127.0.0.1:8091/ http://127.0.0.1:8090/
 
 On New Game the worker starts the renderer, deck geometry and tile underfoot together. After that tile decodes, up to four visible tiles can load at once on hardware. Software keeps one request at a time. Cancelling a failed boarding terminates the worker even if the renderer and tile are both still downloading. A failed tile uses the native view until a different tile is ready. Coming back retries it.
 
-The [boarding test](../research/scaling/boarding.mjs) checks that the browser requests each of the 21 visible tiles exactly once, with all 834,007 Gaussians resident and the painter reporting degree four. These are medians in milliseconds over eight paired starts on a Quadro P4000 in headless Chromium. Each page used fresh asset URLs. The two orders alternated within each browser, which could reuse shader caches.
+The [boarding test](../research/scaling/boarding.mjs) checks that the browser requests each of the 21 visible tiles exactly once and that the painter reports all 890,190 Gaussians and degree four. The table uses the earlier 834,007-splat view. These are medians in milliseconds over eight paired starts on a Quadro P4000 in headless Chromium. Each page used fresh asset URLs. The two orders alternated within each browser, which could reuse shader caches.
 
 | Backend | Extra delay per request | First validated view, before → now | Half the splats resident | All resident |
 | --- | ---: | ---: | ---: | ---: |

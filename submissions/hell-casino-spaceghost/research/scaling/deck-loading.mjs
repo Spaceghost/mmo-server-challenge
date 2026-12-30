@@ -3,12 +3,16 @@
 import { stat } from "node:fs/promises";
 import { graphicsArgs } from "../../checks/graphics.mjs";
 import { tiles } from "../../web/lantern/tiles.js";
+import { parlors } from "../../web/lantern/fittings.js";
 
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || "playwright-core");
 const base = process.argv[2] || "http://127.0.0.1:8080";
 const bytes = {};
-for (const [x, y] of tiles) {
-  const name = x + "_" + y;
+const names = tiles.map(([x, y]) => x + "_" + y);
+for (const [, , fittings] of parlors) {
+  for (const [key] of fittings) names.push(key);
+}
+for (const name of names) {
   const file = new URL("../../web/lantern/deck/" + name + ".spz", import.meta.url);
   bytes[name] = (await stat(file)).size;
 }
@@ -27,13 +31,20 @@ try {
   await page.route(new URL("/lantern/stream.js", base).href, route => route.fulfill({
     contentType: "application/javascript",
     body: `import { promenade as create } from "./stream.js?study";
-      export function promenade(...args) {
-        return window.floorView = create(...args);
+      export function promenade(scene, makeMesh, ...args) {
+        // Several cabinets and their floor can occupy one 640-unit tile.
+        // Use the archive key for both the mesh and its byte budget.
+        const keys = window.floorKeys = new WeakMap();
+        return window.floorView = create(scene, (name, bytes) => {
+          const mesh = makeMesh(name, bytes);
+          keys.set(mesh, name.slice("deck/".length));
+          return mesh;
+        }, ...args);
       }`,
   }));
   await page.goto(start);
   const result = await page.evaluate(async bytes => {
-    const [{ landing }, { size, bay, aisles, bottom }, { sight }, { neighborhood, inView },
+    const [{ landing }, { bay, aisles, bottom }, { sight }, { neighborhood, inView },
       { default: createDoom }, { resources }, { mapBytes }] = await Promise.all([
       import("/lantern/paint.js"), import("/lantern/tiles.js"), import("/lantern/sight.js"),
       import("/lantern/stream.js?study"), import("/doom/engine.js"),
@@ -86,9 +97,10 @@ try {
       const old = [...current].sort((a, b) => a.distance - b.distance ||
         order.indexOf(a.key) - order.indexOf(b.key));
       const meshes = new Map(window.floorView.meshes().map(m =>
-        [Math.round(m.position.x * 64 / size) + "_" + Math.round(-m.position.z * 64 / size), m]));
-      if (meshes.size !== current.length || current.some(t => !meshes.has(t.key)))
-        throw Error("Tile selection mismatch");
+        [window.floorKeys.get(m), m]));
+      if (!current.length || meshes.size !== current.length ||
+          current.some(t => !bytes[t.key] || meshes.get(t.key)?.numSplats !== t.count))
+        throw Error("Deck model selection mismatch at " + [x, y, yaw]);
       async function image(keys) {
         for (const [key, mesh] of meshes) mesh.visible = keys.includes(key);
         view.draw(...pose);
@@ -108,7 +120,7 @@ try {
       const remaining = all.slice(1).reduce((s, k) => s + bytes[k], 0);
       for (const budget of [3, 5, .25, .5, .75]) {
         if (budget >= all.length || !remaining) continue;
-        const name = budget < 1 ? (100 * budget) + "% of remaining bytes" : budget + " tiles";
+        const name = budget < 1 ? (100 * budget) + "% of remaining bytes" : budget + " models";
         const pair = [];
         for (const list of [old, current]) {
           const keys = [list[0].key];
