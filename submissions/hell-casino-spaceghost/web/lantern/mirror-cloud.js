@@ -109,11 +109,17 @@ export async function stairCloud(gilt, moon) {
   return packRoom(halves,true);
 }
 
-function packRoom(parts,stairs) {
+// The lower companionway reaches 36 units below MAP01. Its boards
+// and inlays are rejected against each plane in the vertex shader.
+export async function tileCloud(bytes) {
+  return packRoom([await unpack(bytes,12,500000)],false,36);
+}
+
+function packRoom(parts,stairs,drop=0) {
   // A reflected ray rises monotonically. One height sort across the
   // seam keeps the two halves in the right order from either landing.
   // SPZ coordinates in these archives are in 1/64 of a map unit.
-  const zero = stairs ? 40*64 : 0;
+  const zero = (stairs ? 40 : drop)*64;
   const bins = new Uint32Array(32768+zero);
   let n = 0;
   for (const part of parts) {
@@ -123,7 +129,7 @@ function packRoom(parts,stairs) {
       const y = raw.getInt32(18+9*i,true)>>8;
       // Exclude the boards, their inlays and contact shadows. The
       // landing descends eight units per tread on both sides.
-      let floor = 0;
+      let floor = -drop*64;
       if (stairs) {
         const d = Math.abs(raw.getInt32(21+9*i,true)>>8);
         floor = -8*64*Math.max(0,Math.min(5,Math.ceil((d-128*64)/(32*64))));
@@ -144,6 +150,6 @@ function packRoom(parts,stairs) {
       if (bin) copySplat(data,bins[bin]++*24,raw,count,sh,i,0,16);
     }
   }
-  if (!data.length) throw Error("Empty pavilion");
+  if (!data.length && !drop) throw Error("Empty pavilion");
   return data;
 }

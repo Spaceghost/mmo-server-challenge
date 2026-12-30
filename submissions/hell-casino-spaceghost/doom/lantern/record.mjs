@@ -199,7 +199,7 @@ try {
         const bouts = duels.map(playback);
         // Ask the live scenery for the models and their occlusion shapes.
         // The final stop is a completed playbill, so the Belle is afloat.
-        const { standFrame } = await import("/lantern/stand-frame.js");
+        const { deckFrame, standFrame } = await import("/lantern/stand-frame.js");
         let scenery, subject, stand, spot;
         if (revue) {
           const { revueActs } = await import("/revue-acts.js");
@@ -324,7 +324,7 @@ try {
           for (let i=0; ; ++i) {
             view.draw(...pose);
             if (venue || aboard) surfaceView.camera.image = standFrame(canvas,key);
-            else if (scenery && subject !== "boat") surfaceView.camera.image = standFrame(canvas,subject);
+            else if (key === "promenade") surfaceView.camera.image = deckFrame(canvas,subject);
             if (layered) surfaces.draw(canvas,spans,yaw,width,surfaceView);
             if (ready(view.stats()) && (!layered || surfaces.ready()) && glassDrawn()) break;
             if (i >= 240) {

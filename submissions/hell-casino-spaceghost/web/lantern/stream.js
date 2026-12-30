@@ -72,19 +72,28 @@ export function inView(tile, x, y, yaw) {
 
 // The deck always has a native background, including during a fast travel
 // jump. Prioritize the new floor over loads queued for the previous room.
-export function promenade(scene, makeMesh, invalidate, software) {
+export function promenade(scene, makeMesh, invalidate, software, light, capture) {
   const reach = software ? 370 : 870;
   const parallel = software ? 1 : 4;
   const resident = new Map(), loading = new Map(), failed = new Set();
   const hidden = new Map();
-  let visit = 0, spare = 0;
+  let visit = 0, spare = 0, lightChanged = false;
   let wanted = [], lastX, lastY, lastYaw, disposed = false;
   async function load(tile) {
     const start = visit;
     let mesh;
     try {
-      mesh = makeMesh("deck/" + tile.key);
-      loading.set(tile.key, mesh);
+      const name = "deck/" + tile.key;
+      let source;
+      if (light) {
+        const abort = new AbortController();
+        mesh = {dispose:() => abort.abort()};
+        loading.set(tile.key,mesh);
+        source = await light.source(name,abort.signal);
+        if (loading.get(tile.key)!==mesh) return;
+      }
+      mesh = makeMesh(name,source?.slice());
+      loading.set(tile.key,mesh);
       await mesh.initialized;
       if (loading.get(tile.key) !== mesh) return;
       const visible = wanted.some(t => t.key === tile.key);
@@ -101,6 +110,10 @@ export function promenade(scene, makeMesh, invalidate, software) {
         mesh.visible = false;
         hidden.set(tile.key, mesh);
         spare -= mesh.numSplats;
+      }
+      if (light) {
+        light.retain(mesh,tile,source);
+        if (visible) lightChanged = true;
       }
       resident.set(tile.key, mesh);
       scene.add(mesh);
@@ -137,6 +150,7 @@ export function promenade(scene, makeMesh, invalidate, software) {
     }
   }
   function release(mesh) {
+    light?.release(mesh);
     scene.remove(mesh);
     mesh.dispose();
   }
@@ -167,6 +181,7 @@ export function promenade(scene, makeMesh, invalidate, software) {
       lastX = x;
       lastY = y;
       lastYaw = yaw;
+      lightChanged = !!light;
       // The camera across the stair crest can stand just beyond MAP01.
       // Start the sector rays inside the last open bay on that landing.
       const distant = software ? null : sight(x, Math.min(y, 3743), yaw);
@@ -214,7 +229,13 @@ export function promenade(scene, makeMesh, invalidate, software) {
       pump();
     },
     ready: () => wanted.some(t => t.distance === 0 && resident.has(t.key)),
-    complete: () => wanted.length > 0 && wanted.every(t => resident.has(t.key)),
+    presented() {
+      if (!lightChanged) return;
+      lightChanged = false;
+      light.presented(resident,lastX,lastY);
+    },
+    complete: () => wanted.length > 0 && wanted.every(t => resident.has(t.key)) &&
+      (!capture || !light || light.ready()),
     fittings() {
       let value = 0;
       for (const tile of wanted)

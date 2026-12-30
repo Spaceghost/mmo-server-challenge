@@ -372,6 +372,22 @@ The built-in image generator painted a three-strip scenic atlas from this brief.
 
 </details>
 
+## Reflections on the promenade
+
+| [At the pressure gauges](proof/pressure-room.webp) | [Under the glass roof](proof/orchard-at-midnight.webp) |
+| --- | --- |
+| [![Copper pipes in the iron floor below the engineer](proof/pressure-room.webp)](proof/pressure-room.webp) | [![A flowering tree and the glass roof reflected in the tiles](proof/orchard-at-midnight.webp)](proof/orchard-at-midnight.webp) |
+
+Follow the copper pipes toward the engine room, then take the iron steps down. The light bends at the edge of each tread. The opposite end of the promenade climbs two steps through the parquet. Look back from either end and the walls cut off the reflections of the rooms behind them.
+
+The [streamer](../web/lantern/deck-reflections.js) reuses the files already open for the scenery. The 97 deck tiles and 30 fittings supply 4,723,574 Gaussians, each with its color, opacity, orientation, scale and 24 RGB coefficients for directional light. The floor uses up to 655,360 nearby instances (60 MiB). A tile enters the reflection only after it appears in the scene. The renderer cancels pending work and releases buffers as tiles leave the local set.
+
+The [floor shader](../web/lantern/silver.js) reads the engine’s material and signed height at each pixel. The boards, stone, parquet and iron cover 23,063 of the 28,785 walkable cells. A depth pass uses 1,366 wall segments to block light. When the musician plays, only the small area reserved for the moving instrument needs a fresh projection. The room and the five stair levels stay in place.
+
+On a Quadro P4000, a 2,048-pixel projection at 3,840 × 2,400 took 6.5 ms for the median moving floor draw, including a one-pixel readback. A 1,280-pixel projection took 4.9 ms. The larger projection reduced the sum of squared channel errors by 57% against the same view projected at 4,096. The comparison sampled five positions and a return to the first. The floor switches to the larger projection at 3,072 output pixels wide.
+
+Run `node checks/promenade-mirrors.mjs` from the submission directory to check the stream and every instance against its original archive. Pass the bridge URL and `webgpu` or `webgl2` for the [browser checks](../checks/promenade-mirrors.mjs). They exercise all six elevations, the moving instrument, a resize at rest and the native floor mask.
+
 ## Under the clock
 
 | [On the last step](proof/under-the-clock.webp) | [Along the moon deck](proof/moonlit-arcade.webp) |

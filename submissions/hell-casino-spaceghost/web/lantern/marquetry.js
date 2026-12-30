@@ -8,7 +8,7 @@ import { floorLights, gloss } from "./varnish.js";
 import { silver, reflected } from "./silver.js";
 import { gallery } from "./gallery.js";
 import { weight } from "./ellipse.js";
-import { bay, left, right, bottom, aisles } from "./tiles.js";
+import { bay, left, right, bottom, aisles, barriers } from "./tiles.js";
 
 const width = 5*(right-left)+56, height = 2*aisles.length;
 const grid = `
@@ -444,7 +444,7 @@ export async function surfaceGlass(gl, link, bitmap, software) {
       gl.bindFramebuffer(gl.FRAMEBUFFER,null);
       x0=x; y0=y; h0=h;
     }
-    mirror.draw(x,y,h,image,local.get(hall)?.charts,facets,yaw);
+    mirror.draw(x,y,h,image,image?.panels ? barriers : local.get(hall)?.charts,facets,yaw);
     const { width: w, height: v } = gl.canvas;
     gl.viewport(0,0,w,v);
     gl.useProgram(floor);

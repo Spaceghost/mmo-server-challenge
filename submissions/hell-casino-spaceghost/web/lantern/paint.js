@@ -261,6 +261,7 @@ export async function landing(canvas, gpu, lost, {
       // Report only models submitted with this frame. A transfer may
       // finish while the device is still busy with the previous view.
       fittings = deck ? deck.fittings() : 0;
+      deck?.presented();
       revue?.presented();
       return true;
     }
@@ -349,13 +350,16 @@ export async function landing(canvas, gpu, lost, {
         // Consume this request once, even on failure. A later visit
         // must be able to request the tile again.
         revue = bandstand(scene, makeMesh, () => { dirty = true; }, capture, software, reflect);
-        deck = promenade(scene, name => {
+        const light = !software && typeof DecompressionStream === "function"
+          ? (await import("./deck-reflections.js")).deckReflections(first,reflect) : null;
+        if (light) first = null;
+        deck = promenade(scene, (name, bytes) => {
           const initial = first;
           first = null;
-          if (name !== initial?.name) return makeMesh(name);
+          if (name !== initial?.name) return makeMesh(name,bytes);
           if (initial.error) throw initial.error;
-          return makeMesh(name, initial.bytes);
-        }, () => { dirty = true; }, software);
+          return makeMesh(name,initial.bytes);
+        }, () => { dirty = true; }, software, light, capture);
         await deck.prime(pose[0], pose[1], signal);
         // Missing scenery affects just this tile. The next occupied tile
         // can initialize on the same device without a page reload.
