@@ -199,12 +199,12 @@ try {
         const bouts = duels.map(playback);
         // Ask the live scenery for the models and their occlusion shapes.
         // The final stop is a completed playbill, so the Belle is afloat.
-        let scenery, subject, stand, standFrame, spot;
+        const { standFrame } = await import("/lantern/stand-frame.js");
+        let scenery, subject, stand, spot;
         if (revue) {
           const { revueActs } = await import("/revue-acts.js");
           const { revueScenery } = await import("/revue-world.js");
           ({ stand } = await import("/lantern/bandstand.js"));
-          ({ standFrame } = await import("/lantern/stand-frame.js"));
           const pins = revueActs(deck).map(act => ({ act, where: act.place }));
           scenery = revueScenery(deck, { pins, shipAfloat: () => true }, p => {
             const dx = p.x - spot.x, dy = p.y - spot.y;
@@ -323,7 +323,8 @@ try {
           // simulation still and draw both layers in the same event turn.
           for (let i=0; ; ++i) {
             view.draw(...pose);
-            if (scenery && subject !== "boat") surfaceView.camera.image = standFrame(canvas,subject);
+            if (venue) surfaceView.camera.image = standFrame(canvas,key);
+            else if (scenery && subject !== "boat") surfaceView.camera.image = standFrame(canvas,subject);
             if (layered) surfaces.draw(canvas,spans,yaw,width,surfaceView);
             if (ready(view.stats()) && (!layered || surfaces.ready()) && glassDrawn()) break;
             if (i >= 240) {

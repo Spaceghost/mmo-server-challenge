@@ -73,7 +73,10 @@ void pavilionFinish() {
   vec2 size = vec2(textureSize(illumination,0));
   vec3 light = textureLod(illumination,sampleAt/size,0.).rgb*(255./128.);
   finish *= mix(vec3(1.),light,.9);
-  if (!roof) finish = coat(finish,p,du,dv,layer);
+  if (!roof) {
+    finish = coat(finish,p,du,dv,layer);
+    finish = lacquer(finish,vec3(p,arena ? .14 : 0.),du,dv,layer);
+  }
   color = vec4(finish,1.);
 }`;
 

@@ -374,8 +374,42 @@ def embroidery(c, kind, rx, rz, felt, metal):
         c.dot((0,26.4,2),(2,.16,2),CREAM,material=optics.LINEN)
 
 
+def table_size(kind):
+    return (91, 61) if kind == 2 else (148, 81)
+
+
+def underside(c, kind, metal):
+    """Close the oval apron. The floor sees this side of the table."""
+    rx, rz = table_size(kind)
+    wood = (77, 45, 31)
+    down = (0, -1, 0)
+    # Wide boards run down the long axis. Leave a mitred border and
+    # two narrow brass fillets next to the turned lip at height 18.
+    for j in range(-rz, rz+1):
+        z = j * 1.5
+        if abs(z) >= rz:
+            continue
+        for i in range(-rx, rx+1):
+            x = i * 1.5
+            r2 = (x/rx)**2 + (z/rz)**2
+            if r2 > 1:
+                continue
+            seam = .72 if j % 10 == 5 else 1
+            grain = .92 + .14*math.sin(z*2 + math.sin(x*.09) + .1*x)
+            if r2 > .82:
+                seam = .64 + .37*math.cos(r2*57)**2
+            c.dot((x, 18.28, z), (1.14, .14, 1.14),
+                  shade(wood, seam*grain), material=optics.WALNUT, normal=down)
+    for radius, width in ((.908, .17), (.948, .31)):
+        def point(i):
+            angle = math.tau*i/240
+            return (radius*rx*math.cos(angle), 18, radius*rz*math.sin(angle))
+        for i in range(240):
+            c.rod(point(i), point(i+1), width, metal, optics.GOLD, down, pitch=.74)
+
+
 def chairs_and_felt(c, kind, felt, metal):
-    rx, rz = (91, 61) if kind==2 else (148, 81)
+    rx, rz = table_size(kind)
     wood = (73, 44, 31)
     footrail(c,rx,rz,wood,metal)
     for z in range(-rz, rz+1):
@@ -837,5 +871,6 @@ if __name__ == "__main__":
         (crown, signals, garden)[k](cloud, metal)
         for bank in (-1,1):
             cypress(cloud, bank, k)
+        underside(cloud, k, metal)
         cloud.write(name)
         footlights.private(name, cloud.lights)

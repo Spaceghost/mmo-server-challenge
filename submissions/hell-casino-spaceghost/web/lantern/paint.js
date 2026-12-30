@@ -12,6 +12,7 @@ import { pavilions } from "./pavilions.js";
 import { tide, floatHull, modelBoat, modelScale } from "./mooring.js";
 import { bandstand } from "./bandstand.js";
 import { receiveStand } from "./stand-frame.js";
+import { get } from "./spz-archive.js";
 import { clipDoor } from "./clip.js";
 
 // The deck and all four parlor games share the same renderer settings.
@@ -105,6 +106,28 @@ export async function landing(canvas, gpu, lost, {
     144, // Include the full length of the promenade in either direction.
   );
   const sets = new Map();
+  // A room keeps its compressed SPZ with the cached mesh. Only the
+  // active room has a decoded reflection, owned by the display thread.
+  const sources = new WeakMap();
+  let reflecting;
+  function leaveRoom() {
+    if (reflecting) reflect({kind:reflecting.key});
+    reflecting = null;
+  }
+  async function roomLight(hall, bytes) {
+    const ticket = reflecting = { key:hall.key };
+    try {
+      const { hallCloud } = await import("./mirror-cloud.js");
+      if (reflecting !== ticket) return;
+      const vertices = await hallCloud(bytes);
+      if (reflecting !== ticket) return;
+      const pose = new Float32Array([0,0,0,1,0,0,0,1]);
+      reflect({ kind:hall.key, room:hall.id, vertices, pose });
+    } catch (e) {
+      // The high resolution coat can fail independently of the room.
+      if (reflecting === ticket) console.warn("Keeping a matte pavilion",e.message);
+    }
+  }
   let active, stairs, table, deck, releaseWalls, revue;
   let painter;
   // The table model and the full-size ship share the same GPU buffers.
@@ -120,6 +143,7 @@ export async function landing(canvas, gpu, lost, {
     }
   }
   function dispose() {
+    leaveRoom();
     releaseWalls?.();
     deck?.dispose();
     revue?.dispose();
@@ -312,6 +336,7 @@ export async function landing(canvas, gpu, lost, {
         active = null;
       }
       if (place === "promenade") {
+        leaveRoom();
         const [{ promenade }, { partition }] = await Promise.all([
           import("./stream.js"), import("./bulkheads.js"),
         ]);
@@ -343,7 +368,13 @@ export async function landing(canvas, gpu, lost, {
       if (!clouds) {
         const files = place === "lantern" ? ["gilt-stair", "moon-deck", "belle"] :
           model ? [place, "belle"] : [place];
-        clouds = files.map(name => name === "belle" ? (packet ??= makeMesh(name)) : makeMesh(name));
+        // Fetch each room only once. SplatMesh may transfer its input.
+        // Keep the same URLs for devices using the low-cost renderer.
+        const source = hall && !hall.wide && !software
+          ? await get(place + ".spz", signal) : null;
+        clouds = files.map(name => name === "belle" ? (packet ??= makeMesh(name))
+          : makeMesh(name, source ? new Uint8Array(source.slice(0)) : undefined));
+        if (source) sources.set(clouds[0], source);
         try {
           await Promise.all(clouds.map((mesh) => mesh.initialized));
           if (clouds.some(mesh => !mesh.numSplats || mesh.splats.getNumSh() !== 4))
@@ -379,6 +410,12 @@ export async function landing(canvas, gpu, lost, {
         releaseWalls = null;
         active = null;
         throw error;
+      }
+      leaveRoom();
+      const bytes = sources.get(clouds[0]);
+      if (bytes) {
+        const ready = roomLight(hall, bytes);
+        if (capture) await ready;
       }
       // Keep the three most recently visited places. Only the current set is drawn.
       if (sets.size > 3) {

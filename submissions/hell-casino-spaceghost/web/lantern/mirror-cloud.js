@@ -3,17 +3,27 @@
 // buffer to the floor. Each draw thereafter needs only the mesh poses.
 import { lumpBytes } from "./spz-archive.js";
 
-async function unpack(wad, key) {
-  const blob = new Blob([lumpBytes(wad, key)]);
-  const stream = blob.stream().pipeThrough(new DecompressionStream("gzip"));
+// optics.py writes little-endian SPZ v3 with 24 RGB triples per point.
+// A malformed or unsupported optional coating must leave the scene usable.
+async function unpack(bytes, fraction, limit) {
+  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
   const raw = new DataView(await new Response(stream).arrayBuffer());
   const count = raw.getUint32(8,true);
-  // optics.py writes version 3, degree four and 16 fractional bits.
   if (raw.getUint32(0,true) !== 0x5053474e || raw.getUint32(4,true) !== 3 ||
-      !count || raw.getUint8(12) !== 4 || raw.getUint8(13) !== 16 ||
+      !count || count > limit || raw.getUint8(12) !== 4 || raw.getUint8(13) !== fraction ||
       raw.byteLength !== 16 + 92*count)
-    throw Error("Unknown stand cloud");
+    throw Error("Unsupported reflection cloud");
   return {raw,count};
+}
+
+// Turn a height histogram into offsets in back-to-front order.
+function descending(bins) {
+  let head = 0;
+  for (let i=bins.length-1; i>=0; --i) {
+    const count = bins[i];
+    bins[i] = head;
+    head += count;
+  }
 }
 
 export function transforms(parts) {
@@ -38,7 +48,7 @@ export function transforms(parts) {
 export async function mirrorCloud(wad, names, heights) {
   const cache = new Map();
   const parts = await Promise.all(["BODY",...names].map(key => {
-    if (!cache.has(key)) cache.set(key,unpack(wad,key));
+    if (!cache.has(key)) cache.set(key,unpack(lumpBytes(wad,key),16,100000));
     return cache.get(key);
   }));
   // Cloud.foot starts each BODY with two contact shadows. They belong
@@ -61,12 +71,7 @@ export async function mirrorCloud(wad, names, heights) {
       ++bins[bin];
     }
   }
-  let head = 0;
-  for (let i=bins.length-1; i>=0; --i) {
-    const count = bins[i];
-    bins[i] = head;
-    head += count;
-  }
+  descending(bins);
   // 96 bytes per instance. Keep every position bit, all three scales,
   // the packed quaternion and all 24 RGB triples from the Blood bake.
   const data = new Int32Array(n*24);
@@ -76,14 +81,51 @@ export async function mirrorCloud(wad, names, heights) {
     const sh = new Int32Array(raw.buffer,16+20*count);
     for (let i=j ? 0 : shadow; i<count; ++i) {
       const at = bins[order[k++]]++ * 24;
-      for (let axis=0; axis<3; ++axis)
-        data[at+axis] = raw.getInt32(15+9*i+axis*3,true)>>8;
-      data[at+3] = raw.getInt32(16+16*count+4*i,true);
-      data[at+4] = (raw.getInt32(16+13*count+3*i,true)&0xffffff) |
-        (raw.getUint8(16+9*count+i)<<24);
-      data[at+5] = (raw.getInt32(16+10*count+3*i,true)&0xffffff) | (j<<24);
-      for (let h=0; h<18; ++h) data[at+6+h] = sh[i*18+h];
+      copySplat(data,at,raw,count,sh,i,j,1);
     }
   }
+  return data;
+}
+
+function copySplat(data, at, raw, count, sh, i, j, scale) {
+  for (let axis=0; axis<3; ++axis)
+    data[at+axis] = scale*(raw.getInt32(15+9*i+axis*3,true)>>8);
+  data[at+3] = raw.getInt32(16+16*count+4*i,true);
+  data[at+4] = (raw.getInt32(16+13*count+3*i,true)&0xffffff) |
+    (raw.getUint8(16+9*count+i)<<24);
+  data[at+5] = (raw.getInt32(16+10*count+3*i,true)&0xffffff) | (j<<24);
+  for (let h=0; h<18; ++h) data[at+6+h] = sh[i*18+h];
+}
+
+// The casino rooms use twelve fractional bits, the much smaller
+// instruments sixteen. Bring both to 1/1024 of a map unit so the
+// mirror can project either without changing its precision.
+export async function hallCloud(bytes) {
+  const {raw,count} = await unpack(bytes,12,500000);
+  // A reflected ray rises monotonically. Sort by height once and
+  // keep all 24 SH triples for every visible angle. The floor's own
+  // grouting, contact shadows and metal inlay stay in the direct view.
+  const bins = new Uint32Array(32768);
+  const order = new Uint16Array(count);
+  let n = 0;
+  for (let i=0; i<count; ++i) {
+    const y = raw.getInt32(18+9*i,true)>>8;
+    // The floor inlays reach .37 units. Contact splats sit under
+    // the feet of the tables at .71 and .79 units.
+    if (y <= 51) continue;
+    const bin = Math.min(bins.length-1,y);
+    order[i] = bin;
+    ++bins[bin];
+    ++n;
+  }
+  descending(bins);
+  const data = new Int32Array(n*24);
+  const sh = new Int32Array(raw.buffer,16+20*count);
+  for (let i=0; i<count; ++i) {
+    const bin = order[i];
+    if (!bin) continue;
+    copySplat(data,bins[bin]++ * 24,raw,count,sh,i,0,16);
+  }
+  if (!data.length) throw Error("Empty pavilion");
   return data;
 }

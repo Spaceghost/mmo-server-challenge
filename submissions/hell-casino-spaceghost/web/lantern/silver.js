@@ -15,6 +15,7 @@ layout(location=8) in vec2 corner;
 uniform vec4 pose[10];
 uniform vec3 observer;
 uniform vec4 patchView;
+uniform vec2 surface;
 out vec2 delta;
 flat out vec4 energy;
 
@@ -70,6 +71,7 @@ void main() {
   vec4 piece = pose[i];
   mat3 frame = basis(pose[i+1]);
   vec3 p = piece.xyz+frame*vec3(shape.xyz)*(piece.w/1024.);
+  p.y -= surface.x;
   vec3 ray = p-vec3(observer.x,-observer.z,-observer.y);
   if (p.y < 0. || ray.y < .01) {
     gl_Position=vec4(2.,2.,2.,1.);
@@ -89,6 +91,23 @@ void main() {
   float det = max(0.,xx*yy-xy*xy);
   // Integrate over the texel before the Cholesky factorization. The
   // determinant ratio keeps the footprint's integrated energy constant.
+  // The image of a point H units above the plane moves by
+  // 2*H*eye/(H+eye) for a small change in surface slope at normal
+  // incidence. Tilt stretches it along the eye ray. Carry this extra
+  // covariance through the same determinant correction as the pixel.
+  if (surface.y > 0.) {
+    bool iron = surface.x > 0. && (abs(centre.x)>112. || abs(centre.y)>80.);
+    float roughness = iron ? .024 : surface.y;
+    float gap = observer.z*p.y/ray.y;
+    float blur = roughness*gap;
+    float variance = blur*blur;
+    float angle = dot(slope,slope);
+    float stretch = min(angle,3.);
+    float k = variance*stretch*(2.+stretch)/max(1.e-6,angle);
+    xx += variance + k*slope.x*slope.x;
+    xy += k*slope.x*slope.y;
+    yy += variance + k*slope.y*slope.y;
+  }
   xx += patchView.w;
   yy += patchView.w;
   float weight = (m.w/255.)*sqrt(det/max(xx*yy-xy*xy,1.e-16));
@@ -118,6 +137,7 @@ export const reflected = `
 uniform highp sampler2D instrument;
 uniform vec4 mirrorArea;
 uniform vec2 foot;
+uniform bool pavilion;
 vec3 lacquer(vec3 paint, vec3 p, vec2 dx, vec2 dy, int layer) {
   if (mirrorArea.z == 0. || abs(p.z)>.25 || (layer>2 && layer!=5)) return paint;
   vec2 st = (p.xy-mirrorArea.xy)*mirrorArea.z+.5;
@@ -129,7 +149,8 @@ vec3 lacquer(vec3 paint, vec3 p, vec2 dx, vec2 dy, int layer) {
   float gap = max(0.,dot(foot-p.xy,ray)/max(dot(ray,ray),1.))*eye.z;
   bool tile = layer==2, iron = layer==5;
   float roughness = tile ? .012 : iron ? .024 : .04;
-  float spread = .18+roughness*gap;
+  // Pavilion splats already include their individual height and angle.
+  float spread = pavilion ? .09 : .18+roughness*gap;
   vec2 pixel = vec2(length(dx),length(dy));
   float texels = float(textureSize(instrument,0).x)*mirrorArea.z;
   float level = log2(texels*max(max(pixel.x,pixel.y),spread*2.8));
@@ -142,24 +163,28 @@ vec3 lacquer(vec3 paint, vec3 p, vec2 dx, vec2 dy, int layer) {
   float f0 = tile ? .29 : iron ? .4 : layer==1 ? .16 : .11;
   float fresnel = f0+(1.-f0)*glancing*glancing*glancing*glancing*glancing;
   float strength = tile ? .96 : iron ? .82 : .65;
-  vec3 base = paint*paint;
+  // The surface map stores sRGB. Match the transfer function used to
+  // decode the splat colors before compositing the two in linear light.
+  vec3 base = mix(paint/12.92, pow((paint+.055)/1.055,vec3(2.4)), step(.04045,paint));
   vec3 delta = light.rgb-base*light.a;
-  return sqrt(clamp(base+delta*(mirrorArea.w*strength*fresnel),0.,1.));
+  vec3 coated = clamp(base+delta*(mirrorArea.w*strength*fresnel),0.,1.);
+  return mix(12.92*coated,1.055*pow(coated,vec3(1./2.4))-.055,step(.0031308,coated));
 }`;
 
-// The map is local to one instrument. Sight lines to the four stands
-// are disjoint. The holder releases its only VBO when the stand leaves.
+// The map holds one room or a single instrument. Sight lines to the
+// four stands are disjoint. Reuse one VBO and one texture across visits.
 export function silver(gl,link,floor,software) {
   const t = gl.TEXTURE_2D;
   gl.uniform1i(gl.getUniformLocation(floor,"instrument"),13);
   const area = gl.getUniformLocation(floor,"mirrorArea");
   const foot = gl.getUniformLocation(floor,"foot");
+  const pavilion = gl.getUniformLocation(floor,"pavilion");
   const texture = gl.createTexture();
   gl.activeTexture(gl.TEXTURE13);
   gl.bindTexture(t,texture);
   gl.texParameteri(t,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
   gl.texImage2D(t,0,gl.RGBA8,1,1,0,gl.RGBA,gl.UNSIGNED_BYTE,null);
-  const side = software ? 160 : 640;
+  let side, material, half;
   let view, patch, camera, geometry, target, vao, buffer, current, last, failed;
   let x0, y0, h0, size, strength, cx, cy, ex, ey;
   function setup() {
@@ -167,6 +192,7 @@ export function silver(gl,link,floor,software) {
     patch = gl.getUniformLocation(view,"patchView");
     camera = gl.getUniformLocation(view,"observer");
     geometry = gl.getUniformLocation(view,"pose[0]");
+    material = gl.getUniformLocation(view,"surface");
     target = gl.createFramebuffer();
     vao = gl.createVertexArray();
     gl.bindVertexArray(vao);
@@ -181,7 +207,11 @@ export function silver(gl,link,floor,software) {
     gl.texParameteri(t,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);
     gl.texParameteri(t,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
     gl.texParameteri(t,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
-    const half = gl.getExtension("EXT_color_buffer_float");
+    half = gl.getExtension("EXT_color_buffer_float");
+  }
+  function resolution(size) {
+    if (side === size) return;
+    side = size;
     gl.texImage2D(t,0,half ? gl.RGBA16F : gl.RGBA8,side,side,0,
       gl.RGBA,half ? gl.HALF_FLOAT : gl.UNSIGNED_BYTE,null);
     if (gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE)
@@ -203,13 +233,21 @@ export function silver(gl,link,floor,software) {
           i===0 ? gl.INT : gl.UNSIGNED_INT,96,i===1 ? 16 : 12*i);
       }
       gl.bindBuffer(gl.ARRAY_BUFFER,null);
-      if (gl.getError() !== gl.NO_ERROR) throw Error("Cannot upload the stand");
+      if (gl.getError() !== gl.NO_ERROR) throw Error("Cannot upload reflection splats");
     }
     gl.bindFramebuffer(gl.FRAMEBUFFER,target);
+    resolution(software ? 160 : frame.room ? 1152 : 640);
     gl.viewport(0,0,side,side);
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.useProgram(view);
-    gl.uniform3f(camera,x,y,h);
+    // The rings rest .14 units above zero. The two stone floors
+    // and the parquet meet their tables at zero.
+    const ring = frame.room >= 4;
+    const plane = ring ? .14 : 0;
+    const wood = ring || frame.room === 2;
+    const slope = frame.room ? (wood ? .04 : .012) : 0;
+    gl.uniform2f(material,plane,slope);
+    gl.uniform3f(camera,x,y,h-plane);
     gl.uniform4fv(geometry,frame.pose);
     gl.uniform4f(patch,cx,cy,2/size,(size/side)**2/12);
     gl.enable(gl.BLEND);
@@ -240,9 +278,16 @@ export function silver(gl,link,floor,software) {
     if (d>=600) return;
     // Reserve the space between the stand and the observer for the
     // mirrored upper works, plus a margin around the foot on all sides.
-    size = 94+.85*d;
-    cx = ex+.425*(x-ex);
-    cy = ey+.425*(y-ey);
+    if (frame.room) {
+      // Keep the walls, seats and pillars on a stable world grid.
+      size = frame.room>=4 ? 304 : 512;
+      cx = 0;
+      cy = frame.room>=4 ? 0 : -18;
+    } else {
+      size = 94+.85*d;
+      cx = ex+.425*(x-ex);
+      cy = ey+.425*(y-ey);
+    }
     try {
       reflect(x,y,h,frame);
       strength = Math.min(1,(600-d)/140);
@@ -255,13 +300,14 @@ export function silver(gl,link,floor,software) {
       gl.disable(gl.BLEND);
       gl.bindVertexArray(null);
       gl.bindFramebuffer(gl.FRAMEBUFFER,null);
-      console.warn("Keeping a matte stand",e.message);
+      console.warn("Keeping a matte floor",e.message);
     }
   }
   function bind() {
     if (strength) {
       gl.uniform4f(area,cx,cy,1/size,strength);
       gl.uniform2f(foot,ex,ey);
+      gl.uniform1i(pavilion,last.room ? 1 : 0);
     } else gl.uniform4f(area,0,0,0,0);
   }
   return {draw,bind,changed:frame=>!failed && last!==frame};
