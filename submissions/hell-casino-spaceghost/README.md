@@ -251,6 +251,7 @@ node checks/menu.mjs http://127.0.0.1:8090/
 node checks/promenade.mjs http://127.0.0.1:8090/
 node checks/crowd.mjs http://127.0.0.1:8090/
 node checks/polish.mjs http://127.0.0.1:8090/
+node checks/arena-reflections.mjs http://127.0.0.1:8090/
 node checks/doom-multiplayer.mjs http://127.0.0.1:8090/ /tmp/hellcasino-proof
 REQUIRE_SPLATS=webgpu node checks/doom-multiplayer.mjs http://127.0.0.1:8090/ /tmp/hellcasino-glass
 # With WebGPU, compare asynchronous and direct path tracing during live play.

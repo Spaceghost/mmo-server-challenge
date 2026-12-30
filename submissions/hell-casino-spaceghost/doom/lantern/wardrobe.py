@@ -181,6 +181,11 @@ def floor_costumes():
     """One tile and one wood reflection for each of Doom's 112 standing poses."""
     sheets = [("wardrobe", "floor-crew", 6, 2, 128, 216)]
     sheets.extend((f"livery-{i}", f"floor-guests-{i}", 5, 5, 96, 160) for i in range(4))
+    floor_plates(sheets)
+
+
+def floor_plates(sheets):
+    """Filter separate poses of a 4× source sheet, with an independent bleed."""
     for name, dest, cols, rows, w, h in sheets:
         # Each box covers four by four samples of a single high-resolution
         # costume. The per-pose filter never sees a neighbouring patch.

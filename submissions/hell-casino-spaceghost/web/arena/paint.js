@@ -1,5 +1,6 @@
 // Only private round sprites are composited over the two native sector renderers.
-import { mobTile, plate } from "./cast-art.js";
+import { mobTile, mobReflection, plate } from "./cast-art.js";
+import { ringMirror } from "./reflection.js";
 import { drawTile, exposure } from "./relight.js";
 import { cast, mobHeight } from "./cast.js";
 import { wallDepth, cacheNames } from "./district.js";
@@ -23,10 +24,14 @@ export function loadCast() {
 export function warmCast(withMobs) {
   plate("packet");
   plate("salvage");
-  if (withMobs) plate("mobs");
-  else {
+  if (withMobs) {
+    plate("mobs");
+    plate("floor-mobs");
+  } else {
     plate("marshal");
     plate("diver");
+    plate("floor-marshal");
+    plate("floor-diver");
   }
 }
 function tile(ctx, sheet, index, x, y, size, mirror, levels, detail) {
@@ -79,8 +84,8 @@ export function ringPainter(canvas, preview = false) {
   const c = canvas.getContext("2d");
   const targetLabel = document.getElementById("ringTarget");
   let vignette;
-  let depths = new Float32Array(640);
-  function scene(p, now, glass, quiet, drawPortal, light, pixels = 640, deck = null) {
+  let depths = new Float32Array(640), savedFloor;
+  function scene(p, now, glass, quiet, drawPortal, light, pixels = 640, deck = null, floorMap = null) {
     loadCast();
     // Keep the engine's coordinates for all poses and rays. On a glazed
     // view the actor layer can resolve the full width of the display.
@@ -103,11 +108,20 @@ export function ringPainter(canvas, preview = false) {
       const floor = deck.sectorAt(u,-v).floorHeight;
       return floor <= 24 ? floor : 0;
     }
+    // Looking back at the promenade can redraw Doom's surface mask.
+    // Preserve this quay's columns in the painter's reusable buffer.
+    if (floorMap && drawPortal) {
+      savedFloor ??= { columns:new Uint8Array(640*400), planes:new Uint8Array(1024) };
+      savedFloor.columns.set(floorMap.columns);
+      savedFloor.planes.set(floorMap.planes);
+      floorMap = savedFloor;
+    }
     const aimingAtExit = drawPortal?.(c, p, now);
     const sn = Math.sin(p.yaw),
       cs = Math.cos(p.yaw),
       eye = ground(p.x,p.y) + (p.flags & 2 ? 20 : p.flags & 4 ? 49 : 41),
       horizon = 200 + p.horizon;
+    const reflect = glass && ringMirror(c,p,eye,floorMap);
     function project(x, y, z) {
       const dx = x - p.x,
         dy = y - p.y,
@@ -215,11 +229,13 @@ export function ringPainter(canvas, preview = false) {
       const actor = glass && plate(p.rivalSkin ? "marshal" : "diver");
       const { side, firing, mirror, index } = rivalPose(p, now, quiet, !actor && !p.rivalSkin);
       behindCover(rival, size, () => {
+        const levels = exposure(light, p.ex, p.ey, rival.floor+(short ? 13 : 27), p.yaw, firing && !quiet ? .32 : 0);
+        if (actor) reflect(rival, rival.y, size, levels,
+          plate(p.rivalSkin ? "floor-marshal" : "floor-diver"), index, mirror);
         if (glass && light) bodyShadow(c, rival, horizon, sn, cs,
           shadowAxis(light, p.ex, p.ey, rival.floor, short ? 25 : 54), short ? 5.5 : 8);
         contact(c, rival.x, rival.y, rival.depth, horizon, short ? 6 : 8.5);
         if (p.rivalFlags & 1) spark(c, rival.x, rival.y - size * 0.48, size * 0.62, "#84dcff");
-        const levels = exposure(light, p.ex, p.ey, rival.floor+(short ? 13 : 27), p.yaw, firing && !quiet ? .32 : 0);
         if (actor) {
           stamp(c, actor, 512, 5, index, rival.x, rival.y, size, mirror, levels, true);
         } else {
@@ -287,6 +303,10 @@ export function ringPainter(canvas, preview = false) {
         const frame = m.hurt ? 3 : m.tell ? 2 : !quiet && Math.floor(m.stride / 10) % 2 ? 1 : 0;
         behindCover(pt, size, () => {
           const shade = m.hp ? 1 : Math.min(1, m.hurt / 5);
+          const mid = pt.floor + (actor.float || 0) + mobHeight(m) / 2;
+          const levels = exposure(light, m.x, m.y, mid, p.yaw);
+          if (reflect) reflect(pt, foot, size, levels, mobReflection(m.kind, p.site===3),
+            4*m.kind + frame, false, true, shade);
           if (glass && light) bodyShadow(c, pt, horizon, sn, cs,
             shadowAxis(light, m.x, m.y, pt.floor+(actor.float || 0), mobHeight(m)), mobHeight(m)*.15,
             shade * (actor.float ? .55 : 1));
@@ -294,8 +314,7 @@ export function ringPainter(canvas, preview = false) {
             shade * (actor.float ? 0.55 : 1));
           if (m.chilled) spark(c, pt.x, foot - size * 0.45, size * 0.47, "#9bdfff");
           if (!m.hp) c.globalAlpha = shade;
-          const mid = pt.floor + (actor.float || 0) + mobHeight(m) / 2;
-          mobTile(c, m.kind, frame, pt.x, foot, size, p.site===3, exposure(light, m.x, m.y, mid, p.yaw), glass);
+          mobTile(c, m.kind, frame, pt.x, foot, size, p.site===3, levels, glass);
           if (m.tell)
             spark(
               c,

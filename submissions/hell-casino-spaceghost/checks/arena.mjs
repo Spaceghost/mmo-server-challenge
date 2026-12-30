@@ -169,8 +169,8 @@ try {
     assert(!(await p.locator("#pop").isVisible()));
   }
   await Promise.all([
-    checkCast(left, nativeCast, ...nativeCast ? ["packet"] : ["marshal", "packet"]),
-    checkCast(right, nativeCast, ...nativeCast ? ["freedoom"] : ["diver", "salvage"]),
+    checkCast(left, nativeCast, ...nativeCast ? ["packet"] : ["marshal", "packet", "floor-marshal"]),
+    checkCast(right, nativeCast, ...nativeCast ? ["freedoom"] : ["diver", "salvage", "floor-diver"]),
   ]);
   assert(a.events.some((e) => e.phase === 2 && e.enemySkin === 1 && e.gun === 12 && e.enemyGun === 4));
   assert(b.events.some((e) => e.phase === 2 && e.enemySkin === 0 && e.gun === 4));
@@ -253,8 +253,8 @@ try {
     .locator('#scene[data-ring-key="moonwake-ring"][data-ring-splats="' + graphics + '"]')
     .waitFor({ timeout: 30000 });
   await Promise.all([
-    checkCast(left, nativeCast, "packet", nativeCast ? "freedoom" : "diver"),
-    checkCast(right, nativeCast, ...nativeCast ? ["packet", "freedoom"] : ["marshal", "salvage"]),
+    checkCast(left, nativeCast, ...nativeCast ? ["packet","freedoom"] : ["packet", "diver", "floor-diver"]),
+    checkCast(right, nativeCast, ...nativeCast ? ["packet", "freedoom"] : ["marshal", "salvage", "floor-marshal"]),
   ]);
   await photo(left, "moonwake-build");
   await photo(right, "moonwake-doom");

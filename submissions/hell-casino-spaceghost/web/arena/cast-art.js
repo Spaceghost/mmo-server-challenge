@@ -9,11 +9,15 @@ const dimensions = {
   packet: [2048, 1536],
   salvage: [3072, 1536],
   mobs: [1280, 1920],
+  "floor-mobs": [448, 1344],
+  "floor-marshal": [800, 1920],
+  "floor-diver": [800, 1920],
 };
 export function plate(name) {
   if (!plates.has(name)) {
     const [width, height] = dimensions[name];
     const image = new Image();
+    if (name.startsWith("floor-")) image.fetchPriority = "low";
     image.src = new URL("../lantern/" + name + ".webp", import.meta.url);
     plates.set(name, null);
     image.decode().then(() => {
@@ -56,6 +60,14 @@ function drownedArt(sheet) {
   c.putImageData(pixels,0,0);drownedSheets.set(sheet,image);
   return image;
 }
+// A local costume pack replaces the whole pose. Never leave a stock
+// reflection underneath a player's own artwork.
+export function mobReflection(kind, drowned) {
+  if (local[Math.floor(kind/3)]?.rows[kind%3] || !plate("mobs")) return;
+  const sheet = plate("floor-mobs");
+  return sheet && drowned ? drownedArt(sheet) : sheet;
+}
+
 export function mobTile(ctx, kind, frame, x, y, size, drowned=false, levels, glass=false) {
   warmMobs();
   const pack = local[Math.floor(kind / 3)],

@@ -24,6 +24,7 @@ for (const [name, w, h] of [
   ["marshal", 2560, 3072], ["diver", 2560, 3072], ["wardrobe", 3072, 1728], ["portraits", 2048, 1536],
   ...[0,1,2,3].map(color => ["livery-" + color, 1920, 3200]),
   ["floor-crew", 960, 992],
+  ["floor-marshal", 800, 1920], ["floor-diver", 800, 1920], ["floor-mobs", 448, 1344],
   ...[0,1,2,3].map(color => ["floor-guests-" + color, 640, 1920]),
 ]) {
   const atlas = readFileSync(new URL("../web/lantern/" + name + ".webp", import.meta.url));

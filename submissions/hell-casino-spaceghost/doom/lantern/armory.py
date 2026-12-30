@@ -1,7 +1,7 @@
 """Filter each independent firing, movement or hand pose before packing it."""
 import subprocess
 
-from wardrobe import ART, HERE, OUT, Sheet, cut, fit
+from wardrobe import ART, HERE, OUT, Sheet, cut, fit, floor_plates
 
 
 def rivals():
@@ -82,9 +82,18 @@ def armory(name, cell, cols, rows):
     atlas.publish(name)
 
 
+def floor_cast():
+    floor_plates([
+        ("marshal", "floor-marshal", 5, 6, 128, 128),
+        ("diver", "floor-diver", 5, 6, 128, 128),
+        ("mobs", "floor-mobs", 4, 6, 80, 80),
+    ])
+
+
 if __name__ == "__main__":
     OUT.mkdir(parents=True, exist_ok=True)
     rivals()
     equipment()
     armory("packet.webp", 256, 4, 3)
     armory("mobs.webp", 160, 4, 6)
+    floor_cast()

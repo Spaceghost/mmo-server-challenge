@@ -250,7 +250,7 @@ try {
           if (bout) {
             loadCast();
             warmCast(false);
-            for (let i = 0; !["marshal","diver","packet","salvage"].every(castPlate); ++i) {
+            for (let i = 0; !["marshal","diver","packet","salvage","floor-marshal","floor-diver"].every(castPlate); ++i) {
               if (i >= 300) throw Error("Missing ring artwork");
               await new Promise(done => setTimeout(done, 80));
             }

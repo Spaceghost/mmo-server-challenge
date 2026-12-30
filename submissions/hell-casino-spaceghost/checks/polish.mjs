@@ -149,11 +149,41 @@ try {
       }
       counts.push(reflected);
     }
-    return { names, min, counts };
+    // See each dealer over the table and then from the same side.
+    // Inspect the cast layer below the pose so a shadow or an upright
+    // patch cannot be mistaken for reflected embroidery.
+    const { tableRooms } = await import("/table-rooms.js");
+    const tables = [];
+    for (const room of tableRooms) {
+      const { x, y, width, key } = room;
+      doom._casino_room_bounds(x-width,x+width,y-264,y+228);
+      for (const [east,north,angle] of [[0,-194,90],[-98,120,0]]) {
+        if (!deck.nav.canWalk(x+east,y+north)) throw Error("Outside "+key);
+        const h = doom._casino_pose(x+east,y+north,angle);
+        const yaw = (90-angle)*Math.PI/180;
+        const ptr = doom._casino_frame(6 | wardrobe.mode), mem = doom.HEAPU8.buffer;
+        const clothes = wardrobe.prepare(doom);
+        if (!clothes) throw Error("No dealer "+key);
+        lightActors(lit, new Uint32Array(mem,ptr,lit.length),
+          new Uint8Array(mem,doom._casino_sprite_mask(),lit.length),
+          4,lights,key,east,north,h,yaw,clothes);
+        const ctx = wardrobe.draw(clothes,lights,key,room,yaw,640,{ x:east,y:north,h,fade:1 });
+        if (!ctx) throw Error("Hidden dealer "+key);
+        const first = clothes.visible.indexOf(1)-1;
+        const sole = 200 + h*clothes.rows[650*first+5]/65536;
+        const rgba = ctx.getImageData(0,0,640,400).data;
+        let reflected = 0;
+        for (let k = 4*640*Math.ceil(sole+4)+3; k < rgba.length; k+=4)
+          if (rgba[k]) ++reflected;
+        tables.push(reflected);
+      }
+    }
+    return { names, min, counts, tables };
   });
   assert.deepEqual(result.names, ["floor-crew", ...[0,1,2,3].map(i => "floor-guests-"+i)]);
   console.log("112 poses, two finishes", result);
   assert.equal(result.counts[0], 0);
+  assert(result.tables.every((n,i) => i%2 ? n > 50 : n === 0));
   assert(result.counts.slice(1).every(n => n > 1000));
 } finally {
   await browser.close();

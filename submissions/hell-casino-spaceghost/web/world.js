@@ -787,24 +787,27 @@ export function createWorld(canvas, interact, revue, arena, [doom, iwad]) {
       lantern.canvas.style.opacity = "1";
       lantern.draw(p.x,p.y,height,p.yaw,viewWidth,viewHeight,pixelRatio,p.horizon);
     }
+    let ringFloor;
     if (glass && river) {
       const sky = capture && doom._casino_sky();
       const planes = capture && doom._casino_floor();
       const mask = sky || planes;
       const memory = doom.HEAPU8.buffer;
       const camera = pavilionCamera(p.ring.key,p.x,p.y,height,p.horizon);
-      river.draw(lantern.canvas,mask && new Uint8Array(memory, mask, 640*400),p.yaw,
+      const columns = mask && new Uint8Array(memory,mask,640*400);
+      const facets = planes && new Uint8Array(memory,doom._casino_facets(),1024);
+      if (facets) ringFloor = { columns, planes:facets };
+      river.draw(lantern.canvas,columns,p.yaw,
         viewWidth*pixelRatio, {
           camera, sky: !!sky || !!camera?.hall?.vista, seconds: reducedMotion.matches ? null : now/1000,
-          finishes: planes ? doom._casino_finishes() : 0,
-          facets: planes && new Uint8Array(memory, doom._casino_facets(), 1024),
+          finishes: planes ? doom._casino_finishes() : 0, facets,
         });
     } else river?.hide();
     const backend = glass ? lantern.backend : "classic";
     if (canvas.dataset.ringSplats !== backend) canvas.dataset.ringSplats = backend;
     costumeExit = false;
     drawRing(p,now,glass,reducedMotion.matches,p.portal && p.site!==2 ? paintExit : null,
-      glass && lights?.get(p.ring.key), viewWidth * pixelRatio, p.ring.wide ? deck : null);
+      glass && lights?.get(p.ring.key), viewWidth * pixelRatio, p.ring.wide ? deck : null, ringFloor);
     projection.finish();
     if (!costumeExit) wardrobe?.hide();
     if (++frames % 5 === 0) {

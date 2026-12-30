@@ -25,7 +25,7 @@ export function floorMask(doom, memory) {
 // The native wall clips are vertical runs. Intersect them with the floor
 // codes under this pose. A wall, a higher step and the runner can all
 // interrupt a reflection in the same column.
-function clips({ columns, planes }, rows, i, feet, floor, end) {
+export function floorPaths({ columns, planes }, feet, floor, end, x0, x1, rows, start) {
   const result = [];
   // Coalesce identical neighbours. On an open stretch of marble this
   // gives Canvas one rectangle for the whole pose, even at the rail.
@@ -33,8 +33,8 @@ function clips({ columns, planes }, rows, i, feet, floor, end) {
   function flush() {
     if (last) (result[last] ??= new Path2D()).rect(left,high,right-left,low-high);
   }
-  for (let x = rows[i+1]; x <= rows[i+2]; ++x) {
-    const band = rows[i+10+x];
+  for (let x = x0; x <= x1; ++x) {
+    const band = rows ? rows[start+x] : 400 << 16;
     const bottom = Math.min(band >>> 16, end);
     if ((band & 65535) > floor || bottom <= floor) continue;
     const column = 400*x;
@@ -60,9 +60,83 @@ function clips({ columns, planes }, rows, i, feet, floor, end) {
   return result;
 }
 
+// Project a rectangle of level floor, clipping the edges at the eye
+// before perspective division. The camera can be outside a doorway.
+export function floorPanel(eye, yaw, x, south, north, z = 0) {
+  const sin = Math.sin(yaw), cos = Math.cos(yaw);
+  function ray(east, y) {
+    const dx = east-eye.x, dy = y-eye.y;
+    return { right: dx*cos-dy*sin, depth: dx*sin+dy*cos };
+  }
+  const path = new Path2D();
+  let start = true;
+  function corner(right, depth) {
+    const u = 320+320*right/depth, v = 200+(eye.horizon || 0)+320*(eye.h-z)/depth;
+    if (start) path.moveTo(u,v);
+    else path.lineTo(u,v);
+    start = false;
+  }
+  let a = ray(-x,north);
+  for (const b of [ray(-x,south), ray(x,south), ray(x,north), a]) {
+    if ((a.depth < 1) !== (b.depth < 1)) {
+      const t = (1-a.depth)/(b.depth-a.depth);
+      corner(a.right+t*(b.right-a.right),1);
+    }
+    if (b.depth >= 1) corner(b.right,b.depth);
+    a = b;
+  }
+  path.closePath();
+  return path;
+}
+
+const dye = dyeCache(40,.18,.89,1024*1024);
+const neutral = [64,64,64,64,64,64];
+
+// The viewing angle varies with distance to the feet, including at
+// the edges of the frame. Use the same light as the upright artwork.
+export function mirrorTile(ctx, paths, tile, pose) {
+  const { sheet, x, y, width, height, levels } = tile;
+  const { depth, centre, above } = pose;
+  const grazing = 1-above/Math.hypot(depth, (centre-320)*depth/320, above);
+  const fade = Math.min(1, (768-depth)/384);
+  for (let m = 1; m < paths.length; ++m) {
+    if (!paths[m]) continue;
+    const { shine, gain, rough } = finish[m];
+    const image = dye(sheet, x, y+(rough ? height : 0), width, height, levels || neutral);
+    ctx.save();
+    ctx.clip(paths[m], "evenodd");
+    ctx.globalAlpha *= fade*gain*(shine+(1-shine)*grazing**5);
+    ctx.translate(pose.x, pose.y);
+    ctx.scale(pose.sx, -pose.sy);
+    ctx.imageSmoothingQuality = "medium";
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(image, -16, -16);
+    ctx.restore();
+  }
+}
+
+// The low oval and chair backs replace Doom's private table sectors.
+// Omit a column if furniture cuts the sight line to the actor's feet.
+function tablePaths(map, rows, i, depth, floor, end) {
+  const path = new Path2D();
+  let a, covered = false;
+  for (let x = rows[i+1]; x <= rows[i+2]+1; ++x) {
+    const free = x <= rows[i+2] && (rows[i+10+x]&65535) <= floor &&
+      map.clip(x,depth) >= 400;
+    if (free && a == null) a = x;
+    if (!free && a != null) {
+      path.rect(a,floor,x-a,end-floor);
+      a = null;
+      covered = true;
+    }
+  }
+  const paths = [];
+  if (covered) paths[map.material] = path;
+  return paths;
+}
+
 export function costumeMirror(atlas) {
   const sheets = [];
-  const dye = dyeCache(40,.18,.89,1024*1024);
   // Leave the upright actors and contact shadows intact if a reflection
   // sheet cannot be decoded. A solo visit needs none of the guest sheets.
   function request(pose) {
@@ -89,31 +163,27 @@ export function costumeMirror(atlas) {
     const pose = rows[i], crew = pose < 12;
     const cols = crew ? 6 : 5;
     const width = crew ? 160 : 128, stride = crew ? 248 : 192;
-    const paths = clips(map, rows, i, feet, floor, end);
+    if (map.panel && (feet || eye.fade === 0)) return;
+    const paths = map.panel ? tablePaths(map, rows, i, depth, floor, end)
+      : floorPaths(map, feet, floor, end, rows[i+1], rows[i+2], rows, i+10);
     if (!paths.length) return;
     const sheet = request(pose).image;
     if (!sheet) return;
     const id = crew ? pose : (pose-12)%25;
     const height = crew && pose >= 4 ? 232 : stride;
     const x = (id%cols)*width, y = Math.floor(id/cols)*2*stride;
-    const horizontal = (rows[i+1]+rows[i+2]+1)/2-320;
-    const grazing = 1-(eye.h-feet)/Math.hypot(depth, horizontal/sy, eye.h-feet);
-    const fade = Math.min(1, (768-depth)/384);
-    for (let m = 1; m < paths.length; ++m) {
-      if (!paths[m]) continue;
-      const { shine, gain, rough } = finish[m];
-      const image = dye(sheet, x, y+(rough ? height : 0), width, height, levels);
+    // Two texels per map unit. The horizontal scale carries the sign
+    // for the three reversed directions of a passenger's gait.
+    if (map.panel) {
       ctx.save();
-      ctx.clip(paths[m]);
-      ctx.globalAlpha *= fade*gain*(shine+(1-shine)*grazing**5);
-      // Blood stores two samples per map unit plus sixteen on every side.
-      // sx keeps the original sign for the three reversed gait directions.
-      ctx.translate(left, 2*sole-top);
-      ctx.scale(sx/2, -sy/2);
-      ctx.imageSmoothingQuality = "medium";
-      ctx.drawImage(image, -16, -16);
-      ctx.restore();
+      ctx.clip(map.panel);
+      ctx.globalAlpha *= eye.fade ?? 1;
     }
+    mirrorTile(ctx, paths, { sheet, x, y, width, height, levels }, {
+      x: left, y: 2*sole-top, sx: sx/2, sy: sy/2,
+      above: eye.h-feet, depth, centre: (rows[i+1]+rows[i+2]+1)/2,
+    });
+    if (map.panel) ctx.restore();
   }
   return { reflect, warm: pose => request(pose).ready };
 }

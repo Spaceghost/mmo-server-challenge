@@ -1,7 +1,7 @@
 import { tableClip } from "./pavilions.js";
 import { fittingClip } from "./parlor-clip.js";
 import { dyeCache } from "./dye.js";
-import { costumeMirror, floorMask } from "./costume-mirror.js";
+import { costumeMirror, floorMask, floorPanel } from "./costume-mirror.js";
 import { fabricLight } from "./bounce.js";
 
 // A display-resolution layer just below the native foreground. Doom supplies
@@ -80,14 +80,14 @@ export async function loadWardrobe() {
     const left = first - rows[i+3]/rows[i+4];
     const xScale = unit/rows[i+4], yScale = rows[i+5]/unit;
     const top = rows[i+6]/unit;
-    if (floor && eye && !coin && key === "promenade")
+    const pavilion = clip && !coin && Math.abs(east) <= origin.width && north >= -264 && north <= 228;
+    if (floor && eye && !coin && (key === "promenade" || pavilion))
       reflect(ctx, floor, eye, rows, i, left, top, xScale, yScale, levels);
     const clips = i+10;
     ctx.save();
     // Doom's floor and ceiling limits are piecewise constant in screen
     // columns. One path per sprite preserves even single-column railings.
     ctx.beginPath();
-    const pavilion = clip && !coin && Math.abs(east) <= origin.width && north >= -264 && north <= 228;
     for (let x = first; x <= last;) {
       const band = rows[clips+x], a = x++;
       while (x <= last && rows[clips+x] === band) ++x;
@@ -168,12 +168,17 @@ export async function loadWardrobe() {
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
     ctx.clearRect(0,0,width,height);
     const clip = origin?.width && eye ? tableClip(origin,eye,yaw) : null;
+    const floor = clip ? {
+      panel: floorPanel(eye,yaw,origin.width,-264,228),
+      material: key === "signal-yard" ? 2 : 3,
+      clip,
+    } : clothes.floor;
     const trim = key === "promenade" && (eye?.fittings || eye?.instruments)
       ? fittingClip(eye, yaw, eye.fittings) : null;
     for (let j = 0; j < n; ++j) {
       if (!visible[j+1]) continue;
       const i = j*stride;
-      actor(rows, i, fields, key, origin, yaw, clip, eye, clothes.floor);
+      actor(rows, i, fields, key, origin, yaw, clip, eye, floor);
       trim?.(ctx, 320*unit/rows[i+5], rows[i+1], rows[i+2]);
     }
     if (canvas.hidden) canvas.hidden = false;
