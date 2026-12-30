@@ -437,6 +437,19 @@ def current_trials(name):
     return data["trials"]
 
 
+def thread_stats(trial):
+    result = []
+    for role, count in [("game", trial["workers"]), ("bot", trial["bot_threads"])]:
+        threads = trial["threads"][role]
+        assert len(threads) == count
+        assert all(298e9 < t["ns"] <= 300e9 for t in threads)
+        assert all(0 <= t["run_ns"] <= t["ns"] and 0 <= t["runnable_ns"] <= t["ns"] for t in threads)
+        cores = sum(t["run_ns"] / t["ns"] for t in threads)
+        wait = sum(t["runnable_ns"] / t["ns"] for t in threads) / count
+        result.extend([round(cores, 3), round(100 * wait, 1)])
+    return result
+
+
 def check_live_ramp():
     trials = current_trials("live-ramp.json")
     ramp, *holds = trials
@@ -467,14 +480,8 @@ def check_live_ramp():
         step, = trial["report"]["steps"]
         c = step["counters"]
         row = [step["players"], step["tick_p95"], step["tick_p99"], c["vis_near"] + c["vis_far"]]
-        for role, count in [("game", 4), ("bot", 6)]:
-            threads = trial["threads"][role]
-            assert len(threads) == count
-            assert all(298e9 < t["ns"] <= 300e9 for t in threads)
-            assert all(t["majflt"] == 0 for t in threads)
-            cores = sum(t["run_ns"] / t["ns"] for t in threads)
-            wait = sum(t["runnable_ns"] / t["ns"] for t in threads) / count
-            row.extend([round(cores, 3), round(100*wait, 1)])
+        assert all(t["majflt"] == 0 for threads in trial["threads"].values() for t in threads)
+        row.extend(thread_stats(trial))
         measured.append(row)
     assert measured == [
         [6500, 556, 1003, 34558719, .704, 41.5, .909, 62.6],
@@ -518,6 +525,47 @@ def check_5600():
         (57, 202, "fail"), (29, 61, "pass"), (46, 302, "fail"),
         (42, 194, "fail"), (19, 28, "pass")]
     print("Verified 10 short holds and both five-minute configurations on four routes at 5,600.")
+
+
+def check_5750():
+    seeds = [42, 371462461, 321857849, 188726638, 718494030]
+    schedule = [(300, "ramp", seed, *pair) for pair in [(3, 3), (4, 6)] for seed in seeds]
+    results = check_routes("holds-5750.json", 5750, schedule)
+    checks = ticks = late = unexpected = faults = 0
+    observed = []
+    for trial, timing in zip(current_trials("holds-5750.json"), results, strict=True):
+        assert trial["sample_seconds"] == 300
+        report = trial["report"]
+        assert report["odds_pass"]
+        step, = report["steps"]
+        c = step["counters"]
+        assert step["missed"] == c["missed_ticks"] == c["use_noreply"] == 0
+        assert c["hotspot_fail"] == c["hotspot_missing"] == 0
+        assert c["probe_fail"] == c["layer_probe_fail"] == c["layer_reason_fail"] == 0
+        assert 2*c["chase_near"] >= c["chase_n"] > 0
+        checks += c["vis_near"] + c["vis_far"]
+        ticks += c["ticks"]
+        if trial["workers"] == 4:
+            assert c["use_late"] == 0
+        late += c["use_late"]
+        unexpected += c["unexpected_rejects"]
+        faults += sum(t["majflt"] for threads in trial["threads"].values() for t in threads)
+        observed.append((*timing, *thread_stats(trial)))
+    assert (checks, ticks, late, unexpected, faults) == (299333306, 344878576, 286, 8, 0)
+    # Jitter, verdict, server cores and runnable wait %, then referee cores and wait %.
+    assert observed == [
+        (85, 241, "fail", 0.604, 26.1, 0.825, 45.1),
+        (71, 127, "fail", 0.6, 24.1, 0.8, 43.1),
+        (124, 327, "fail", 0.601, 25.6, 0.793, 44.7),
+        (330, 701, "void", 0.608, 31.1, 0.826, 50.6),
+        (94, 273, "fail", 0.604, 25.4, 0.816, 44),
+        (47, 123, "fail", 0.609, 34.8, 0.76, 54.4),
+        (66, 438, "fail", 0.607, 33, 0.749, 52.5),
+        (61, 299, "fail", 0.607, 33.5, 0.752, 53.2),
+        (219, 906, "fail", 0.606, 35.9, 0.752, 55.1),
+        (175, 537, "fail", 0.609, 35.1, 0.756, 54.5),
+    ]
+    print("Verified five routes at 5,750 players with both thread configurations.")
 
 
 def check_census(program):
@@ -569,6 +617,7 @@ if __name__ == "__main__":
     check_confirmation()
     check_receive()
     check_5600()
+    check_5750()
     check_live_ramp()
     check_cpu()
     if len(sys.argv) > 1:

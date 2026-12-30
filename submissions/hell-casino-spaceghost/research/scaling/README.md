@@ -456,6 +456,27 @@ Across the eight holds the referee recorded 231,624,293 visibility checks, 268,6
 
 To repeat a row, use the [two commands above](#five-minutes-with-5000-live-clients). Match `HOTSPOT_SEED` and `--seed` to the first column. Set `FANOUT_WORKERS` and `--threads` to the second column. On the server set `FANOUT_ADVANCE_US=10500 FANOUT_RECEIVERS=0 FANOUT_SENDERS=0 FANOUT_GATHER=1 TICK_END_SKIP=0`. On the referee use `--count 5600 --secs 300 --warmup ramp` and leave `--bot-seed 713921` in place. [All eighteen reports and file digests](holds-5600.json) · [Archive checks](../../checks/traffic.py)
 
+#### Five routes at 5,750
+
+I repeated the [5,600-player setup](#four-routes-at-5600) at 5,750, adding the route from [#13](https://github.com/arjaythedev/mmo-server-challenge/pull/13#issuecomment-8120216170). **None of the ten five-minute holds qualified.** Nine missed the timing limits and the referee voided one. The lowest p99 was 123 ms. All 299,333,306 visibility checks passed. The referee counted 344,878,576 player ticks with no misses or dropped connections. It recorded 286 late USE results, no unanswered USEs and 8 unexpected rejections. All 286 late results came from the three-worker runs.
+
+| Seed | Workers / referee threads | Jitter p95 / p99 ms | Input p95 / p99 ms | CPU cores | Time waiting for CPU | Late USE | Verdict |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| 42 | 3 / 3 | 85 / 241 | 85 / 119 | 0.604 / 0.825 | 26.1% / 45.1% | 12 | Fail |
+| 371462461 | 3 / 3 | 71 / 127 | 82 / 108 | 0.600 / 0.800 | 24.1% / 43.1% | 4 | Fail |
+| 321857849 | 3 / 3 | 124 / 327 | 89 / 138 | 0.601 / 0.793 | 25.6% / 44.7% | 73 | Fail |
+| 188726638 | 3 / 3 | 330 / 701 | 101 / 159 | 0.608 / 0.826 | 31.1% / 50.6% | 107 | Void |
+| 718494030 | 3 / 3 | 94 / 273 | 85 / 125 | 0.604 / 0.816 | 25.4% / 44.0% | 90 | Fail |
+| 42 | 4 / 6 | 47 / 123 | 79 / 99 | 0.609 / 0.760 | 34.8% / 54.4% | 0 | Fail |
+| 371462461 | 4 / 6 | 66 / 438 | 78 / 101 | 0.607 / 0.749 | 33.0% / 52.5% | 0 | Fail |
+| 321857849 | 4 / 6 | 61 / 299 | 77 / 97 | 0.607 / 0.752 | 33.5% / 53.2% | 0 | Fail |
+| 188726638 | 4 / 6 | 219 / 906 | 81 / 105 | 0.606 / 0.752 | 35.9% / 55.1% | 0 | Fail |
+| 718494030 | 4 / 6 | 175 / 537 | 80 / 102 | 0.609 / 0.756 | 35.1% / 54.5% | 0 | Fail |
+
+The two CPU columns give the server first and the referee second. CPU usage sums the active threads’ run times as fractions of the measured window. Wait is the mean fraction of that window a thread spent ready to run, waiting for a CPU. These [thread samples and referee reports](holds-5750.json) show how the processes shared CPUs 0–3. The two sets ran at different times, so the figures also reflect other work on the machine.
+
+Repeat the same [hold commands](#four-routes-at-5600) with `--count 5750` and each seed and thread count above. Run `python3 -B checks/traffic.py` to verify the tables.
+
 #### How 6,500 on a ramp became 4,500 in confirmation
 
 On a separate run of [7e4e028](https://github.com/Spaceghost/mmo-server-challenge/commit/7e4e028210e9c4f32b4934ab3102ad9a7d982284), the stock referee passed 1,000 through 6,000 in steps of 1,000. At 7,000 it measured 398 / 516 ms jitter. Its final ramp step at **6,500 passed at 34 / 46 ms**. That population failed when we restarted both processes for five minutes of scoring.
