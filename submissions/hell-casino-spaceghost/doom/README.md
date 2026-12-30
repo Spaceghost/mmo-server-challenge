@@ -561,6 +561,29 @@ git show 5c61580:submissions/hell-casino-spaceghost/web/doom/crowd.js > build/cr
 node research/scaling/passengers.mjs build/crowd-prev.mjs
 ```
 
+### Testing the passenger list in Chromium
+
+The renderer now keeps a direct reference to an actor for each occupied server slot. A full ID check guards every use of that shortcut. If two generations of a slot overlap, the full ID map can still find either one. The browser reuses the viewer's salon origin across an update. When people leave, the first gap tells it how much of the drawing order it can preserve without visiting a single actor.
+
+I ran three more comparisons of the [same decoder](../research/scaling/passenger-trace.mjs) in Chromium 161.0.8219.4 on two logical CPUs. Each ran old, new, new, old in fresh pages. Each column gives the median of six per-page medians or six per-page 95th percentiles, in microseconds per update. The reference is `247bdea`. The measurements include all STATE rows, projection and work up to the native boundary. The test compares the number of placements and removals and a checksum for every run.
+
+| Guests | Moving | Replaced per tick | Ticks | Median before | Median now | p95 before | p95 now |
+| ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| 7,000 | 0 | 0 | 400 | 100 | 95 | 180 | 165 |
+| 7,000 | 700 | 35 at end | 480 | 360 | 237.5 | 540 | 412.5 |
+| 7,000 | 7,000 | 0 | 300 | 1,180 | 1,052.5 | 1,505 | 1,367.5 |
+| 28,000 | 1,800 | 0 | 300 | 997.5 | 680 | 1,282.5 | 875 |
+| 28,000 | 1,800 | 42 at end | 300 | 1,145 | 717.5 | 1,685 | 980 |
+| 28,000 | 1,800 | 42 dispersed | 300 | 1,262.5 | 980 | 1,472.5 | 1,405 |
+
+Dispersed departures force more copying. This trace cycles through the 26,200 stationary slots in steps of 941 and changes their generation. All 1,800 movers stay on board. Results vary with load and the JavaScript optimizer. An earlier trial with all 7,000 people moving took 1,097.5 µs against 1,070 µs for the reference, a 2.6% slowdown.
+
+```sh
+mkdir -p build
+git show 247bdea:submissions/hell-casino-spaceghost/web/doom/crowd.js > build/crowd-prev.mjs
+node research/scaling/passengers.mjs --browser build/crowd-prev.mjs
+```
+
 To compare automatic selection across builds, run the same scripted forward walk and poker seat in a 1000 × 625 Chromium viewport. The check counts updates to the main Doom canvas and measures the 95th percentile of both the gaps between updates and the nontrivial JavaScript frame callbacks. The maximum gap includes stalls at either end of the walk. `traceDraws` counts completed path-tracing submissions on the worker during the same interval. The direct path and native-only modes leave this counter at zero. `renderer` and `finalRenderer` record any change between the beginning and end of the walk. These are browser timings, without a display presentation timestamp. The `deckMs` timer starts at New Game and ends on the first Doom foreground update with the splat deck ready. It stays null if the deck has yet to open when the walk ends. A failed table visit leaves the walking sample intact with `deskMs` set to null. Use `CASINO_VULKAN=1 node checks/frame-pacing.mjs URL splat webgl2` or change the backend to `webgpu` to time the illuminated floor on a native device. The WebRTC gateway covers 400 Doom units per second on a straight, unobstructed course. [Frame sampling script](../checks/frame-pacing.mjs)
 
 ## The Doom menu and demo loop

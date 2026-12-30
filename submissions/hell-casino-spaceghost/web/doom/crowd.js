@@ -15,24 +15,25 @@ export function trackPeople(people) {
   }
 
   function leave(id) {
-    slots[id & 65535] = undefined;
+    const slot = id & 65535;
+    if (ids[slot] === id) slots[slot] = undefined;
     if (people.delete(id)) membership.push(id);
   }
 
-  function state(id, x, y) {
+  function arrive(id, x, y, slot) {
     if (!Number.isFinite(x) || !Number.isFinite(y)) return leave(id);
-    const slot = id & 65535;
-    let q = slots[slot];
-    if (!q || ids[slot] !== id) {
-      q = people.get(id);
-      if (!q) {
-        q = {};
-        people.set(id, q);
-      }
-      ids[slot] = id;
-      slots[slot] = q;
+    let q = people.get(id);
+    if (!q) {
+      q = {};
+      people.set(id, q);
     }
-    if (q.x === x && q.y === y) return;
+    ids[slot] = id;
+    slots[slot] = q;
+    if (q.x !== x || q.y !== y) move(q, id, x, y);
+  }
+
+  function move(q, id, x, y) {
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return leave(id);
     if (q.x === undefined) membership.push(id);
     q.x = x;
     q.y = y;
@@ -41,6 +42,14 @@ export function trackPeople(people) {
       if (moved.length * 8 >= people.size) moved = null;
       else moved.push(id);
     }
+  }
+
+  // Most STATE rows repeat a known position. Keep the common path to
+  // a direct slot check, without allocating a new object or queuing work.
+  function state(id, x, y) {
+    const slot = id & 65535, q = slots[slot];
+    if (!q || ids[slot] !== id) arrive(id, x, y, slot);
+    else if (q.x !== x || q.y !== y) move(q, id, x, y);
   }
 
   function take() {
@@ -58,13 +67,16 @@ export function trackPeople(people) {
 export function createCrowd(doom, mapPosition) {
   const capacity = doom._casino_capacity();
   const active = new Map(), free = [], passengers = [];
+  // The full ID remains authoritative. Two generations can coexist
+  // while a LEAVE is in flight, so keep active as the fallback.
+  const bySlot = new Array(65536);
   const present = q => Number.isFinite(q?.x) && Number.isFinite(q.y);
   const pending = [];
   let serial = 0, originX, originY, revision, viewer, previous, overflow = false;
 
   function reconcile(people, own, self, ids) {
     // Drain departures before boarding anyone, even at capacity.
-    let departed = false;
+    let firstGap = passengers.length;
     for (const id of ids ?? active.keys()) {
       const actor = active.get(id);
       if (!actor) continue;
@@ -73,15 +85,20 @@ export function createCrowd(doom, mapPosition) {
       else {
         doom._casino_peer(actor.slot, 0, 0, 0, 0);
         active.delete(id);
+        if (bySlot[id & 65535] === actor) bySlot[id & 65535] = undefined;
         free.push(actor.slot);
         actor.source = null;
-        departed = true;
+        firstGap = Math.min(firstGap, actor.index);
       }
     }
-    if (departed) {
-      let count = 0;
-      for (const actor of passengers) {
-        if (actor.source) passengers[count++] = actor;
+    // Preserve draw order and leave the unchanged prefix alone.
+    if (firstGap < passengers.length) {
+      let count = firstGap;
+      for (let i = firstGap + 1; i < passengers.length; ++i) {
+        const actor = passengers[i];
+        if (!actor.source) continue;
+        actor.index = count;
+        passengers[count++] = actor;
       }
       passengers.length = count;
     }
@@ -95,15 +112,21 @@ export function createCrowd(doom, mapPosition) {
         overflow = true;
         break;
       }
-      const actor = { id, slot: free.length ? free.pop() : serial++, source };
+      const actor = {
+        id, slot: free.length ? free.pop() : serial++, source,
+        index: passengers.length, pending: false, moving: false,
+        netX: undefined, netY: undefined, x: undefined, y: undefined,
+      };
       active.set(id, actor);
+      bySlot[id & 65535] = actor;
       passengers.push(actor);
     }
   }
 
   function collect(ids) {
     for (const id of ids) {
-      const actor = active.get(id);
+      const fast = bySlot[id & 65535];
+      const actor = fast?.id === id ? fast : active.get(id);
       if (actor && !actor.pending) {
         actor.pending = true;
         pending.push(actor);
@@ -140,7 +163,7 @@ export function createCrowd(doom, mapPosition) {
       actor.pending = false;
       const q = actor.source;
       if (rebase || q.x !== actor.netX || q.y !== actor.netY) {
-        const { x, y } = mapPosition(project(q, self));
+        const { x, y } = mapPosition(project(q, self, origin));
         actor.netX = q.x;
         actor.netY = q.y;
         if (x !== actor.x || y !== actor.y) {

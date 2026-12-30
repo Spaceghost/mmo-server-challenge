@@ -152,6 +152,49 @@ function table(capacity) {
   assert.notEqual(people.get(low), gone);
 }
 
+// A LEAVE for an older generation must not evict its replacement. Exercise
+// sparse mover lists with overlapping low bits and multiple holes, including
+// a cancellation followed by a new position in the same network tick.
+{
+  const { wire, stage, sync, floor } = table(96);
+  const id = n => n * 65536 + 65535;
+  const ids = Array.from({ length: 64 }, (_, i) => 300 + i);
+  ids.splice(6, 0, id(1), id(32768), id(65535));
+  for (const key of ids) wire.state(key, key % 100, 1);
+  sync();
+  const old = new Map(stage.passengers.map(q => [q.id, q]));
+  function check(expected) {
+    sync();
+    assert.deepEqual(stage.passengers.map(q => q.id), expected);
+    for (const q of stage.passengers) {
+      assert.equal(stage.passenger(q.id), q);
+      if (old.has(q.id)) assert.equal(q, old.get(q.id));
+    }
+    for (const key of old.keys()) {
+      if (!expected.includes(key)) assert.equal(stage.passenger(key), undefined);
+    }
+  }
+  check(ids);
+  const hidden = new Set([id(1), 300, 307, 359, 363]);
+  for (const key of hidden) wire.leave(key);
+  wire.state(id(32768), -7, -19);
+  wire.state(id(65535), 37, 55);
+  wire.state(id(2), 80, 90);
+  const live = ids.filter(key => !hidden.has(key)).concat(id(2));
+  check(live);
+  wire.leave(id(65535));
+  wire.state(id(65535), 38, 56);
+  wire.state(id(32768), -8, -20);
+  check(live);
+  wire.state(id(2), Infinity, 1);
+  wire.leave(id(1));
+  wire.state(id(3), 7, 14);
+  check(live.slice(0, -1).concat(id(3)));
+  floor.self = null;
+  check([]);
+  assert.equal(stage.passenger(id(3)), undefined);
+}
+
 // Reproducible interleaving of quiet frames, movement, churn, skipped events
 // and steps across a salon boundary. Check every occupied slot on every tick.
 {

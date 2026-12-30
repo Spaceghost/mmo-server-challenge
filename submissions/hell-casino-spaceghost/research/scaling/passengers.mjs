@@ -1,123 +1,106 @@
 // Time STATE decoding through the browser's slot map and WAD projection.
-// Usage: node research/scaling/passengers.mjs [earlier-crowd.mjs]
+// Usage: node research/scaling/passengers.mjs [--browser] [earlier-crowd.mjs]
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { pathToFileURL } from "node:url";
-import { performance } from "node:perf_hooks";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { decodeDeck } from "../../web/deck.js";
-import { toMap, salonCenter } from "../../web/coordinates.js";
 import * as current from "../../web/doom/crowd.js";
+import { trace, run } from "./passenger-trace.mjs";
 
-const bytes = readFileSync(new URL("../../web/maps/hellcasino.wad", import.meta.url));
-const deck = decodeDeck(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
-function project(q, self) {
-  const p = toMap(q, salonCenter(self), false);
-  const s = deck.nav.onDeck(p.x, p.y);
-  return { x: s.x / deck.units, z: -s.y / deck.units };
-}
-const mapPosition = q => ({ x: Math.round(q.x * deck.units), y: Math.round(-q.z * deck.units) });
-const point = id => ({ x: 4893 + id * 941 % 215, y: 4893 + id * 311 % 215 });
-
-// Reuse packet payloads. IDs 1..moving alternate between two positions.
-// Each tick replaces the last 'turn' slots with fresh IDs.
-function trace(size, moving, turn, ticks) {
-  const ids = Array.from({ length: size }, (_, i) => i + 1);
-  const frames = [];
-  let next = size + 1;
-  for (let tick = 0; tick < ticks; ++tick) {
-    const leave = [], states = [];
-    for (let i = size - turn; i < size; ++i) {
-      leave.push(ids[i]);
-      ids[i] = next++;
-    }
-    for (let start = 0; start < size; start += 105) {
-      const count = Math.min(105, size - start);
-      const b = new DataView(new ArrayBuffer(6 + 13 * count));
-      b.setUint32(0, tick, true);
-      b.setUint16(4, count, true);
-      for (let i = 0; i < count; ++i) {
-        const id = ids[start + i], p = point(id), k = 6 + 13 * i;
-        b.setUint32(k, id, true);
-        b.setFloat32(k + 4, p.x + (id <= moving && tick % 2 === 0 ? 1 : 0), true);
-        b.setFloat32(k + 8, p.y, true);
-      }
-      states.push(b);
-    }
-    frames.push({ leave, states });
-  }
-  return frames;
-}
-
-function run({ createCrowd, trackPeople }, size, frames) {
-  let writes = 0, removals = 0, sum = 0;
-  const stage = createCrowd({
-    _casino_capacity: () => 65536,
-    _casino_peer(slot, x, y, live, id) {
-      writes += live;
-      removals += 1 - live;
-      // Compare requests regardless of the order of independent slots.
-      const h = Math.imul(35, slot) ^ Math.imul(23, x) ^ Math.imul(11, y) ^ id;
-      sum = (sum + Math.imul(h, h ^ (h >>> 13))) | 0;
-    },
-  }, mapPosition);
-  const people = new Map(), feed = trackPeople?.(people);
-  const self = { x: 5000, y: 5000 };
-  const floor = { people, self, own: 0, origin: salonCenter(self), project };
-  for (let id = 1; id <= size; ++id) people.set(id, point(id));
-  stage.sync(floor);
-
-  const times = [];
-  const start = process.cpuUsage();
-  for (const { leave, states } of frames) {
-    const now = performance.now();
-    for (const id of leave) {
-      if (feed) feed.leave(id);
-      else people.delete(id);
-    }
-    for (const b of states) {
-      const count = b.getUint16(4, true);
-      for (let i = 0; i < count; ++i) {
-        const k = 6 + 13 * i, id = b.getUint32(k, true);
-        const x = b.getFloat32(k + 4, true), y = b.getFloat32(k + 8, true);
-        if (feed) feed.state(id, x, y);
-        else {
-          let guest = people.get(id);
-          if (!guest) people.set(id, guest = {});
-          guest.x = x;
-          guest.y = y;
-        }
-      }
-    }
-    if (feed) floor.delta = feed.take();
-    stage.sync(floor);
-    times.push((performance.now() - now) * 1000);
-  }
-  const cpu = process.cpuUsage(start);
-  assert.equal(stage.passengers.length, size);
-  times.sort((a, b) => a - b);
-  const percentile = p => Math.round(times[Math.floor(p * times.length)]);
-  return {
-    median: percentile(0.5), p95: percentile(0.95),
-    cpu: Math.round((cpu.user + cpu.system) / times.length),
-    checks: [writes, removals, sum],
+// Use a new page per version so the JIT only sees one slot allocator.
+// Intercept every request. No live server or network access is needed.
+async function browserRun(earlier) {
+  const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || "playwright-core");
+  const browser = await chromium.launch({
+    executablePath: process.env.CHROME_BIN,
+    args: ["--disable-dev-shm-usage", "--disable-gpu", "--no-first-run"],
+  });
+  const site = "https://crowd.test";
+  const headers = {
+    "cross-origin-opener-policy": "same-origin",
+    "cross-origin-embedder-policy": "require-corp",
+    "cache-control": "no-store",
   };
+  const versions = earlier ? ["before", "now", "now", "before"] : ["now"];
+  let reference;
+  try {
+    console.error("Chromium", browser.version());
+    console.log("version,people,moving,replaced,ticks,stride,median_us,p95_us,placements,removals,checksum");
+    for (const version of versions) {
+      const page = await browser.newPage();
+      try {
+        await page.route("**/*", route => {
+          const { origin, pathname } = new URL(route.request().url());
+          if (origin !== site) return route.abort();
+          if (pathname === "/") {
+            return route.fulfill({ headers, contentType: "text/html", body: "<!doctype html>" });
+          }
+          if (!pathname.startsWith("/web/") && pathname !== "/research/scaling/passenger-trace.mjs") {
+            return route.abort();
+          }
+          const file = new URL("../.." + pathname, import.meta.url);
+          return route.fulfill({
+            headers,
+            path: version === "before" && pathname === "/web/doom/crowd.js" ? earlier : fileURLToPath(file),
+            contentType: pathname.endsWith(".wad") ? "application/octet-stream" : "text/javascript",
+          });
+        });
+        await page.goto(site + "/");
+        const data = await page.evaluate(async () => {
+          if (!crossOriginIsolated) throw Error("Need a high resolution timer");
+          const { trace, run } = await import("/research/scaling/passenger-trace.mjs");
+          const { decodeDeck } = await import("/web/deck.js");
+          const crowd = await import("/web/doom/crowd.js");
+          const deck = decodeDeck(await (await fetch("/web/maps/hellcasino.wad")).arrayBuffer());
+          run(deck, crowd, 640, trace(640, 32, 0, 400));
+          const rows = [];
+          for (const params of [
+            [7000, 0, 0, 400, 1], [7000, 700, 35, 480, 1], [7000, 7000, 0, 300, 1],
+            [28000, 1800, 0, 300, 1], [28000, 1800, 42, 300, 1], [28000, 1800, 42, 300, 941],
+          ]) {
+            const frames = trace(...params);
+            run(deck, crowd, params[0], frames.slice(0, 48));
+            const { median, p95, checks } = run(deck, crowd, params[0], frames);
+            rows.push({ params, median, p95, checks });
+          }
+          return rows;
+        });
+        const checks = data.map(row => row.checks);
+        reference ??= checks;
+        assert.deepEqual(checks, reference);
+        for (const r of data) {
+          console.log([version, ...r.params, r.median, r.p95, ...r.checks].join(","));
+        }
+      } finally {
+        await page.close();
+      }
+    }
+  } finally {
+    await browser.close();
+  }
 }
+if (process.argv[2] === "--browser") {
+  await browserRun(process.argv[3]);
+} else {
+  const bytes = readFileSync(new URL("../../web/maps/hellcasino.wad", import.meta.url));
+  const deck = decodeDeck(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
 
-const before = process.argv[2] && await import(pathToFileURL(process.argv[2]));
-const order = before ? [before, current, current, before] : [current];
-const warm = trace(640, 16, 4, 200);
-for (const version of order) run(version, 640, warm);
-console.log("version,people,moving,replaced,ticks,median_us,p95_us,cpu_us,placements,removals,checksum");
-for (const params of [
-  [7000, 0, 0, 360], [7000, 700, 35, 360], [7000, 7000, 0, 360],
-  [28000, 1800, 0, 180], [28000, 1800, 42, 180],
-]) {
-  const frames = trace(...params);
-  let expected;
-  for (const version of order) {
-    const { median, p95, cpu, checks } = run(version, params[0], frames);
-    expected ??= checks;
-    assert.deepEqual(checks, expected);
-    console.log([version === current ? "now" : "before", ...params, median, p95, cpu, ...checks].join(","));
+  const before = process.argv[2] && await import(pathToFileURL(process.argv[2]));
+  const order = before ? [before, current, current, before] : [current];
+  const warm = trace(640, 16, 4, 200);
+  for (const version of order) run(deck, version, 640, warm);
+  console.log("version,people,moving,replaced,ticks,median_us,p95_us,cpu_us,placements,removals,checksum");
+  for (const params of [
+    [7000, 0, 0, 360], [7000, 700, 35, 360], [7000, 7000, 0, 360],
+    [28000, 1800, 0, 180], [28000, 1800, 42, 180],
+  ]) {
+    const frames = trace(...params);
+    let expected;
+    for (const version of order) {
+      const { median, p95, cpu, checks } = run(deck, version, params[0], frames);
+      expected ??= checks;
+      assert.deepEqual(checks, expected);
+      console.log([version === current ? "now" : "before", ...params, median, p95, cpu, ...checks].join(","));
+    }
   }
 }

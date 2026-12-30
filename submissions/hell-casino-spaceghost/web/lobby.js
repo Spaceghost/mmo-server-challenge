@@ -541,8 +541,8 @@ function position() {
 function center(p) {
   return separate ? { x: 1600, y: 2200 } : salonCenter(p);
 }
-function project(q, self = position()) {
-  const m = toMap(q, center(self || { x: 200, y: 200 }), separate);
+function project(q, self = position(), origin = center(self || { x: 200, y: 200 })) {
+  const m = toMap(q, origin, separate);
   const safe = deck.nav.onDeck(m.x, m.y);
   return { x: safe.x / deck.units, z: -safe.y / deck.units };
 }
