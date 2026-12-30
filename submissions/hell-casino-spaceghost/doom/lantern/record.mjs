@@ -133,7 +133,7 @@ try {
         const [doom, iwad, build, lights, gratuity, wardrobe] = await Promise.all([
           createDoom(), resources(mapBytes), openBuild(), loadLights(), loadGratuity(), loadWardrobe(),
         ]);
-        await installDie(doom);
+        await Promise.all([installDie(doom), wardrobe.warmFloor()]);
         doom.FS.writeFile("/doom2.wad", new Uint8Array(iwad));
         doom._casino_boot();
         if (!doom._casino_tick()) throw Error("No MAP01");

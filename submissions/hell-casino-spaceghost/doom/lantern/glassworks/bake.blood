@@ -50,6 +50,14 @@ priv fn lamps_from(mut src: std.bytes.Reader, mut panels: Vec<Panel>, count: u32
 priv fn bake(data: [u8]) -> Vec<u8> fails { std.Malformed } {
     let src = std.bytes.Reader.new(data)
     let .Some(magic) = src.u32_le() else { fail std.Malformed { at: src.pos() } }
+    if magic == 0x03524348 {
+        let .Some(w) = src.u32_le() else { fail std.Malformed { at: src.pos() } }
+        let .Some(h) = src.u32_le() else { fail std.Malformed { at: src.pos() } }
+        if w == 0 || h == 0 || w > 128 || h > 216 || src.remaining() != w.to_u64()*h.to_u64()*4 {
+            fail std.Malformed { at: src.pos() }
+        }
+        return reflected_pose(data[12..], w.to_u64(), h.to_u64())
+    }
     if magic == 0x014d4748 {
         if src.remaining() != 320*320*2 { fail std.Malformed { at: src.pos() } }
         return mint_metal(data[4..],320)

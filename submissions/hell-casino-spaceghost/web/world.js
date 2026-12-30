@@ -637,7 +637,7 @@ export function createWorld(canvas, interact, revue, arena, [doom, iwad]) {
       pixelRatio, camera.horizon, returning ? gate.y : ringMouth.y);
     if (now - lens.at >= interval || lens.gate !== gate || previewGlass !== lens.glass) {
       let frame;
-      const publicMode = glass ? 6 | (wardrobe?.mode ?? 0) : 2;
+      const publicMode = glass ? 6 | 4096 | (wardrobe?.mode ?? 0) : 2;
       if (native === doom) {
         doom._casino_ring(returning ? -1 : 1, camera.horizon);
         doom._casino_pose(x, y, 90 - camera.yaw / toRad);

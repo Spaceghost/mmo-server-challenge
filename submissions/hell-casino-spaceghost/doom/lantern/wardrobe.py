@@ -177,5 +177,34 @@ def passenger_sheet(lumps, name):
     return sheet
 
 
+def floor_costumes():
+    """One tile and one wood reflection for each of Doom's 112 standing poses."""
+    sheets = [("wardrobe", "floor-crew", 6, 2, 128, 216)]
+    sheets.extend((f"livery-{i}", f"floor-guests-{i}", 5, 5, 96, 160) for i in range(4))
+    for name, dest, cols, rows, w, h in sheets:
+        # Each box covers four by four samples of a single high-resolution
+        # costume. The per-pose filter never sees a neighbouring patch.
+        data = subprocess.check_output([
+            "magick", str(OUT/(name+".webp")), "-colorspace", "RGB", "-filter", "Box",
+            "-resize", "25%", "-colorspace", "sRGB", "-depth", "8", "rgba:-",
+        ])
+        stride = 4*w*cols
+        assert len(data) == stride*h*rows
+        sheet = Sheet(cols*(w+32), 2*rows*(h+32))
+        with tempfile.TemporaryDirectory() as directory:
+            src, dst = Path(directory)/"uniform", Path(directory)/"floor"
+            for i in range(cols*rows):
+                # The last eight crew members use the first 800 of 864 rows.
+                height = 200 if name == "wardrobe" and i >= 4 else h
+                start = (i//cols)*h*stride + (i%cols)*w*4
+                frame = b"".join(data[p:p+4*w] for p in range(start,start+height*stride,stride))
+                src.write_bytes(struct.pack("<4sII", b"HCR\3", w, height) + frame)
+                subprocess.run([BAKER, src, dst], check=True)
+                sheet.place(dst.read_bytes(), w+32, 2*(height+32),
+                            (i%cols)*(w+32), 2*(i//cols)*(h+32))
+        sheet.publish(dest+".webp")
+
+
 if __name__ == "__main__":
     wardrobe()
+    floor_costumes()

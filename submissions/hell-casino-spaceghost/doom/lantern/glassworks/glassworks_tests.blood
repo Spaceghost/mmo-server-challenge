@@ -260,6 +260,42 @@ test "Doom's translations dye the coat while preserving the buttons" {
     assert cloth[36] > cloth[24]
 }
 
+test "floor reflections preserve dye and broaden above the hem" {
+    let seam = Stitch { xx: 3.5, xy: -0.82, yy: 1.7, weight: 0.22 }
+    let boot = reflected_cloth(seam,0.0,0.037)
+    let tile = reflected_cloth(seam,75.0,0.014)
+    let floor = reflected_cloth(seam,75.0,0.037)
+    assert boot.y > 0.0 && floor.y == boot.y
+    assert boot.x < tile.x && tile.x < floor.x && floor.x < floor.z
+    assert boot.x*boot.z > boot.y*boot.y
+    let pixels = [0u8; 256]
+    pixels[0] = 217
+    pixels[1] = 78
+    pixels[2] = 60
+    pixels[3] = 255
+    pixels[4] = 255
+    let coat = reflected_pose(pixels,1,64)
+    let size: u64 = 4*33*96
+    assert coat.len() == 2*size
+    let centre: u64 = 4*(16*33+16)
+    assert coat[centre+3] > coat[centre+size+3]
+    let power = [0u64; 2]
+    for i in 0..(2*33*96) {
+        let a = coat[4*i+3]
+        power[i/(33*96)] += a.to_u64()
+        if a > 0 {
+            assert coat[4*i]==217 && coat[4*i+1]==78 && coat[4*i+2]==60
+        }
+    }
+    assert power[0] >= 244 && power[0] <= 266
+    assert power[1] >= 223 && power[1] <= 276
+}
+
+test "empty costumes stay clear on both finishes" {
+    let coat = reflected_pose([240,57,36,0],1,1)
+    for b in coat { assert b == 0 }
+}
+
 test "a lamp across a partition casts a soft edge on either side" {
     let panel = Panel { axis: 0, plane: 0.0, u0: -10.0, u1: 10.0, v0: -10.0, v1: 10.0 }
     let eye = Direction { x: 10.0, y: 0.0, z: 0.0 }

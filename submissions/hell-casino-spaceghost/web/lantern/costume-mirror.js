@@ -1,0 +1,119 @@
+// Doom's surfaces[x][y] indexes the same signed-height facet as the
+// grain and light pass. Only polished horizontal faces can reflect.
+// Numbers match the one-based finish IDs in doom/engine/facets.h.
+import { dyeCache } from "./dye.js";
+
+const finish = [
+  null,
+  { shine: .11, gain: .65, rough: true },   // teak
+  { shine: .16, gain: .65, rough: true },   // parquet
+  { shine: .29, gain: .96, rough: false },  // marble
+  null, null,                               // runner, damask
+  { shine: .40, gain: .82, rough: true },   // iron
+];
+
+export function floorMask(doom, memory) {
+  const src = doom._casino_floor?.();
+  if (!src || !doom._casino_facets) return;
+  const facets = doom._casino_facets();
+  return {
+    columns: new Uint8Array(memory, src, 640*400),
+    planes: new Uint8Array(memory, facets, 1024),
+  };
+}
+
+// The native wall clips are vertical runs. Intersect them with the floor
+// codes under this pose. A wall, a higher step and the runner can all
+// interrupt a reflection in the same column.
+function clips({ columns, planes }, rows, i, feet, floor, end) {
+  const result = [];
+  // Coalesce identical neighbours. On an open stretch of marble this
+  // gives Canvas one rectangle for the whole pose, even at the rail.
+  let last = 0, left, right, high, low;
+  function flush() {
+    if (last) (result[last] ??= new Path2D()).rect(left,high,right-left,low-high);
+  }
+  for (let x = rows[i+1]; x <= rows[i+2]; ++x) {
+    const band = rows[i+10+x];
+    const bottom = Math.min(band >>> 16, end);
+    if ((band & 65535) > floor || bottom <= floor) continue;
+    const column = 400*x;
+    for (let y = floor; y < bottom;) {
+      const code = columns[column+y], first = y++;
+      while (y < bottom && columns[column+y] === code) ++y;
+      if (!code || code === 255) continue;
+      const p = 4*code, material = planes[p];
+      if (planes[p+1] !== 2 || !finish[material]) continue;
+      const height = planes[p+2] + 256*planes[p+3] - (planes[p+3] >= 128 ? 65536 : 0);
+      if (height !== feet) continue;
+      if (material !== last || x !== right || first !== high || y !== low) {
+        flush();
+        last = material;
+        left = x;
+        high = first;
+        low = y;
+      }
+      right = x+1;
+    }
+  }
+  flush();
+  return result;
+}
+
+export function costumeMirror(atlas) {
+  const sheets = [];
+  const dye = dyeCache(40,.18,.89,1024*1024);
+  // Leave the upright actors and contact shadows intact if a reflection
+  // sheet cannot be decoded. A solo visit needs none of the guest sheets.
+  function request(pose) {
+    const crew = pose < 12, key = crew ? 0 : 1+Math.floor((pose-12)/25);
+    if (sheets[key]) return sheets[key];
+    const sheet = sheets[key] = {};
+    const source = crew ? atlas("floor-crew",960,992,"low")
+      : atlas("floor-guests-"+(key-1),640,1920,"low");
+    sheet.ready = source.then(image => { sheet.image = image; });
+    sheet.ready.catch(e => console.warn("Keeping the contact shadows", e.message));
+    return sheet;
+  }
+
+  function reflect(ctx, map, eye, rows, i, left, top, sx, sy, levels) {
+    const feet = rows[i+9]/65536;
+    const depth = 320/sy;
+    if (depth >= 768 || eye.h <= feet || rows[i] >= 112) return;
+    const sole = 200+(eye.horizon || 0)+(eye.h-feet)*sy;
+    // A standing patch is parallel to the picture plane. Mirroring its
+    // height in world space maps its top to 2*sole-top at the same depth.
+    const floor = Math.max(0, Math.ceil(sole));
+    const end = Math.min(400, Math.ceil(2*sole-top+8*sy));
+    if (end <= floor) return;
+    const pose = rows[i], crew = pose < 12;
+    const cols = crew ? 6 : 5;
+    const width = crew ? 160 : 128, stride = crew ? 248 : 192;
+    const paths = clips(map, rows, i, feet, floor, end);
+    if (!paths.length) return;
+    const sheet = request(pose).image;
+    if (!sheet) return;
+    const id = crew ? pose : (pose-12)%25;
+    const height = crew && pose >= 4 ? 232 : stride;
+    const x = (id%cols)*width, y = Math.floor(id/cols)*2*stride;
+    const horizontal = (rows[i+1]+rows[i+2]+1)/2-320;
+    const grazing = 1-(eye.h-feet)/Math.hypot(depth, horizontal/sy, eye.h-feet);
+    const fade = Math.min(1, (768-depth)/384);
+    for (let m = 1; m < paths.length; ++m) {
+      if (!paths[m]) continue;
+      const { shine, gain, rough } = finish[m];
+      const image = dye(sheet, x, y+(rough ? height : 0), width, height, levels);
+      ctx.save();
+      ctx.clip(paths[m]);
+      ctx.globalAlpha *= fade*gain*(shine+(1-shine)*grazing**5);
+      // Blood stores two samples per map unit plus sixteen on every side.
+      // sx keeps the original sign for the three reversed gait directions.
+      ctx.translate(left, 2*sole-top);
+      ctx.scale(sx/2, -sy/2);
+      ctx.imageSmoothingQuality = "medium";
+      ctx.drawImage(image, -16, -16);
+      ctx.restore();
+    }
+  }
+  return { reflect, warm: pose => request(pose).ready };
+}

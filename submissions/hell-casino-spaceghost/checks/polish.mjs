@@ -1,0 +1,160 @@
+// Exercise the floor response alone, then pass actual MAP01 poses and
+// column clips through the wardrobe. No server population is required.
+import assert from "node:assert/strict";
+import { graphicsArgs } from "./graphics.mjs";
+const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || "playwright-core");
+const [base] = process.argv.slice(2);
+const browser = await chromium.launch({
+  executablePath: process.env.CHROME_BIN,
+  args: graphicsArgs("classic"), timeout: 120000,
+});
+try {
+  const page = await browser.newPage();
+  const url = new URL("polish", base).href;
+  await page.route(url, r => r.fulfill({ contentType: "text/html", body: "<!doctype html>" }));
+  await page.goto(url);
+  const result = await page.evaluate(async () => {
+    const { costumeMirror, floorMask } = await import("/lantern/costume-mirror.js");
+    const canvas = document.createElement("canvas");
+    canvas.width = 640;
+    canvas.height = 400;
+    const c = canvas.getContext("2d", { willReadFrequently: true });
+    const rows = new Int32Array(650);
+    const columns = new Uint8Array(640*400), planes = new Uint8Array(1024);
+    const map = { columns, planes }, eye = { h: 16 }, white = Array(6).fill(64);
+    for (let id = 1; id <= 6; ++id) planes.set([id,2,232,255],id*4); // -24
+    planes.set([3,2,0,0],28); // step
+    planes.set([3,1,232,255],32); // wall
+    rows[0] = 12;
+    rows[1] = 296;
+    rows[2] = 343;
+    rows[9] = -24*65536;
+    rows.fill(400<<16,10);
+    function run(mirror, flip = false) {
+      c.clearRect(0,0,640,400);
+      mirror.reflect(c, map, eye, rows, 0, flip ? 344 : 296, 168, flip ? -1 : 1, 1, white);
+      return (x,y) => c.getImageData(x,y,1,1).data;
+    }
+    let requested = 0;
+    const paint = costumeMirror(async (_name, w, h) => {
+      ++requested;
+      const sheet = document.createElement("canvas");
+      sheet.width = w;
+      sheet.height = h;
+      const p = sheet.getContext("2d");
+      p.fillStyle = "red";
+      p.fillRect(0,0,64,192);
+      p.fillStyle = "blue";
+      p.fillRect(64,0,64,192);
+      p.fillStyle = "lime";
+      p.fillRect(0,192,128,192);
+      return sheet;
+    });
+    columns.fill(4);
+    run(paint);
+    if (requested) throw Error("Costume download over the runner");
+    columns.fill(3);
+    // A break in one column must leave the rest of that column intact.
+    for (const [j, code] of [0,1,2,3,4,5,6,7,8,255].entries())
+      columns.fill(code,(300+j)*400+250,(300+j)*400+265);
+    rows[10+310] = 250<<16;
+    rows[10+311] |= 241;
+    await paint.warm(12);
+    const pixel = run(paint);
+    for (let x = 300; x < 310; ++x) {
+      const code = columns[x*400+252], p = pixel(x,252);
+      if ([1,2,6].includes(code) ? !p[1] : code === 3 ? !p[0] : p[3])
+        throw Error("Wrong finish " + code);
+      if (!pixel(x,249)[3] || !pixel(x,265)[3]) throw Error("Broken column");
+    }
+    if (pixel(310,250)[3] || pixel(311,251)[3] || pixel(318,239)[3] ||
+        pixel(295,246)[3] || pixel(344,246)[3] || !pixel(320,240)[3])
+      throw Error("Clip leaked past the sole, wall or patch");
+    if (!pixel(314,249)[0] || !run(paint,true)(314,249)[2])
+      throw Error("Reversed facing");
+    eye.horizon = 8;
+    if (run(paint)(320,247)[3] || !pixel(320,248)[3]) throw Error("Shifted exit view");
+    eye.horizon = 0;
+    let attempts = 0;
+    const unavailable = costumeMirror(async () => { ++attempts; throw Error("Blocked sheet"); });
+    run(unavailable);
+    await Promise.resolve();
+    if (run(unavailable)(320,250)[3] || attempts !== 1) throw Error("Missing sheet fallback");
+    rows[0] = 112;
+    if (run(paint)(320,250)[3] || requested !== 1) throw Error("Airborne coin");
+    rows.fill(400<<16,10);
+    const names = [];
+    const mirror = costumeMirror(async (name,w,h,priority) => {
+      names.push(name);
+      const img = new Image();
+      img.src = "/lantern/" + name + ".webp";
+      await img.decode();
+      if (img.width !== w || img.height !== h || priority !== "low") throw Error(name);
+      return img;
+    });
+    let min = Infinity;
+    for (let pose = 0; pose < 112; ++pose) {
+      rows[0] = pose;
+      rows[2] = pose < 12 ? 359 : 343;
+      await mirror.warm(pose);
+      for (const id of [1,3]) {
+        columns.fill(id);
+        run(mirror);
+        const data = c.getImageData(296,240,64,84).data;
+        let coverage = 0;
+        for (let i = 3; i < data.length; i += 4) if (data[i]) ++coverage;
+        if (coverage < 150) throw Error("Empty reflection " + pose + "/" + id);
+        min = Math.min(min, coverage);
+      }
+    }
+    const [{ default: createDoom }, { resources }, { mapBytes }, { loadWardrobe },
+      { lightActors, loadLights }, { deck }] = await Promise.all([
+      "doom/engine","doom/resources","map","lantern/wardrobe","lantern/bounce","layout",
+    ].map(file => import("/" + file + ".js")));
+    const [doom, wad, wardrobe, lights] = await Promise.all([
+      createDoom(), resources(mapBytes), loadWardrobe(), loadLights(),
+    ]);
+    doom.FS.writeFile("/doom2.wad", new Uint8Array(wad));
+    doom._casino_boot();
+    if (!doom._casino_tick()) throw Error("No MAP01");
+    doom._casino_frame(6);
+    if (floorMask(doom, doom.HEAPU8.buffer)) throw Error("Stale floor");
+    await wardrobe.warmFloor();
+    const lit = new Uint32Array(640*400);
+    // At the first viewpoint the runner and the rail hide all polished
+    // faces under the nearby cast. Then face the tiled aisle from three angles.
+    const counts = [];
+    for (const [x,y,angle] of [[0,-165,90],[532,346,0],[548,160,36],[760,124,90]]) {
+      if (!deck.nav.canWalk(x,y)) throw Error("Camera outside the aisle");
+      const h = doom._casino_pose(x,y,angle), yaw = (90-angle)*Math.PI/180;
+      const ptr = doom._casino_frame(6 | 4096 | wardrobe.mode), mem = doom.HEAPU8.buffer;
+      const clothes = wardrobe.prepare(doom);
+      if (!clothes?.floor) throw Error("Missing cast or floor");
+      let reflected = 0;
+      lightActors(lit, new Uint32Array(mem,ptr,lit.length),
+        new Uint8Array(mem, doom._casino_sprite_mask(),lit.length),
+        1,lights,"promenade",x,y,h,yaw,clothes);
+      function draw(cast) {
+        const ctx = wardrobe.draw(cast,lights,"promenade",null,yaw,640,{x,y,h});
+        return ctx?.getImageData(0,0,640,400).data;
+      }
+      const a = draw({ ...clothes, floor: null }), b = draw(clothes);
+      if (!a) throw Error("Unlit wardrobe");
+      const { columns, planes } = clothes.floor;
+      for (let i = 0; i < lit.length; ++i) {
+        if (b[4*i+3] <= a[4*i+3]) continue;
+        const k = 4*columns[(i%640)*400+Math.floor(i/640)];
+        if (planes[k+1] !== 2 || ![1,2,3,6].includes(planes[k])) throw Error("Off floor");
+        ++reflected;
+      }
+      counts.push(reflected);
+    }
+    return { names, min, counts };
+  });
+  assert.deepEqual(result.names, ["floor-crew", ...[0,1,2,3].map(i => "floor-guests-"+i)]);
+  console.log("112 poses, two finishes", result);
+  assert.equal(result.counts[0], 0);
+  assert(result.counts.slice(1).every(n => n > 1000));
+} finally {
+  await browser.close();
+}

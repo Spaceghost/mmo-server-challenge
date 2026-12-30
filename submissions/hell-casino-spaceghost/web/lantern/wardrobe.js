@@ -1,6 +1,7 @@
 import { tableClip } from "./pavilions.js";
 import { fittingClip } from "./parlor-clip.js";
 import { dyeCache } from "./dye.js";
+import { costumeMirror, floorMask } from "./costume-mirror.js";
 import { fabricLight } from "./bounce.js";
 
 // A display-resolution layer just below the native foreground. Doom supplies
@@ -52,8 +53,9 @@ export async function loadWardrobe() {
   const visible = new Uint8Array(65);
   const dye = dyeCache(32, .16, .96, 8*1024*1024);
 
-  function fabric(pose, top, bottom) {
-    const levels = top.concat(bottom).map(x => 2*Math.round(x/2));
+  const { reflect, warm } = costumeMirror(atlas);
+
+  function fabric(pose, levels) {
     if (pose >= 112) {
       const angle = pose - 112;
       return dye(coins, (angle%4)*640, (angle>>2)*640, 640, 640, levels);
@@ -65,18 +67,21 @@ export async function loadWardrobe() {
     return dye(sheet, (frame%5)*384, Math.floor(frame/5)*640, 384, 640, levels);
   }
 
-  function actor(rows, i, fields, key, origin, yaw, clip) {
+  function actor(rows, i, fields, key, origin, yaw, clip, eye, floor) {
     const pose = rows[i], first = rows[i+1], last = rows[i+2];
     const east = rows[i+7]/unit - (origin?.x || 0);
     const north = rows[i+8]/unit - (origin?.y || 0);
     const feet = rows[i+9]/unit;
     const colour = h => fabricLight(fields, key, east, north, feet+h, yaw);
     const coin = pose >= 112;
-    const image = coin ? fabric(pose, colour(8), colour(0)) :
-      fabric(pose, colour(pose < 12 ? 82 : 64), colour(10));
+    const levels = colour(coin ? 8 : pose < 12 ? 82 : 64)
+      .concat(colour(coin ? 0 : 10)).map(x => 2*Math.round(x/2));
+    const image = fabric(pose, levels);
     const left = first - rows[i+3]/rows[i+4];
     const xScale = unit/rows[i+4], yScale = rows[i+5]/unit;
     const top = rows[i+6]/unit;
+    if (floor && eye && !coin && key === "promenade")
+      reflect(ctx, floor, eye, rows, i, left, top, xScale, yScale, levels);
     const clips = i+10;
     ctx.save();
     // Doom's floor and ceiling limits are piecewise constant in screen
@@ -143,7 +148,7 @@ export async function loadWardrobe() {
     for (let j = 0; j < n; ++j) request(rows[j*stride]);
     visible.fill(0);
     return {
-      owners, visible, rows, n, actors,
+      owners, visible, rows, n, actors, floor: floorMask(doom, memory),
       depthAt(i) {
         const id = owners[i];
         return id && visible[id] ? 320*unit/rows[(id-1)*stride+5] : 0;
@@ -168,7 +173,7 @@ export async function loadWardrobe() {
     for (let j = 0; j < n; ++j) {
       if (!visible[j+1]) continue;
       const i = j*stride;
-      actor(rows, i, fields, key, origin, yaw, clip);
+      actor(rows, i, fields, key, origin, yaw, clip, eye, clothes.floor);
       trim?.(ctx, 320*unit/rows[i+5], rows[i+1], rows[i+2]);
     }
     if (canvas.hidden) canvas.hidden = false;
@@ -177,6 +182,7 @@ export async function loadWardrobe() {
   // Ask Doom to choose the cast after wall and crowd occlusion.
   return {
     canvas, prepare, draw, hide,
+    warmFloor: () => warm(0),
     get notes() { return notes; },
     get mode() { return 1024 | 16 | (loaded << 5) | (coins ? 512 : 0); },
   };
