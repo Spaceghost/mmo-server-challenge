@@ -24,9 +24,11 @@ export async function loadWardrobe() {
   const house = await atlas("wardrobe", 3072, 1728);
   // Let the floor and the visible actors load first. Keep the native
   // indexed die until a complete half-turn can be drawn at full size.
+  const { reflect, warm } = costumeMirror(atlas);
   let coins;
-  atlas("mint", 2560, 1280, "low").then(sheet => {
+  const minted = atlas("mint", 2560, 1280, "low").then(sheet => {
     coins = sheet;
+    return warm(112).catch(() => {});
   }).catch(e => console.warn("Keeping Doom's indexed coin", e.message));
   // A solo visitor needs none of the four large translation sheets. Keep
   // the native actor until a whole five-view walk cycle is available.
@@ -54,8 +56,6 @@ export async function loadWardrobe() {
   const visible = new Uint8Array(65);
   const dye = dyeCache(32, .16, .96, 8*1024*1024);
 
-  const { reflect, warm } = costumeMirror(atlas);
-
   function fabric(pose, levels) {
     if (pose >= 112) {
       const angle = pose - 112;
@@ -81,8 +81,8 @@ export async function loadWardrobe() {
     const left = first - rows[i+3]/rows[i+4];
     const xScale = unit/rows[i+4], yScale = rows[i+5]/unit;
     const top = rows[i+6]/unit;
-    const pavilion = clip && !coin && Math.abs(east) <= origin.width && north >= -264 && north <= 228;
-    if (floor && eye && !coin && (key === "promenade" || pavilion))
+    const pavilion = clip && Math.abs(east) <= origin.width && north >= -264 && north <= 228;
+    if (floor && eye && (key === "promenade" || pavilion))
       reflect(ctx, floor, eye, rows, i, left, top, xScale, yScale, levels);
     const clips = i+10;
     ctx.save();
@@ -93,7 +93,7 @@ export async function loadWardrobe() {
       const band = rows[clips+x], a = x++;
       while (x <= last && rows[clips+x] === band) ++x;
       const y = band & 65535, end = band >>> 16;
-      if (!pavilion) {
+      if (!pavilion || coin) {
         if (end > y) ctx.rect(a, y, x-a, end-y);
       } else if (end > y) {
         // Keep the original ceiling. Follow the low rail at display
@@ -188,7 +188,7 @@ export async function loadWardrobe() {
   // Ask Doom to choose the cast after wall and crowd occlusion.
   return {
     canvas, prepare, draw, hide,
-    warmFloor: () => warm(0),
+    warmFloor: () => Promise.all([warm(0), minted]),
     get notes() { return notes; },
     get mode() { return 1024 | 16 | (loaded << 5) | (coins ? 512 : 0); },
   };

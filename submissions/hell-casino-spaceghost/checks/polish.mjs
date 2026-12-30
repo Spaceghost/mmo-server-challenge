@@ -81,7 +81,9 @@ try {
     await Promise.resolve();
     if (run(unavailable)(320,250)[3] || attempts !== 1) throw Error("Missing sheet fallback");
     rows[0] = 112;
-    if (run(paint)(320,250)[3] || requested !== 1) throw Error("Airborne coin");
+    run(unavailable);
+    await Promise.resolve();
+    if (run(unavailable)(320,308)[3] || attempts !== 2) throw Error("Missing coin sheet");
     rows.fill(400<<16,10);
     const names = [];
     const mirror = costumeMirror(async (name,w,h,priority) => {
@@ -107,6 +109,57 @@ try {
         min = Math.min(min, coverage);
       }
     }
+    // Put the coin above the iron landing. Its reflection crosses the
+    // lower step at a different height and never sticks to the wall.
+    rows[1] = 313;
+    rows[2] = 326;
+    rows.fill(400<<16,10);
+    await mirror.warm(112);
+    function die(angle, lift, material, panel) {
+      rows[0] = 112+angle;
+      columns.fill(material);
+      const background = panel ? 232 : 280;
+      const shift = eye.horizon || 0;
+      c.clearRect(0,0,640,400);
+      mirror.reflect(c, panel || map, eye, rows, 0, 313, background+shift-2*lift-8, 2, 2, white);
+      const centre = background+shift+2*lift;
+      const bytes = c.getImageData(280,centre-36,80,72).data;
+      let mass = 0, moment = 0, variance = 0;
+      for (let i = 0; i < bytes.length; i+=4) {
+        const dy = Math.floor(i/320)+.5-36, alpha = bytes[i+3];
+        mass += alpha;
+        moment += dy*alpha;
+        variance += dy*dy*alpha;
+      }
+      return { mass, centre: moment/mass, spread: variance/mass,
+        alpha: (x,y) => c.getImageData(x,y,1,1).data[3] };
+    }
+    const turns = [];
+    for (let j = 0; j < 8; ++j) {
+      const tile = die(j, 14, 3);
+      if (Math.abs(tile.centre) > .3 || !tile.mass) throw Error("Off centre at angle " + j);
+      turns.push(tile.mass);
+    }
+    if (turns[4] > .36*turns[0] || turns[4] < .07*turns[0]) throw Error("Missing rim");
+    const tile = die(0,38,3), steel = die(0,38,6), wood = die(0,38,1);
+    if (!(wood.spread > steel.spread && steel.spread > tile.spread))
+      throw Error("Floor slopes ignored");
+    for (const m of [0,4,5,7,8,255]) if (die(0,14,m).mass) throw Error("Off floor " + m);
+    rows[10+320] = 307<<16;
+    const edge = die(0,14,3);
+    if (edge.alpha(320,308) || !edge.alpha(319,308)) throw Error("Wall clip");
+    rows[10+320] = 400<<16;
+    eye.horizon = 5;
+    if (!die(0,14,3).alpha(320,313)) throw Error("Shifted landing");
+    eye.horizon = 0;
+    planes.set([3,2,244,255],36); // stair at -12
+    if (!die(0,14,9).alpha(320,260)) throw Error("Wrong step height");
+    const panel = new Path2D();
+    panel.rect(0,0,320,400);
+    const table = { panel, material: 3, clip: () => 400 };
+    const inside = die(0,17,0,table);
+    if (!inside.alpha(319,266) || inside.alpha(320,266)) throw Error("Table bounds");
+    if (die(0,17,0,{ ...table, clip: () => 290 }).mass) throw Error("Behind chair");
     const [{ default: createDoom }, { resources }, { mapBytes }, { loadWardrobe },
       { lightActors, loadLights }, { deck }] = await Promise.all([
       "doom/engine","doom/resources","map","lantern/wardrobe","lantern/bounce","layout",
@@ -149,6 +202,44 @@ try {
       }
       counts.push(reflected);
     }
+    const { installDie } = await import("/lantern/gratuity.js");
+    await installDie(doom);
+    if (!(wardrobe.mode & 512)) throw Error("Missing die");
+    // Follow a real throw in the tiled aisle. Leave all actors in the
+    // depth test, then isolate the visible coin on the wardrobe layer.
+    const throws = [];
+    doom._casino_toss(650,346,792,346,0,1);
+    for (let age = 0; age <= 17; ++age) {
+      if (age) doom._casino_tick();
+      const x = 532, y = 346, yaw = Math.PI/2;
+      const h = doom._casino_pose(x,y,0);
+      const ptr = doom._casino_frame(6 | 4096 | wardrobe.mode), mem = doom.HEAPU8.buffer;
+      const cast = wardrobe.prepare(doom);
+      lightActors(lit, new Uint32Array(mem,ptr,lit.length),
+        new Uint8Array(mem, doom._casino_sprite_mask(),lit.length),
+        1,lights,"promenade",x,y,h,yaw,cast);
+      let coin;
+      for (let j = 0; j < cast.n; ++j) {
+        if (cast.rows[j*650] < 112) cast.visible[j+1] = 0;
+        else if (cast.visible[j+1]) coin = j*650;
+      }
+      if (coin === undefined) { throws.push(null); continue; }
+      if (cast.rows[coin] !== 112+age%8 || [...cast.actors()].length) throw Error("Coin pose");
+      const ctx = wardrobe.draw(cast,lights,"promenade",null,yaw,640,{x,y,h});
+      const rgba = ctx.getImageData(0,0,640,400).data;
+      const sy = cast.rows[coin+5]/65536;
+      const mid = cast.rows[coin+6]/65536+4*sy;
+      let count = 0;
+      const { columns, planes } = cast.floor;
+      for (let k = 640*Math.ceil(mid+5*sy); k < lit.length; ++k) {
+        if (!rgba[4*k+3]) continue;
+        const p = 4*columns[(k%640)*400+Math.floor(k/640)];
+        if (planes[p+1] !== 2 || ![1,2,3,6].includes(planes[p])) throw Error("Airborne reflection");
+        ++count;
+      }
+      throws.push(count);
+    }
+    doom._casino_tick();
     // See each dealer over the table and then from the same side.
     // Inspect the cast layer below the pose so a shadow or an upright
     // patch cannot be mistaken for reflected embroidery.
@@ -178,10 +269,12 @@ try {
         tables.push(reflected);
       }
     }
-    return { names, min, counts, tables };
+    return { names, min, counts, tables, turns, throws };
   });
-  assert.deepEqual(result.names, ["floor-crew", ...[0,1,2,3].map(i => "floor-guests-"+i)]);
-  console.log("112 poses, two finishes", result);
+  assert.deepEqual(result.names, ["floor-crew", ...[0,1,2,3].map(i => "floor-guests-"+i), "floor-mint"]);
+  console.log("112 costumes, 8 angles, 18 tics", result);
+  const visible = result.throws.filter(n => n !== null);
+  assert(visible.length >= 16 && visible.every(n => n > 5));
   assert.equal(result.counts[0], 0);
   assert(result.tables.every((n,i) => i%2 ? n > 50 : n === 0));
   assert(result.counts.slice(1).every(n => n > 1000));

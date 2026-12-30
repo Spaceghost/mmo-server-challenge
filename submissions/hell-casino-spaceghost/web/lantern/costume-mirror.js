@@ -22,6 +22,10 @@ export function floorMask(doom, memory) {
   };
 }
 
+function planeHeight(planes, p) {
+  return planes[p+2] + 256*planes[p+3] - (planes[p+3] >= 128 ? 65536 : 0);
+}
+
 // The native wall clips are vertical runs. Intersect them with the floor
 // codes under this pose. A wall, a higher step and the runner can all
 // interrupt a reflection in the same column.
@@ -44,7 +48,7 @@ export function floorPaths({ columns, planes }, feet, floor, end, x0, x1, rows, 
       if (!code || code === 255) continue;
       const p = 4*code, material = planes[p];
       if (planes[p+1] !== 2 || !finish[material]) continue;
-      const height = planes[p+2] + 256*planes[p+3] - (planes[p+3] >= 128 ? 65536 : 0);
+      const height = planeHeight(planes,p);
       if (height !== feet) continue;
       if (material !== last || x !== right || first !== high || y !== low) {
         flush();
@@ -92,20 +96,25 @@ export function floorPanel(eye, yaw, x, south, north, z = 0) {
 const dye = dyeCache(40,.18,.89,1024*1024);
 const neutral = [64,64,64,64,64,64];
 
+function reflectionGain(m, depth, centre, above) {
+  const grazing = 1-above/Math.hypot(depth, (centre-320)*depth/320, above);
+  const fade = Math.min(1, (768-depth)/384);
+  const { shine, gain } = finish[m];
+  return fade*gain*(shine+(1-shine)*grazing**5);
+}
+
 // The viewing angle varies with distance to the feet, including at
 // the edges of the frame. Use the same light as the upright artwork.
 export function mirrorTile(ctx, paths, tile, pose) {
   const { sheet, x, y, width, height, levels } = tile;
   const { depth, centre, above } = pose;
-  const grazing = 1-above/Math.hypot(depth, (centre-320)*depth/320, above);
-  const fade = Math.min(1, (768-depth)/384);
   for (let m = 1; m < paths.length; ++m) {
     if (!paths[m]) continue;
-    const { shine, gain, rough } = finish[m];
+    const { rough } = finish[m];
     const image = dye(sheet, x, y+(rough ? height : 0), width, height, levels || neutral);
     ctx.save();
     ctx.clip(paths[m], "evenodd");
-    ctx.globalAlpha *= fade*gain*(shine+(1-shine)*grazing**5);
+    ctx.globalAlpha *= reflectionGain(m, depth, centre, above);
     ctx.translate(pose.x, pose.y);
     ctx.scale(pose.sx, -pose.sy);
     ctx.imageSmoothingQuality = "medium";
@@ -135,15 +144,110 @@ function tablePaths(map, rows, i, depth, floor, end) {
   return paths;
 }
 
+// The die turns about a vertical axis, so viewed from below it has the
+// same facing. Each row of floor-mint is an independently splatted pose.
+// Match reflected_mint in polish.blood, from contact to a high throw.
+const radii = Array.from({ length: 13 }, (_, j) => j ? 1.5**(j-1)/16 : 0);
+const span = j => 8+9.2*radii[j];
+const die = dyeCache(16, .24, .76);
+const bands = new Int32Array(650);
+let blend;
+
+function upperLevel(radius) {
+  let j = 1;
+  while (j < radii.length-1 && radii[j] < radius) ++j;
+  return j;
+}
+
+function coinImage(sheet, angle, levels, radius) {
+  const hi = upperLevel(radius), lo = hi-1, size = span(hi);
+  // Interpolate the variance, preserving the second moment of the lobe.
+  const mix = Math.min(1, (radius**2-radii[lo]**2)/(radii[hi]**2-radii[lo]**2));
+  // Mix premultiplied pixels on a common world grid. The two levels
+  // have different coverage. Source-over would darken the middle.
+  if (!blend) {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 192;
+    blend = canvas.getContext("2d");
+    blend.globalCompositeOperation = "lighter";
+    blend.imageSmoothingQuality = "high";
+  }
+  blend.clearRect(0,0,192,192);
+  for (let j = lo; j <= hi; ++j) {
+    const tile = die(sheet, 128*angle, 128*j, 128, 128, levels || neutral);
+    const w = 192*span(j)/size;
+    blend.globalAlpha = j === hi ? mix : 1-mix;
+    blend.drawImage(tile, (192-w)/2, (192-w)/2, w, w);
+  }
+  return { image: blend.canvas, size };
+}
+
+// The sprite's wall clips stop at its outline. Continue only the nearest
+// band into the soft fringe. Every pixel must still land on an actual
+// horizontal facet, or inside a table room and clear of its furniture.
+function coinPaths(map, rows, i, z, depth, floor, end, centre, half) {
+  const left = Math.max(0, Math.floor(centre-half));
+  const right = Math.min(639, Math.floor(centre+half));
+  const first = rows[i+1], last = rows[i+2];
+  bands[1] = left;
+  bands[2] = right;
+  for (let x = left; x <= right; ++x)
+    bands[10+x] = rows[i+10+Math.max(first,Math.min(x,last))];
+  return map.panel ? tablePaths(map, bands, 0, depth, floor, end)
+    : floorPaths(map, z, floor, end, left, right, bands, 10);
+}
+
+function reflectCoin(ctx, map, eye, rows, i, left, top, sx, sy, levels, sheet) {
+  if (!sheet || eye.fade === 0) return;
+  const depth = 320/sy, centre = left+3.5*sx, mid = top+4*sy;
+  const horizon = 200+(eye.horizon || 0);
+  // A throw can cross steps. Project separately onto the signed heights
+  // from Doom, including those below the landing where the throw began.
+  const heights = new Set();
+  if (map.panel) heights.add(0);
+  else for (let p = 4; p < 4*255; p += 4) {
+    if (map.planes[p+1] === 2 && finish[map.planes[p]]) heights.add(planeHeight(map.planes,p));
+  }
+  for (const z of heights) {
+    const above = eye.h-z;
+    const sole = horizon+above*sy, lift = (sole-mid)/sy;
+    if (above <= 0 || lift <= 0) continue;
+    const y = 2*sole-mid;
+    const half = span(upperLevel(lift*.037))/2;
+    const floor = Math.max(0, Math.ceil(sole));
+    const end = Math.min(400, Math.ceil(y+half*sy));
+    if (end <= floor || y-half*sy >= 400) continue;
+    const paths = coinPaths(map, rows, i, z, depth, floor, end, centre, half*Math.abs(sx));
+    for (let m = 1; m < paths.length; ++m) {
+      if (!paths[m]) continue;
+      const slope = m === 6 ? .024 : finish[m].rough ? .037 : .014;
+      const { image, size } = coinImage(sheet, rows[i]-112, levels, lift*slope);
+      ctx.save();
+      if (map.panel) ctx.clip(map.panel);
+      ctx.clip(paths[m], "evenodd");
+      ctx.globalAlpha *= reflectionGain(m, depth, centre, above)*(eye.fade ?? 1);
+      ctx.translate(centre, y);
+      // Match the die radii and transparent margins in wardrobe.js.
+      ctx.scale(sx*(2*3.35*80/77)/7, -sy*(2*3.76*80/77)/8);
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = "medium";
+      ctx.drawImage(image, -size/2, -size/2, size, size);
+      ctx.restore();
+    }
+  }
+}
+
 export function costumeMirror(atlas) {
   const sheets = [];
   // Leave the upright actors and contact shadows intact if a reflection
   // sheet cannot be decoded. A solo visit needs none of the guest sheets.
   function request(pose) {
-    const crew = pose < 12, key = crew ? 0 : 1+Math.floor((pose-12)/25);
+    const crew = pose < 12, coin = pose >= 112;
+    const key = crew ? 0 : coin ? 5 : 1+Math.floor((pose-12)/25);
     if (sheets[key]) return sheets[key];
     const sheet = sheets[key] = {};
-    const source = crew ? atlas("floor-crew",960,992,"low")
+    const source = coin ? atlas("floor-mint",1024,1664,"low")
+      : crew ? atlas("floor-crew",960,992,"low")
       : atlas("floor-guests-"+(key-1),640,1920,"low");
     sheet.ready = source.then(image => { sheet.image = image; });
     sheet.ready.catch(e => console.warn("Keeping the contact shadows", e.message));
@@ -153,7 +257,12 @@ export function costumeMirror(atlas) {
   function reflect(ctx, map, eye, rows, i, left, top, sx, sy, levels) {
     const feet = rows[i+9]/65536;
     const depth = 320/sy;
-    if (depth >= 768 || eye.h <= feet || rows[i] >= 112) return;
+    if (depth >= 768) return;
+    if (rows[i] >= 112) {
+      reflectCoin(ctx,map,eye,rows,i,left,top,sx,sy,levels,request(rows[i]).image);
+      return;
+    }
+    if (eye.h <= feet) return;
     const sole = 200+(eye.horizon || 0)+(eye.h-feet)*sy;
     // A standing patch is parallel to the picture plane. Mirroring its
     // height in world space maps its top to 2*sole-top at the same depth.

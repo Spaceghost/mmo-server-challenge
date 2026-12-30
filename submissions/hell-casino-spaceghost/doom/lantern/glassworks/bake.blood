@@ -58,6 +58,10 @@ priv fn bake(data: [u8]) -> Vec<u8> fails { std.Malformed } {
         }
         return reflected_pose(data[12..], w.to_u64(), h.to_u64())
     }
+    if magic == 0x01494748 {
+        if src.remaining() != 112*128*4 { fail std.Malformed { at: src.pos() } }
+        return reflected_mint(data[4..])
+    }
     if magic == 0x014d4748 {
         if src.remaining() != 320*320*2 { fail std.Malformed { at: src.pos() } }
         return mint_metal(data[4..],320)

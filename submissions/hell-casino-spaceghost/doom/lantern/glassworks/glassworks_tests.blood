@@ -262,9 +262,9 @@ test "Doom's translations dye the coat while preserving the buttons" {
 
 test "floor reflections preserve dye and broaden above the hem" {
     let seam = Stitch { xx: 3.5, xy: -0.82, yy: 1.7, weight: 0.22 }
-    let boot = reflected_cloth(seam,0.0,0.037)
-    let tile = reflected_cloth(seam,75.0,0.014)
-    let floor = reflected_cloth(seam,75.0,0.037)
+    let boot = reflected_lobe(seam,0.0)
+    let tile = reflected_lobe(seam,75.0*0.014)
+    let floor = reflected_lobe(seam,75.0*0.037)
     assert boot.y > 0.0 && floor.y == boot.y
     assert boot.x < tile.x && tile.x < floor.x && floor.x < floor.z
     assert boot.x*boot.z > boot.y*boot.y
@@ -289,6 +289,42 @@ test "floor reflections preserve dye and broaden above the hem" {
     }
     assert power[0] >= 244 && power[0] <= 266
     assert power[1] >= 223 && power[1] <= 276
+}
+
+test "the reflection job rejects a truncated die" {
+    let out = bake([72,71,73,1,0]) catch {
+        std.Malformed => Vec.with_capacity<u8>(0)
+    }
+    assert out.len() == 0
+}
+
+test "the die keeps its centre and integrated light through a change in scale" {
+    let data = [0u8; 252]
+    for y in 0..5 {
+        for x in 0..5 {
+            let i = 4*((y+2)*7+x+1)
+            data[i] = 213
+            data[i+1] = 167
+            data[i+2] = 39
+            data[i+3] = 255
+        }
+    }
+    let out = Vec.with_capacity<u8>(17*17*4)
+    let view = Polish { width: 17, height: 17, zoom: 0.5, spread: 1.5, slope: 0.0 }
+    polish_pose(data,7,9,view,mut out)
+    assert out.len() == 17*17*4
+    let power: u64 = 0
+    for i in 0..(17*17) {
+        let a = out[4*i+3]
+        assert a == out[4*(17*17-1-i)+3]
+        power += a.to_u64()
+        if a > 0 {
+            assert out[4*i] == 213 && out[4*i+1] == 167 && out[4*i+2] == 39
+        }
+    }
+    let centre: u64 = 4*(8*17+8)+3
+    assert out[centre] > out[centre+4*17] && out[centre+4*17] > out[centre+4]
+    assert power > 1520 && power < 1630
 }
 
 test "empty costumes stay clear on both finishes" {

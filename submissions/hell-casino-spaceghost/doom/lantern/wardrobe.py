@@ -210,6 +210,24 @@ def floor_plates(sheets):
         sheet.publish(dest+".webp")
 
 
+def floor_mint():
+    """Eight spinning dies, thirteen angular spreads from contact to high flight."""
+    sheet = Sheet(8*128, 13*128)
+    with tempfile.TemporaryDirectory() as directory:
+        src, dst = Path(directory)/"die", Path(directory)/"polish"
+        for i in range(8):
+            pose = subprocess.check_output([
+                "magick", str(OUT/"mint.webp"), "-crop", f"640x640+{640*(i%4)}+{640*(i//4)}",
+                "+repage", "-colorspace", "RGB", "-filter", "Mitchell", "-resize", "112x128!",
+                "-colorspace", "sRGB", "-depth", "8", "rgba:-",
+            ])
+            src.write_bytes(b"HGI\1" + pose)
+            subprocess.run([BAKER, src, dst], check=True)
+            sheet.place(dst.read_bytes(), 128, 128*13, i*128, 0)
+    sheet.publish("floor-mint.webp")
+
+
 if __name__ == "__main__":
     wardrobe()
     floor_costumes()
+    floor_mint()
