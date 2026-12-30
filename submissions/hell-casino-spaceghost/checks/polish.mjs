@@ -193,6 +193,42 @@ try {
     const tilt = chipCast(Math.PI/8,320,160,200,40,4,up).axes;
     const turn = chipCast(-Math.PI/8,320,160,200,40,4,up).axes;
     if (!(tilt.b < 0 && tilt.b === -turn.b)) throw Error("Die rotation");
+    // A different half vector should move the glint across the same
+    // surface. Check the front, the reeded edge, and both quarter turns.
+    const { spinLight } = await import("/lantern/gratuity.js");
+    const { chipLight } = await import("/lantern/bounce.js");
+    const wheel = new Image();
+    wheel.src = "/lantern/spin.webp";
+    await wheel.decode();
+    if (wheel.naturalWidth !== 1280 || wheel.naturalHeight !== 640)
+      throw Error("Unexpected spinning normals");
+    const metal = spinLight(wheel);
+    function energy(angle, ray) {
+      const stamp = metal(angle, ray);
+      const pixels = stamp.getContext("2d").getImageData(0,0,320,320).data;
+      let total = 0;
+      for (let i = 3; i < pixels.length; i += 4) total += pixels[i];
+      if (pixels[3] || pixels[pixels.length-1]) throw Error("Light outside silhouette");
+      return total;
+    }
+    const straight = [0,0,1024,255], east = [724,0,724,255], west = [-724,0,724,255];
+    if (!(energy(2,east) > energy(2,west)*2 && energy(6,west) > energy(6,east)*2 &&
+          energy(0,straight) > energy(4,straight) && energy(4,straight) > 0))
+      throw Error("Incorrect normal rotation");
+    const glints = [];
+    for (let t = 0; t < 8; ++t) {
+      const initial = energy(t,straight);
+      if (initial <= 0 || energy(t,[0,0,1024,0]) || energy(t,straight) !== initial)
+        throw Error("Stale reflection " + t);
+      glints.push(initial);
+    }
+    const samples = new Float32Array(21);
+    samples.fill(1,3,6);
+    const lamp = new Map([["probe", { samples, radius: 64 }]]);
+    const beam = angle => chipLight(lamp,"probe",0,0,0,angle).ray[0];
+    if (!(beam(0) > 0 && beam(Math.PI) < 0) || chipLight(null,"missing",0,0,0,0).ray)
+      throw Error("Stale direction");
+
     const [{ default: createDoom }, { resources }, { mapBytes }, { loadWardrobe },
       { lightActors, loadLights }, { deck }] = await Promise.all([
       "doom/engine","doom/resources","map","lantern/wardrobe","lantern/bounce","layout",
@@ -306,7 +342,7 @@ try {
         tables.push(reflected);
       }
     }
-    return { names, min, counts, tables, turns, throws };
+    return { names, min, counts, tables, turns, throws, glints };
   });
   assert.deepEqual(result.names, ["floor-crew", ...[0,1,2,3].map(i => "floor-guests-"+i), "floor-mint"]);
   console.log("112 costumes, 8 angles, 18 tics", result);

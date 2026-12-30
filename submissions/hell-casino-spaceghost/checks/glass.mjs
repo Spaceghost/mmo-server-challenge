@@ -55,6 +55,7 @@ for (const [name, w, h] of [
     "MAHOGANY","ROSEWOOD","HCCOFF","HCGLASS"].map(name => [name,1024,1024]),
 ]) lossless(name, w, h);
 lossless("relief", 320, 320, {alpha:false});
+lossless("spin", 1280, 640, {alpha:false});
 
 // Every room has an independent angular field and a shadow atlas. The
 // stairwell's field occupies the last 56 columns of the promenade.

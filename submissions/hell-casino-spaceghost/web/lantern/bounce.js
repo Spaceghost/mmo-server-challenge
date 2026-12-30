@@ -88,6 +88,10 @@ export function coinLight(fields, key, x, y, h, yaw) {
   const [field, z, height] = room(fields,key,y,h);
   if (!field) return;
   ambient(field,x,height-13,z,cube);
+  return halfVector(yaw);
+}
+
+function halfVector(yaw) {
   const east = luminance(0)-luminance(3), north = luminance(15)-luminance(12);
   const a = Math.cos(yaw), b = Math.sin(yaw);
   const right = a*east-b*north, up = luminance(6)-luminance(9);
@@ -118,9 +122,12 @@ export function shadowAxis(field, x, y, h, height) {
 export function chipLight(fields, key, x, y, h, yaw) {
   const [field, z, height] = room(fields, key, y, h);
   const a = shadowAxis(field, x, z, height-.5, 1);
-  if (!a) return { across: 0, forward: 0 };
+  // The same six faces light the metal above the cast. Read them
+  // before the next sample overwrites the shared probe buffer.
+  const ray = field && halfVector(yaw);
+  if (!a) return { across: 0, forward: 0, ray };
   const c = Math.cos(yaw), s = Math.sin(yaw);
-  return { across: a.strength*(c*a.x-s*a.y), forward: a.strength*(s*a.x+c*a.y) };
+  return { across: a.strength*(c*a.x-s*a.y), forward: a.strength*(s*a.x+c*a.y), ray };
 }
 
 // Transform the feet into local probe coordinates, including the 40-unit

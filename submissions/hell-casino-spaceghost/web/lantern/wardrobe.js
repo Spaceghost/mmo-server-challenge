@@ -1,3 +1,4 @@
+import { spinLight } from "./gratuity.js";
 import { hideLayer } from "./idle.js";
 import { tableClip } from "./pavilions.js";
 import { fittingClip } from "./parlor-clip.js";
@@ -25,10 +26,15 @@ export async function loadWardrobe() {
   // Let the floor and the visible actors load first. Keep the native
   // indexed die until a complete half-turn can be drawn at full size.
   const { reflect, warm } = costumeMirror(atlas);
-  let coins;
+  const quiet = matchMedia("(prefers-reduced-motion: reduce)");
+  let coins, glint;
   const minted = atlas("mint", 2560, 1280, "low").then(sheet => {
     coins = sheet;
-    return warm(112).catch(() => {});
+    // The die stays usable if either optional sheet is unavailable.
+    const polish = atlas("spin", 1280, 640, "low")
+      .then(image => { glint = spinLight(image); })
+      .catch(e => console.warn("Keeping the engraved chip", e.message));
+    return Promise.all([warm(112).catch(() => {}), polish]);
   }).catch(e => console.warn("Keeping Doom's indexed coin", e.message));
   // A solo visitor needs none of the four large translation sheets. Keep
   // the native actor until a whole five-view walk cycle is available.
@@ -82,8 +88,8 @@ export async function loadWardrobe() {
     const xScale = unit/rows[i+4], yScale = rows[i+5]/unit;
     const top = rows[i+6]/unit;
     const pavilion = clip && Math.abs(east) <= origin.width && north >= -264 && north <= 228;
+    const lamp = coin && chipLight(fields, key, east, north, feet+4, yaw);
     if (floor && eye && (key === "promenade" || pavilion)) {
-      const lamp = coin && chipLight(fields, key, east, north, feet+4, yaw);
       reflect(ctx, floor, eye, rows, i, left, top, xScale, yScale, levels, lamp);
     }
     const clips = i+10;
@@ -121,6 +127,10 @@ export async function loadWardrobe() {
       // The splat silhouette occupies 154 of 160 input samples.
       const rx = 8*3.35*80/77, ry = 8*3.76*80/77;
       ctx.drawImage(image, 28-rx, 32-ry, 2*rx, 2*ry);
+      if (glint && lamp.ray && !quiet.matches) {
+        ctx.globalCompositeOperation = "source-atop";
+        ctx.drawImage(glint(pose-112, lamp.ray), 28-rx, 32-ry, 2*rx, 2*ry);
+      }
     } else ctx.drawImage(image, 0, 0);
     ctx.restore();
   }

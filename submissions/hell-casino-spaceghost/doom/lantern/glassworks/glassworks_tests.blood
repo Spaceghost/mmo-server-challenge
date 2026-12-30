@@ -492,3 +492,29 @@ test "the coin follows both sides of the relief and leaves the thumb dry" {
     assert out[3*(4*9+3)+2] > 0 && out[3*(4*9+5)+2] > 0
     assert out[3*(4*9+4)+2] == 0
 }
+
+test "a tilted chip shows one face and the opposite reeded edge" {
+    let blank = [0u8; 102400]
+    let c = 0.70710678f32
+    let front = spinning(blank,0.116*c,0.0,c,c)
+    let rim = spinning(blank,-0.765,0.0,c,c)
+    let reverse = spinning(blank,0.765,0.0,-c,c)
+    assert std.f32.abs(front.x-c) < 0.0001 && std.f32.abs(front.z-c) < 0.0001
+    assert rim.x < -0.7 && rim.z > 0.7
+    assert reverse.x == -rim.x && reverse.z == rim.z
+    let edge = spinning(blank,0.0,0.0,1.0,0.0)
+    assert edge.x == 0.0 && edge.z == 1.0
+    assert spinning(blank,0.117,0.0,1.0,0.0).z == 0.0
+    assert spinning(blank,0.0,-1.01,c,c).z == 0.0
+    assert spinning(blank,-1.0,0.0,c,c).z == 0.0
+}
+
+test "the moving coin reads relief at subpixel positions" {
+    let data = [0u8; 102400]
+    data[160*320+160] = 255
+    let left = spinning(data,-0.004,0.0,0.0,1.0)
+    let right = spinning(data,0.011,0.0,0.0,1.0)
+    assert left.x < -0.1 && right.x > 0.1
+    assert std.f32.abs(dot(left,left)-1.0) < 0.0001
+    assert std.f32.abs(dot(right,right)-1.0) < 0.0001
+}

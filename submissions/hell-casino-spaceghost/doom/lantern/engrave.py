@@ -46,6 +46,23 @@ def glove():
             "-unsharp", "0x1.65+0.9+0.015", "+channel", "rgba:-"], input=samples))
 
 
+def turn_normals(relief):
+    # Every angle uses the same height samples as the held chip. The
+    # third channel masks back-facing ridges on the foreshortened face.
+    levels = bytes(min(255, round(255*h)) for h in relief)
+    with tempfile.TemporaryDirectory() as work:
+        src, dst = Path(work)/"die", Path(work)/"spinning"
+        src.write_bytes(b"HGA\1" + levels)
+        subprocess.run([BAKER, src, dst], check=True)
+        plate = dst.read_bytes()
+    assert len(plate) == 3*1280*640
+    path = OUT/"spin.webp"
+    subprocess.run(["magick", "-size", "1280x640", "-depth", "8", "rgb:-",
+                    "-define", "webp:lossless=true", "-strip", str(path)], input=plate, check=True)
+    if subprocess.check_output(["magick", path, "-depth", "8", "rgb:-"]) != plate:
+        raise ValueError("The codec changed the spinning relief")
+
+
 def mint(gold):
     # The cylinder has two identical faces. Project the face and the
     # thickness of the reeded edge at each of Doom's eight distinct angles.
@@ -231,6 +248,7 @@ def strike(image, rgba):
             tip.append(lookup[color])
     (OUT/"tip.idx").write_bytes(tip)
     mint(gold)
+    turn_normals(relief)
 
     # Register the engraving inside the painted bead ring. Where the
     # thumb covers the lower rim, ivory and brass have distinct chroma.

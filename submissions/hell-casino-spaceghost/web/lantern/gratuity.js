@@ -52,9 +52,27 @@ async function burnish() {
   image.src = new URL("./relief.webp", import.meta.url);
   await image.decode();
   if (image.naturalWidth !== side || image.naturalHeight !== side) throw Error("Invalid die relief");
+  const light = metal(image, 0);
+  return (c, ray) => {
+    c.save();
+    c.globalCompositeOperation = "source-atop";
+    c.drawImage(light(ray), 92,0,160,160);
+    c.restore();
+  };
+}
+
+// Decode each angle once, on its first visible throw. Reuse the last
+// impression while the engine holds the same tic and light direction.
+export function spinLight(image) {
+  const turns = [];
+  return (angle, ray) => (turns[angle] ??= metal(image, angle, true))(ray);
+}
+
+function metal(image, angle, flying = false) {
+  const side = 320;
   const plate = new OffscreenCanvas(side,side);
   const ctx = plate.getContext("2d");
-  ctx.drawImage(image,0,0);
+  ctx.drawImage(image,(angle%4)*side,(angle>>2)*side,side,side,0,0,side,side);
   const pixels = ctx.getImageData(0,0,side,side);
   const dye = pixels.data;
   // Many flecks share a normal. Shade each direction once per turn.
@@ -84,22 +102,30 @@ async function burnish() {
   // and a broader one for the grain. The argument is 1-dot(N,H).
   const response = new Float32Array(4097);
   for (let i=0; i<response.length-1; ++i)
-    response[i] = .94*Math.exp(-.119*i/8) + .33*Math.exp(-.017*i/8);
-  return (c,[x,y,z,gain]) => {
+    response[i] = flying
+      ? .94*Math.exp(-.082*i/8) + .45*Math.exp(-.012*i/8)
+      : .94*Math.exp(-.119*i/8) + .33*Math.exp(-.017*i/8);
+  let last;
+  return ray => {
+    const [x,y,z,gain] = ray;
+    if (last && x === last[0] && y === last[1] && z === last[2] && gain === last[3])
+      return plate;
     // Direction is quantized for reuse. Renormalize before evaluating
     // the narrow lobe to preserve its brightness as the viewer turns.
     const factor = 8192/Math.hypot(x,y,z);
+    // At arm's length the relief fills the square. On a throw the
+    // highlights narrow to a few pixels. Give them a wider response and
+    // compress the probe's range before filtering the sheet down.
+    const strength = flying ? Math.sqrt(gain/255) : gain/255;
     for (let i=1, p=3; i<light.length; ++i, p+=3) {
       const dot = slope[p]*x+slope[p+1]*y+slope[p+2]*z;
       const index = Math.max(0, Math.min(4096, Math.round(8192-dot*factor)));
-      light[i] = gain/255*response[index];
+      light[i] = strength*response[index];
     }
     for (let i=0; i<weight.length; ++i) dye[4*i+3] = weight[i]*light[lookup[i]];
     ctx.putImageData(pixels,0,0);
-    c.save();
-    c.globalCompositeOperation = "source-atop";
-    c.drawImage(plate, 92,0,160,160);
-    c.restore();
+    last = ray;
+    return plate;
   };
 }
 
