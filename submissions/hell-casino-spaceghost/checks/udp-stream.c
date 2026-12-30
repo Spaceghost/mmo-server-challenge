@@ -54,5 +54,21 @@ int main(void) {
     width = 0;
     memcpy(CMSG_DATA(c), &width, sizeof width);
     assert(!audit_receive(&s, &m, packet));
+    /* A late arrival, two ticks drained together, then a new minimum.
+     * The prior window expires on the second rotation. Each socket has
+     * its own epoch even though the histogram covers the whole shard. */
+    struct tick_clock a = {0}, b = {0};
+    delivered(&a, 0, 10000000);
+    delivered(&a, 1, 110000000);
+    delivered(&a, 2, 110000000);
+    delivered(&a, 3, 159000000);
+    delivered(&b, 0, 220000000);
+    delivered(&b, 1, 270999999);
+    delivered(&a, 600, 30019000000LL);
+    delivered(&a, 601, 30072000000LL);
+    delivered(&a, 1200, 60020000000LL);
+    delivered(&b, 2, 3320000000LL);
+    assert(jitter[0] == 5 && jitter[1] == 1 && jitter[10] == 1);
+    assert(jitter[13] == 1 && jitter[50] == 1 && jitter[2000] == 1);
     puts("UDP segment boundaries, tick gaps, duplicates and short tails passed.");
 }

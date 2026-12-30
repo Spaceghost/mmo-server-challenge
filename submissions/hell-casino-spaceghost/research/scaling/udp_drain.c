@@ -12,6 +12,7 @@
 #include <sys/resource.h>
 #include <sys/socket.h>
 #include <stdint.h>
+#include <time.h>
 
 enum { BATCH = 8, SERVER_PORTS = 16, BASE_PORT = 17300 };
 static volatile sig_atomic_t stopping;
@@ -36,6 +37,25 @@ struct stream {
     unsigned long long rows, packets;
     int broken;
 };
+
+/* The two most recent 600-tick windows of each player's best observed
+ * schedule. Follow crates/bot/src/{shard,metrics}.rs, starting at the
+ * first delivered snapshot since the warmup never enters these sockets. */
+enum { JITTER_MS = 2001 };
+static unsigned long long jitter[JITTER_MS];
+struct tick_clock { int64_t prior, current; };
+
+static void delivered(struct tick_clock *clock, unsigned index, int64_t now) {
+    int64_t origin = now - (int64_t)index * 50000000;
+    if (index % 600 == 0) {
+        clock->prior = index ? clock->current : origin;
+        clock->current = origin;
+    }
+    if (origin < clock->current) clock->current = origin;
+    int64_t best = clock->prior < clock->current ? clock->prior : clock->current;
+    int64_t ms = (origin - best) / 1000000;
+    ++jitter[ms < JITTER_MS ? ms : JITTER_MS - 1];
+}
 
 static inline unsigned read16(const unsigned char *p) {
     return p[0] | ((unsigned)p[1] << 8);
@@ -152,6 +172,12 @@ int main(int argc, char **argv) {
     struct queue { int fd; unsigned long long bytes; struct stream audit; };
     struct queue *queues = calloc(groups, sizeof *queues);
     if (!queues) fail("calloc");
+    const char *pace = getenv("CROWD_PACE");
+    struct tick_clock *clocks = NULL;
+    if (expected && pace && atoi(pace)) {
+        clocks = calloc(groups, sizeof *clocks);
+        if (!clocks) fail("calloc");
+    }
     int poller = epoll_create1(EPOLL_CLOEXEC);
     if (poller < 0)
         fail("epoll_create1");
@@ -209,6 +235,12 @@ int main(int argc, char **argv) {
                     continue;
                 fail("recvmmsg");
             }
+            /* Sample once per drain, as soon as the batch is in userspace.
+             * This includes queueing and receiver scheduling, and excludes
+             * the time to parse the batch itself. */
+            struct timespec arrival;
+            if (clocks && clock_gettime(CLOCK_MONOTONIC, &arrival)) fail("clock_gettime");
+            unsigned prior = q->audit.ends;
             messages_read += n;
             for (int j = 0; j < n; ++j) {
                 if (messages[j].msg_hdr.msg_flags & MSG_TRUNC) {
@@ -221,6 +253,11 @@ int main(int argc, char **argv) {
                     /* recvmmsg replaces the capacity with the length received. */
                     messages[j].msg_hdr.msg_controllen = sizeof control[j];
                 }
+            }
+            if (clocks) {
+                int64_t now = (int64_t)arrival.tv_sec * 1000000000 + arrival.tv_nsec;
+                for (; prior < q->audit.ends; ++prior)
+                    delivered(&clocks[q - queues], prior, now);
             }
         }
     }
@@ -238,6 +275,13 @@ int main(int argc, char **argv) {
         }
         printf(",\"bad_streams\":%u,\"received_state_records\":%llu,"
                "\"received_tick_ends\":%llu,\"received_datagrams\":%llu", broken, rows, ends, packets);
+    }
+    if (clocks) {
+        printf(",\"jitter\":[");
+        for (int i = 0; i < JITTER_MS; ++i)
+            printf("%s%llu", i ? "," : "", jitter[i]);
+        putchar(']');
+        free(clocks);
     }
     if (separate) {
         printf(",\"received_by_player\":[");

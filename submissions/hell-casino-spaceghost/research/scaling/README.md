@@ -604,6 +604,20 @@ The [receiver test](../../checks/udp-stream.c) changes individual bytes without 
 
 With the server at `be0d0b6`, these 90 ticks crossed loopback in 2,248,540 datagrams. The receivers recovered 126,488,723 STATE records and 1,215,000 TICK_END frames. Every queue matched its byte total, accounting for 1,806,511,951 bytes. The replay advances the simulation clock directly. Elapsed work reached 319 ms at p99 on the shared host, far above a 50 ms real-time tick.
 
+#### Measuring delivery at 20 Hz
+
+`--paced` implies `--verify-ticks` and schedules the measured ticks every 50 ms. Warmup still runs in memory. Each player has one real UDP receive queue and the sender uses the regular batching, scatter/gather and segmentation paths. The client inputs and the sender-side decoder still run inside the driver. This measures one-way delivery on the local machine. For a scored hold with movement, visibility and input checks, use the [stock referee](#live-checks-on-the-shared-host).
+
+```sh
+CROWD=7500 CROWD_NAMES=1 WARM_TICKS=2400 SAMPLE_TICKS=6000 HOTSPOT_SEED=718494030 \
+  CROWD_TICK_TRACE="$PWD/build/udp-paced.csv" \
+  python3 -B research/scaling/forward.py --paced --server-cpus 3
+```
+
+- **Sender finish** measures elapsed time from the tick's scheduled start to the end of work, including the driver. A finish over 50 ms counts as a missed deadline even if every packet arrives. The next tick keeps its original start time.
+- **Delivery jitter** measures when each socket's TICK_END reaches the receiving process. The receiver takes one monotonic timestamp as soon as each `recvmmsg` batch returns, before parsing it. That includes time in the queue and waiting for CPU. Each socket tracks its best 50 ms schedule in the current and previous 600-tick windows, starting at its first measured tick. Both receivers pool the counts in millisecond buckets before taking percentiles. The last bucket includes all delays of 2 seconds or longer. The first delivery establishes a reference, so these numbers cannot measure constant latency.
+- **CPU placement** selects the first requested CPUs in the process affinity mask for the server, with that many workers. The two receivers use the next two CPUs, or share the remaining CPU. If none remain, both sides share the available set. Without the option the server uses up to two CPUs.
+
 #### Five simulated minutes through 30,000 UDP sockets
 
 I sent a short test followed by 6,000 measured ticks from `b51ada9` on the same route. One player occupied each socket. The driver uses an in-memory clock and generates input locally. After warmup, all output goes through the kernel to two receivers on this machine. Both the server and the receivers used two CPUs each, shared with other work. **This checks delivery at a fixed population. It does not establish a live 20 Hz score.**
