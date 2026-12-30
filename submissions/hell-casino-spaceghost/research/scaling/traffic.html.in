@@ -270,12 +270,12 @@ function update() {
   });
   const ceiling = Math.max(50, Math.ceil(Math.max(...ipv4[0], ...ipv4[1])/10)*10);
   draw("demand",ipv4,ceiling,start,rate);
-  const varied = mode.startsWith("ramp");
+  const revision = modes[mode][2].find(([,s]) => s === +seed)[2];
   get("method").textContent = (mode === "fixed"
     ? "Fixed load admits 100 players per tick and reuses each chaser’s target offset."
     : "Gradual admission adds 1,000 players a minute in groups of 40 per tick.") +
     " The chart begins at tick "+start.toLocaleString("en-US")+". Both servers run Hell Casino. " +
-    (varied ? "The bundled runs compare f71818a and f6f85a5 with names from one to sixteen bytes."
+    (revision ? "The bundled runs compare f71818a and "+revision+" with names from one to sixteen bytes."
             : "The bundled runs compare f71818a and f9be357 with everyone named Guest.") +
     " The PR numbers identify the sources of the seeds.";
   const changed = !sample || mode !== sample.mode || seed !== sample.seed;

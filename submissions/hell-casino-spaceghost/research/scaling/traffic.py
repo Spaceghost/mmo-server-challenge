@@ -10,7 +10,11 @@ from pathlib import Path
 ROUTES = [(3, 121010970), (18, 718494030), (20, 148577804), (20, 627183023)]
 # A separate archive uses varied name lengths and gradual admission. The
 # route at 30,000 starts two jumps later than the hold at 28,000.
-ADMISSION = {28000: [(18, 718494030), (13, 321857849)], 30000: [(18, 718494030)]}
+ADMISSION = {
+    28000: [(18, 718494030, "f6f85a5"), (13, 321857849, "f6f85a5")],
+    30000: [(18, 718494030, "f6f85a5"), (25, 371462461, "0910229"),
+            (26, 188726638, "0910229")],
+}
 ORANGE = "#ba451c"
 GREEN = "#006c61"
 
@@ -157,7 +161,7 @@ def interactive(runs, extra=None):
         for players, routes in ADMISSION.items():
             mode = f"ramp{players}"
             modes[mode] = [f"{players:,} · Varied names", players, routes]
-            for _, seed in routes:
+            for _, seed, _ in routes:
                 for build in ("before", "after"):
                     key = f"{seed}-{mode}-{build}"
                     run = added[key]

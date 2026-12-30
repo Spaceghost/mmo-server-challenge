@@ -81,19 +81,22 @@ def check_admission():
     with gzip.open(path, "rt") as src:
         runs = json.load(src)
     for players, routes in traffic.ADMISSION.items():
-        for _, seed in routes:
+        for _, seed, revision in routes:
+            assert len(revision) == 7 and int(revision, 16)
             for build in ("before", "after"):
                 check_ramp(runs[f"{seed}-ramp{players}-{build}"], players)
     with gzip.open(scaling / "load.json.gz", "rt") as src:
         original = json.load(src)
     html = traffic.interactive(original, path)
     assert "@TICKS@" not in html and "@MODES@" not in html
-    assert len(original) == 16 and len(runs) == 6
+    assert len(original) == 16 and len(runs) == 10
+    for routes in traffic.ADMISSION.values():
+        assert json.dumps(routes) in html
     for name, run in runs.items():
         first, ns = run["first"], traffic.server_ns(run)
         payload = json.dumps([first, traffic.ipv4(run), ns], separators=(",", ":"))
         assert f'"{name}":{payload}' in html
-    print("Verified CPU, payload, arrivals and all six varied-name replays in the HTML.")
+    print("Verified CPU, payload, arrivals and all ten varied-name replays in the HTML.")
 
 
 def check_openwater_peak(run):
