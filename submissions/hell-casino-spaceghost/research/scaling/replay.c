@@ -14,6 +14,7 @@
 
 static Guest *guests;
 static FILE *position_trace, *tick_trace;
+static uint64_t *completion;
 static uint64_t tick_cpu_start, last_decode, last_input, tick_cpu_total;
 static float (*positions)[2];
 static unsigned count, warm, sample, step, base, cursor[16], joined_limit;
@@ -194,7 +195,9 @@ __attribute__((constructor)) static void init(void) {
     replay_clock = setting("REPLAY_CLOCK", 0);
     /* The deterministic oracle advances one tick only after every client callback.
      * Inline delivery joins the port workers at the production tick barrier. */
-    if (setenv("FANOUT_SENDERS", "0", 1) || setenv("FANOUT_RECEIVERS", "0", 1))
+    /* A pre-drain sleep would advance the fixture twice in one game tick. */
+    if (setenv("FANOUT_SENDERS", "0", 1) || setenv("FANOUT_RECEIVERS", "0", 1) ||
+        setenv("FANOUT_ADVANCE_US", "0", 1))
         abort();
     count = setting("CROWD", 20000);
     vary_names = setting("CROWD_NAMES", 0);
@@ -222,6 +225,10 @@ __attribute__((constructor)) static void init(void) {
 #endif
     if (!count || count > 65000 || !sample || warm < 1)
         abort();
+    if (setting("CROWD_PACE", 0)) {
+        completion = calloc(sample, sizeof *completion);
+        if (!completion) abort();
+    }
     guests = calloc(count, sizeof *guests);
     if (setting("TRACK_ORDER", 0)) {
         departures = calloc(count, sizeof *departures);
@@ -231,7 +238,8 @@ __attribute__((constructor)) static void init(void) {
     if (ticks) {
         tick_trace = fopen(ticks, "w");
         if (!tick_trace) abort();
-        fputs("tick,payload_bytes,datagrams,elapsed_ns,process_ns,decode_ns,input_ns\n", tick_trace);
+        fputs("tick,payload_bytes,datagrams,elapsed_ns,process_ns,decode_ns,input_ns", tick_trace);
+        fputs(completion ? ",completion_ns\n" : "\n", tick_trace);
     }
     const char *trace_path = getenv("CROWD_POSITION_TRACE");
     if (trace_path) {
@@ -464,6 +472,32 @@ static void record_positions(void) {
         abort();
 }
 
+/* Optional real-time release of measured ticks. The synthetic clock
+ * used to seed the simulation stays deterministic. Wait on the raw
+ * host clock and always use the original epoch after a late tick. */
+static void wait_for_slot(unsigned slot) {
+    const uint64_t due = wall_start + slot * UINT64_C(50000000);
+    for (;;) {
+        uint64_t now = ns_now();
+        if (now >= due) return;
+        /* The preceding tick never started early. */
+        struct timespec delay = {0, (long)(due - now)};
+        if (nanosleep(&delay, NULL) && errno != EINTR)
+            abort();
+    }
+}
+
+static void report_pacing(void) {
+    unsigned misses = 0;
+    for (unsigned i = 0; i < sample; ++i)
+        misses += completion[i] > 50000000;
+    qsort(completion, sample, sizeof *completion, cmp);
+    printf(",\"completion_p95_ms\":%.3f,\"completion_p99_ms\":%.3f,"
+           "\"completion_max_ms\":%.3f,\"missed_deadlines\":%u",
+           completion[(sample - 1) * 95 / 100] / 1e6, completion[(sample - 1) * 99 / 100] / 1e6,
+           completion[sample - 1] / 1e6, misses);
+}
+
 int clock_nanosleep(clockid_t clk, int flags, const struct timespec *abs, struct timespec *rem) {
     (void)clk;
     (void)flags;
@@ -493,6 +527,8 @@ int clock_nanosleep(clockid_t clk, int flags, const struct timespec *abs, struct
         io_time[p] = 0;
     }
     if (step >= warm) {
+        if (completion)
+            completion[step - warm] = now - wall_start - (step - warm) * UINT64_C(50000000);
         if (departures) sample_order();
         if (position_trace) record_positions();
         Traffic sent = record_rate();
@@ -502,11 +538,14 @@ int clock_nanosleep(clockid_t clk, int flags, const struct timespec *abs, struct
                 decoded += decode_cpu[p];
                 input += per_port[p].input_cpu;
             }
-            fprintf(tick_trace, "%u,%llu,%llu,%llu,%llu,%llu,%llu\n", guests[0].last_tick,
+            fprintf(tick_trace, "%u,%llu,%llu,%llu,%llu,%llu,%llu", guests[0].last_tick,
                     (unsigned long long)sent.bytes, (unsigned long long)sent.datagrams,
                     (unsigned long long)work, (unsigned long long)used_cpu,
                     (unsigned long long)(decoded - last_decode),
                     (unsigned long long)(input - last_input));
+            if (completion)
+                fprintf(tick_trace, ",%llu", (unsigned long long)completion[step - warm]);
+            fputc('\n', tick_trace);
             last_decode = decoded;
             last_input = input;
         }
@@ -562,6 +601,7 @@ int clock_nanosleep(clockid_t clk, int flags, const struct timespec *abs, struct
                total_ipv4_bytes * 20.0 * 8e-9 / sample, (unsigned long long)peak_tick_ipv4_bytes,
                (unsigned long long)peak_port_ipv4_bytes, (unsigned long long)peak_baseline_backlog);
         printf(",\"wall_seconds\":%.3f", wall_seconds);
+        if (completion) report_pacing();
 #ifdef CROWD_RAMP
         uint64_t ramp_bytes = bytes, ramp_slots = (uint64_t)count * sample;
         for (unsigned p = 0; p < 16; ++p) {
@@ -643,6 +683,7 @@ int clock_nanosleep(clockid_t clk, int flags, const struct timespec *abs, struct
     }
 #endif
     memset(cursor, 0, sizeof cursor);
+    if (completion && step > warm) wait_for_slot(step - warm);
     if (step >= warm) tick_cpu_start = process_ns();
     start = ns_now();
     if (step == warm) {

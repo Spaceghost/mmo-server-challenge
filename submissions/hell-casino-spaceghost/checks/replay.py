@@ -27,7 +27,7 @@ def check_journeys():
     print(f"All chasers arrived on {len(legs)} legs. Shortest jump {min(distances):.2f}.")
 
 
-def trial(directory, count, ticks, workers, single_port=None):
+def trial(directory, count, ticks, workers, single_port=None, *, paced=False):
     trace = directory / "ticks.csv"
     viewers = count if count <= 512 else 32
     result = subprocess.run(
@@ -38,6 +38,7 @@ def trial(directory, count, ticks, workers, single_port=None):
             "PORT": os.getenv("PORT", "28848"),
             "HOTSPOT_SEED": "718494030",
             "REPLAY_CLOCK": "1",
+            **({"CROWD_PACE": "1", "FANOUT_ADVANCE_US": "10500"} if paced else {}),
             "CROWD": str(count),
             "SAMPLE_TICKS": str(ticks),
             "FANOUT_WORKERS": str(workers),
@@ -75,6 +76,18 @@ def trial(directory, count, ticks, workers, single_port=None):
     with trace.open() as stream:
         rows = list(csv.DictReader(stream))
     assert [int(r["tick"]) for r in rows] == list(range(warm, warm + ticks))
+    if paced:
+        ends = [int(r["completion_ns"]) for r in rows]
+        assert all(finish >= int(r["elapsed_ns"]) for finish, r in zip(ends, rows))
+        assert all(b + 50_000_000 >= a for a, b in zip(ends, ends[1:]))
+        elapsed = (ticks - 1) * 0.05 + ends[-1] / 1e9
+        assert abs(elapsed - stats["wall_seconds"]) <= 0.00051
+        assert stats["missed_deadlines"] == sum(t > 50_000_000 for t in ends)
+        ends.sort()
+        for key, i in [("p95", 95), ("p99", 99), ("max", 100)]:
+            assert abs(ends[(ticks - 1) * i // 100] / 1e6 - stats[f"completion_{key}_ms"]) <= 0.00051
+    else:
+        assert "completion_ns" not in rows[0] and "missed_deadlines" not in stats
     traffic = [(int(r["payload_bytes"]), int(r["datagrams"])) for r in rows]
     hold = 20 * sum(b for b, _ in traffic) / (count * ticks)
     assert abs(hold - stats["bytes_per_player_s"]) <= 0.051
@@ -108,6 +121,9 @@ if __name__ == "__main__":
             parallel = trial(Path(tmp), n, duration, 4)
             assert serial == parallel, f"Delivery diverged at {n} players"
             print(f"Population {n:,}. One and four workers agree on every tick.")
+        regular = trial(Path(tmp), 1025, 20, 4)
+        assert regular == trial(Path(tmp), 1025, 20, 4, paced=True)
+        print("Pacing preserves all ticks, traffic, send order and visibility checks.")
         # The last index in a turn can also be the last index on the socket.
         # Keep all preceding or following ranges empty and check both sides
         # of the 128-recipient boundary.

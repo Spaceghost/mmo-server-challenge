@@ -96,6 +96,23 @@ taskset -c 0,1 env PORT=28400 BIND_ADDRESS=127.0.0.1 HOTSPOT_SEED=594494449 REPL
 
 Set `CROWD_TICK_TRACE=trial.csv` to record one row per measured tick. Each row includes payload bytes, datagram count, elapsed nanoseconds and process CPU nanoseconds. Subtract `decode_ns` for the two-worker estimate above. Also subtract `input_ns` for the four-worker comparisons. Add 28 bytes per datagram, sum over 20 consecutive ticks and multiply by eight to get the IPv4 demand in bits per second at the target rate.
 
+### Finishing on the 20 Hz clock
+
+Set `CROWD_PACE=1` to release measured ticks at 50 ms intervals. Warmup still runs as fast as the host allows. A late tick leaves less time for the next one. The driver keeps the original schedule and runs every tick. Leave `REPLAY_CLOCK=1` on to give both builds the same game clock and random seed. Pacing uses the host's monotonic raw clock separately.
+
+```sh
+python3 -B research/scaling/build_nav.py
+env PORT=28400 BIND_ADDRESS=127.0.0.1 HOTSPOT_SEED=718494030 REPLAY_CLOCK=1 \
+  FANOUT_WORKERS=4 CROWD=30000 CROWD_NAMES=1 WARM_TICKS=2400 SAMPLE_TICKS=6000 \
+  CROWD_PACE=1 CROWD_TICK_TRACE="$PWD/build/paced.csv" \
+  CASINO_REFERENCE_MAP="$PWD/terrain.txt" LD_PRELOAD="$PWD/build/stock-nav/replay.so" \
+  ./build/hellcasino >build/paced.json
+```
+
+The CSV gains one column, `completion_ns`, measured from the scheduled start to the end of the tick. Subtract `elapsed_ns` to find how late that tick began. For example, 15 ms of work starting 40 ms late finishes at 55 ms and counts as one missed deadline. The JSON reports `completion_p95_ms`, `completion_p99_ms`, `completion_max_ms` and `missed_deadlines`. A tick finishing exactly at 50 ms meets its deadline.
+
+These timings include input generation, decoding, worker scheduling and any delay carried over from diagnostics on the previous tick. The command above runs entirely in memory. It can't measure network delivery or the referee's jitter. The [replay check](../../checks/replay.py) verifies the schedule, traffic, send order and visibility against an unpaced run.
+
 ### Gradual admission
 
 The published bytes per player per second use the [whole run](../../../../crates/bot/src/main.rs), including the initial climb. The five-minute check uses the final population. To separate these, `ramp.so` starts after three seconds, adds groups of 1,000 every minute at 40 per tick, then allows thirteen seconds from the start of the final group before measuring. At 28,000 players that is 32,720 warmup ticks and 6,000 measured ticks. All traffic measurements count game payload, unless explicitly labelled IPv4.
@@ -805,7 +822,7 @@ At 28,000, all six delivered 1,508,370,102 STATE records. Plain `-O3` used 3.6% 
 | `FANOUT_SENDERS` | 0 | Positive values enable separate senders at 512 connections. These require private copies across ticks |
 | `FANOUT_GATHER` | 1 for inline sends | Set to 0 for a packed baseline |
 
-The in-memory driver disables background receive and transmit so it can advance all clients in lockstep. `checks/udp-input.c` exercises the real socket handoff. The visibility audit also accepts `REJECT_GSO=1` for all segmented messages or `REJECT_GSO=2` for segmented scatter/gather messages and `TRANSIENT_ERRORS=1` to exercise send retries.
+The replay driver disables background receive, background transmit and early reads so it can advance all clients in lockstep. An extra sleep for the early read would advance the replay twice in one tick. `checks/udp-input.c` exercises the real socket handoff. The visibility audit also accepts `REJECT_GSO=1` for all segmented messages or `REJECT_GSO=2` for segmented scatter/gather messages and `TRANSIENT_ERRORS=1` to exercise send retries.
 
 The server writes a `capacity` line to stderr every ten seconds while occupied. Alongside the interface and ENA measurements, four interval counts help diagnose the socket path. `rx_budget_hits` counts inboxes that reached the 4,096-datagram limit, including invalid input. `tx_retries` counts extra attempts after EAGAIN or ENOBUFS. `tx_unsent` counts individual datagrams the kernel did not accept, even in a partially sent batch. `gso_fallbacks` counts segmented messages retried as separate datagrams. A fallback can succeed without any loss. The [output test](../../checks/udp-output.c) exercises partial sends, transient pressure, persistent failures and GSO rejection with shared rows.
 
