@@ -1,6 +1,6 @@
 export async function get(name, signal) {
   const response = await fetch(new URL(name, import.meta.url), { signal });
-  if (!response.ok) throw Error("Missing " + name);
+  if (!response.ok) throw Object.assign(Error("Missing " + name), { status: response.status });
   return response.arrayBuffer();
 }
 

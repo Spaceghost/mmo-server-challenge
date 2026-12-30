@@ -13,13 +13,15 @@ const origin = new URL("../web/lantern/", import.meta.url);
 const pending = [];
 const cancelled = [];
 const arrivals = [];
+let fault, retried = false;
 let holding = true, stallFloor = false, stalled = 0, released = 0;
 const server = http.createServer(async (req, res) => {
   if (req.url === "/") {
     res.setHeader("Content-Type", "text/html");
     return res.end("<!doctype html><body>");
   }
-  if (!/^\/([\w-]+\.js|deck\/-?\d+_-?\d+\.spz)$/.test(req.url))
+  // Exercise the same compressed renderer and WAD reader as the game.
+  if (!/^\/([\w-]+\.js|renderer\.js\.gz|vendor\/wad-parser\.js|deck\/-?\d+_-?\d+\.spz)$/.test(req.url))
     return res.writeHead(404).end();
   const file = req.url.slice(1), js = file.endsWith(".js");
   if (stallFloor && file === "deck/0_0.spz") {
@@ -27,14 +29,30 @@ const server = http.createServer(async (req, res) => {
     res.on("close", () => ++released);
     return;
   }
-  if (!js && holding && file !== "deck/0_0.spz") {
+  const tile = file.endsWith(".spz");
+  if (tile && holding && file !== "deck/0_0.spz") {
     pending.push(file);
     res.on("close", () => cancelled.push(file));
     return;
   }
-  if (!js) arrivals.push(file);
+  if (file==="deck/1_-5.spz" && fault) {
+    ++fault.requests;
+    const status = fault.failures.shift();
+    if (status==="stall") {
+      const test = fault;
+      res.on("close", () => { test.released = true; });
+      return;
+    }
+    if (status) return res.writeHead(status).end();
+  }
+  if (!software && file==="deck/0_5.spz" && !retried) {
+    retried = true;
+    return res.writeHead(503).end();
+  }
+  if (tile) arrivals.push(file);
   try {
-    const body = await readFile(new URL(file, origin));
+    const shared = file === "vendor/wad-parser.js" || file === "gzip.js";
+    const body = await readFile(new URL(shared ? "../"+file : file, origin));
     res.writeHead(200, {
       "Cache-Control": "no-store", "Content-Length": body.length,
       "Content-Type": js ? "text/javascript" : "application/octet-stream",
@@ -99,6 +117,7 @@ try {
   holding = false;
   await jump(3500);
   assert(arrivals.includes("deck/0_5.spz"));
+  assert.equal(retried,!software);
   for (let i=0; cancelled.length < slots && i<200; ++i) await page.waitForTimeout(25);
   console.log("Cancelled", cancelled);
   assert.deepEqual(cancelled.sort(), pending.sort());
@@ -175,6 +194,58 @@ try {
   assert.equal(await direct.evaluate(() => window.outcome), "AbortError");
   stallFloor = false;
   assert.equal(stalled, 1, "Aborted boarding should not retry another backend");
+  // A turn near the engine room exposes this tile after boarding.
+  // Exercise the same fetch path with a stalled read, an outage and
+  // a missing file. The replacement bytes must decode as a real cloud.
+  async function recover(failures) {
+    fault = {failures, requests:0};
+    const answer = await direct.evaluate(async () => {
+      const { deckReflections } = await import("/deck-reflections.js");
+      const { tileCloud } = await import("/mirror-cloud.js");
+      const tile = deckReflections(null, () => {});
+      try {
+        const bytes = await tile.source("deck/1_-5", new AbortController().signal, true);
+        const vertices = await tileCloud(bytes);
+        return vertices.length > 0 ? "loaded" : "empty";
+      } catch (error) {
+        return error.status;
+      }
+    });
+    return [answer, fault.requests];
+  }
+  assert.deepEqual(await recover([404]), [404, 1]);
+  assert.deepEqual(await recover([503, 503]), [503, 2]);
+  assert.deepEqual(await recover([503]), ["loaded", 2]);
+  assert.deepEqual(await recover([408]), ["loaded", 2]);
+  if (!software) {
+    assert.deepEqual(await recover(["stall"]), ["loaded", 2]);
+    assert.equal(fault.released, true, "The stalled capture still owns a connection");
+  }
+  // Leaving while the first response is being handled must cancel
+  // the retry even if there is no longer a fetch to abort.
+  fault = {failures:[503], requests:0};
+  const cancelledRetry = await direct.evaluate(async () => {
+    const { deckReflections } = await import("/deck-reflections.js");
+    const tile = deckReflections(null, () => {});
+    const controller = new AbortController();
+    const send = window.fetch;
+    window.fetch = async (...args) => {
+      const result = await send(...args);
+      setTimeout(() => controller.abort(), 0);
+      return result;
+    };
+    try {
+      await tile.source("deck/1_-5", controller.signal);
+    } catch (error) {
+      return error.name;
+    } finally {
+      window.fetch = send;
+    }
+  });
+  assert.equal(cancelledRetry, "AbortError");
+  assert.equal(fault.requests, 1);
+  fault = null;
+  console.log("Recovered the interrupted engine room tile.");
   await direct.close();
 } finally {
   server.close();

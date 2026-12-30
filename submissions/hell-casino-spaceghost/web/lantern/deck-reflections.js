@@ -14,14 +14,39 @@ export function deckReflections(first, publish, decode = unpack) {
   const shown = new Map();
   const jobs = [];
   let busy = false;
-  async function source(name, signal) {
+  async function source(name, signal, capture = false) {
     const start = first;
     first = null;
-    if (name === start?.name) {
-      if (start.error) throw start.error;
-      return start.bytes;
+    const load = async request => new Uint8Array(await get(name+".spz", request));
+    try {
+      if (name === start?.name) {
+        if (start.error) throw start.error;
+        return start.bytes;
+      }
+      // The recorder keeps a frame open for at least 240 × 65 ms.
+      // Reserve the second half for one fresh transfer if the first
+      // stalls. Live players can keep downloading on slow connections.
+      const attempt = capture && signal && AbortSignal.any
+        ? AbortSignal.any([signal, AbortSignal.timeout(7000)]) : signal;
+      return await load(attempt);
+    } catch (error) {
+      // A new heading can uncover a tile that stays in view for the
+      // rest of the visit. Retry transient transport failures once.
+      // Missing files and bad splat data still use the native floor.
+      if (signal?.aborted || !(error instanceof TypeError || error.name==="TimeoutError" ||
+          error.status===408 || error.status>=500)) throw error;
+      await new Promise(done => {
+        const timer = setTimeout(finish,250);
+        function finish() {
+          clearTimeout(timer);
+          signal?.removeEventListener("abort",finish);
+          done();
+        }
+        signal?.addEventListener("abort",finish);
+      });
+      signal?.throwIfAborted();
+      return load(signal);
     }
-    return new Uint8Array(await get(name+".spz",signal));
   }
   function retain(mesh,tile,bytes) {
     saved.set(mesh,{tile,bytes});

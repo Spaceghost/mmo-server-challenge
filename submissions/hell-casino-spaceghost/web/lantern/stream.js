@@ -89,7 +89,7 @@ export function promenade(scene, makeMesh, invalidate, software, light, capture)
         const abort = new AbortController();
         mesh = {dispose:() => abort.abort()};
         loading.set(tile.key,mesh);
-        source = await light.source(name,abort.signal);
+        source = await light.source(name,abort.signal,capture);
         if (loading.get(tile.key)!==mesh) return;
       }
       mesh = makeMesh(name,source?.slice());

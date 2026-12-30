@@ -3,7 +3,7 @@
 async function download(name) {
   try {
     const response = await fetch(new URL(name + ".spz", import.meta.url));
-    if (!response.ok) throw Error("Tile returned " + response.status);
+    if (!response.ok) throw Object.assign(Error("Tile returned " + response.status), { status: response.status });
     return { name, bytes: new Uint8Array(await response.arrayBuffer()) };
   } catch (error) {
     // Report failure to the regular per-tile recovery path exactly once.
