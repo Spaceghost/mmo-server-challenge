@@ -101,6 +101,27 @@ static inline int take_blocks(RowSpan *spans, int count, int *blocks, int limit)
     return full;
 }
 
+/* Write whole cache lines when possible. Back the tail up inside the
+ * same run so even the last vector stays in the source and destination. */
+static inline void copy_run(uint8_t *dst, const uint8_t *src, size_t bytes) {
+    if (bytes >= 64) {
+        size_t i = 0;
+        do {
+            memcpy(dst + i, src + i, 64);
+            i += 64;
+        } while (i + 64 <= bytes);
+        if (i < bytes) memcpy(dst + bytes - 64, src + bytes - 64, 64);
+    } else if (bytes >= 32) {
+        memcpy(dst, src, 32);
+        memcpy(dst + bytes - 32, src + bytes - 32, 32);
+    } else if (bytes >= 16) {
+        memcpy(dst, src, 16);
+        memcpy(dst + bytes - 16, src + bytes - 16, 16);
+    } else {
+        memcpy(dst, src, bytes);
+    }
+}
+
 /* A cursor survives packet boundaries. Gather scattered rows together
  * before the remaining long runs. The immutable row table has three spare
  * bytes. Inside a packet each following row overwrites the previous
@@ -111,7 +132,14 @@ static inline void write_spans(uint8_t *dst, const uint8_t *rows, const RowSpan 
         int n = count - cursor->edge;
         if (n > needed) n = needed;
         const uint16_t *ids = edges + cursor->edge;
-        for (int i = 0; i < n - 1; ++i)
+        int i = 0;
+        for (; i + 4 < n; i += 4) {
+            memcpy(dst + i * 13,      rows + ids[i]   * 13, 16);
+            memcpy(dst + i * 13 + 13, rows + ids[i+1] * 13, 16);
+            memcpy(dst + i * 13 + 26, rows + ids[i+2] * 13, 16);
+            memcpy(dst + i * 13 + 39, rows + ids[i+3] * 13, 16);
+        }
+        for (; i < n - 1; ++i)
             memcpy(dst + i * 13, rows + ids[i] * 13, 16);
         memcpy(dst + (n - 1) * 13, rows + ids[n - 1] * 13, 13);
         cursor->edge += n;
@@ -122,7 +150,7 @@ static inline void write_spans(uint8_t *dst, const uint8_t *rows, const RowSpan 
         RowSpan span = spans[cursor->index];
         int n = span.count - cursor->skip;
         if (n > needed) n = needed;
-        memcpy(dst, rows + (span.start + cursor->skip) * 13, (size_t)n * 13);
+        copy_run(dst, rows + (span.start + cursor->skip) * 13, (size_t)n * 13);
         cursor->skip += n;
         if (cursor->skip == span.count) {
             ++cursor->index;

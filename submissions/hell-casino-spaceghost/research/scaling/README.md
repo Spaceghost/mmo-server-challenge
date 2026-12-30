@@ -392,6 +392,8 @@ I then repeated the 5,500-player hold four times with instant admission on the s
 | 3 | 10.5 | 56 / 99 | 78 / 101 | 21,226 | Fail |
 | 4 | 0 | 65 / 123 | 80 / 105 | 20,854 | Fail |
 
+At 5,600 players I tried two five-minute holds after gradual admission. Both used three server workers, three referee threads, inline receive 10.5 ms early and the same seeds on CPUs 0–3. The previous build recorded 64 / 126 ms of jitter (p95 / p99) and passed all 28,981,666 visibility checks. The new build recorded 60 / 112 ms and passed all 29,512,576. Both missed the jitter limits.
+
 #### Two runs per build at 5,000
 
 We restarted the server and the stock referee four times, alternating which build ran first in each pair. Every hold used instant admission, seed 42, bot seed 713921 and 300 measured seconds. Both programs shared CPUs 0–3. Each server used its own terrain and three workers, with inline receive and send. The referee used three threads.
@@ -594,6 +596,21 @@ The near and far scans now compile as separate functions. On x86-64 with glibc a
 On AVX2 the [circle test](../../aoi.h) checks eight coordinates for a short edge or 32 for a wider one. Each coordinate array has 31 spare entries. The mask drops every extra bit before any ID lookup. [The boundary test](../../checks/row-spans.c) puts the last real point at the end of the array and places padding inside the circle to catch a leaked bit.
 
 With 4,096 guests and every 23rd guest reconnecting, the previous and new builds matched on position, reliable and tip digests, payload bytes and datagram counts. The independent audit checked 111,487,651 pairs. The smaller [visibility test](../../checks/visibility.c) checked 136,964,520 pairs with both GCC and Clang, including a Clang run under AddressSanitizer and UndefinedBehaviorSanitizer.
+
+#### Removing redundant work from dense strips
+
+The maximum search radius over a four-tick history is 170.02 units. A dense strip has an empty margin of 43 four-unit buckets at each end. A search beyond the map reads the prefix count at the edge without clamping the endpoints of each chord. Quiet strips keep their original layout. The [packet writer](../../linux.h) gathers four scattered rows at a time and copies continuous runs in 64-byte blocks. Its final copy stays inside the run, including at the end of a packet.
+
+I compared this change against [e8c372f](https://github.com/Spaceghost/mmo-server-challenge/commit/e8c372f9b4ed6a40d1b4d0cd7ac35b8c80ca37ca) in the fixed-load replay. Four workers served 30,000 guests on seed 188726638 with varied names, 1,330 warmup ticks and 741 timed ticks. This short window examines CPU cost during a single leg. It omits the full climb and later stops in the [longer trials](#gradual-arrivals-with-varied-names).
+
+| Build | Four runs, CPU ms/tick | Mean | CPU ms/tick in busiest second |
+| --- | --- | ---: | ---: |
+| Previous | 29.06, 29.17, 29.24, 29.19 | 29.165 | 30.115 |
+| Empty margins and packet copies | 28.54, 28.47, 28.75, 28.77 | 28.632 | 29.564 |
+
+Mean CPU fell 1.8%. Each run delivered 9,813,868,898 STATE rows and 22,230,000 tick markers. Payload bytes and datagram counts matched on every tick. In separate tests with 4,096 players, every 23rd guest reconnected at tick 384. Position, reliable message and tip digests matched on seeds 148577804, 718494030 and 188726638. Each of the six reconnect runs checked 111,487,651 pairs.
+
+The [row tests](../../checks/row-spans.c) allocate exactly enough input and output space for every run from 1 through 105 records. GCC and Clang passed both the packet tests and the moving [map-edge test](../../checks/visibility.c), including 136,964,520 membership checks per run. The Clang runs used AddressSanitizer and UndefinedBehaviorSanitizer.
 
 #### Measuring the smaller scans
 

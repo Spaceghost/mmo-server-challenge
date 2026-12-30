@@ -1,3 +1,4 @@
+#include <stdlib.h>
 #include "../linux.h"
 #include "../aoi.h"
 #include <assert.h>
@@ -24,6 +25,24 @@ static void check_edges(void) {
     assert(expand_mask(tail, 65535, 1) == 1 && tail[0] == 65535);
     append_eight(tail, 65532, 255);
     for (int i = 0; i < 4; ++i) assert(tail[i] == 65532+i);
+}
+
+/* A shared STATE row may be the last row in storage and any other
+ * packet may begin immediately after this run. The underflow and
+ * overflow red zones also catch vector loads under AddressSanitizer. */
+static void check_runs(void) {
+    for (size_t n = 1; n <= 105; ++n) {
+        size_t bytes = n * 13;
+        uint8_t *src = malloc(bytes), *out = malloc(bytes);
+        assert(src && out);
+        for (size_t i = 0; i < bytes; ++i)
+            src[i] = (uint8_t)(17*i + n);
+        memset(out, 0, bytes);
+        copy_run(out, src, bytes);
+        assert(!memcmp(src, out, bytes));
+        free(src);
+        free(out);
+    }
 }
 
 /* Every packet size, including a split inside an edge list, inside a
@@ -60,6 +79,7 @@ static void check_writer(void) {
 
 int main(void) {
     check_edges();
+    check_runs();
     check_writer();
     /* A private prefix can leave room for fewer full datagrams.
      * Keep all the remaining rows in their original run order. */

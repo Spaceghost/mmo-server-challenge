@@ -60,6 +60,10 @@ local CELL_SIZE <comptime> = 32
 local FINE_BITS <comptime> = 3
 local DENSE_ROW <comptime> = 192
 local GRID <comptime> = 10000 // CELL_SIZE + 1
+-- The widest chord reaches 170.02 units. Give each dense row an
+-- empty prefix and suffix so an off-map endpoint hits a sentinel
+-- without clamping each coordinate in the survey and near scans.
+local MARGIN <comptime> = 1 + 171 // (CELL_SIZE >> FINE_BITS)
 -- A newcomer can need more than 64 chunks of names at a busy landing.
 -- Only the eight inline slots live in every session. Grow on demand.
 local REL_QUEUE <comptime> = 128
@@ -139,7 +143,7 @@ local Strip = @record{base: cint, shift: cint}
 local strips: [GRID]Strip
 local vertical_strips: boolean
 local strip_count: [GRID]cint
-local cell_start: [(GRID * GRID << FINE_BITS) + 1]cint
+local cell_start: [GRID * ((GRID << FINE_BITS) + 2*MARGIN) + 1]cint
 local bucket: [CAPACITY]cint
 local active_order: [CAPACITY]cint
 local fresh_head: [GRID]cint
@@ -1307,10 +1311,10 @@ local function move_and_index()
   -- The prefix at the next strip's base is also the end of this one.
   local bins: cint = 0
   for y: cint = 0, GRID-1 do
-    local shift: cint = 0
-    if strip_count[y] >= DENSE_ROW then shift = FINE_BITS end
-    strips[y] = (@Strip){base=bins, shift=shift}
-    bins = bins + (GRID << shift)
+    local shift, padding: cint = 0, 0
+    if strip_count[y] >= DENSE_ROW then shift, padding = FINE_BITS, MARGIN end
+    strips[y] = (@Strip){base=bins+padding, shift=shift}
+    bins = bins + (GRID << shift) + 2*padding
   end
   for j: cint = 0, bins do cell_start[j] = 0 end
   for j: cint = 0, active_count-1 do
@@ -1656,7 +1660,7 @@ local function chord(cy: float32, y: cint, radius: float32, travel: float32): (f
 end
 
 local function fine(x: float32): cint
-  return cint(clamp(x) * (float32(1 << FINE_BITS)/CELL_SIZE))
+  return cint(x * (float32(1 << FINE_BITS)/CELL_SIZE))
 end
 
 local function survey(w: *Fanout, p: *Player) <cattribute 'HELL_SCAN_ATTRIBUTES'>
