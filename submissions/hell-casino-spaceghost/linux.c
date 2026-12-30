@@ -18,6 +18,7 @@
 enum { PORTS = 16, BATCH = 64, MTU = 1400, MIN_PARALLEL_PLAYERS = 64,
        NET_RX_BATCH = 64, RX_LIMIT = 4096 };
 static int fds[PORTS];
+#include "tx-queues.h"
 static unsigned char secret[32];
 typedef struct {
     uint8_t bytes[NET_RX_BATCH][MTU];
@@ -118,6 +119,7 @@ static void claim_ports(int worker) {
 
 static void *worker_loop(void *arg) {
     const int worker = *(const int *)arg;
+    select_outputs(worker);
     pthread_mutex_lock(&lock);
     for (;;) {
         while (head == tail) pthread_cond_wait(&ready, &lock);
@@ -210,11 +212,7 @@ int net_open(void) {
         }
         int size = 16 << 20;
         setsockopt(fds[i], SOL_SOCKET, SO_RCVBUF, &size, sizeof size);
-        setsockopt(fds[i], SOL_SOCKET, SO_SNDBUF, &size, sizeof size);
-        /* Every datagram already fits the challenge MTU. Keep Linux from
-         * allocating IPv4 fragment IDs on the high packet rate path. */
-        int discovery = IP_PMTUDISC_DO;
-        setsockopt(fds[i], IPPROTO_IP, IP_MTU_DISCOVER, &discovery, sizeof discovery);
+        output_options(fds[i]);
     }
     for (int port = 0; port < PORTS; ++port) {
         for (int i = 0; i < NET_RX_BATCH; ++i) prepare(&rx[port].batch, i, MTU);
@@ -224,6 +222,7 @@ int net_open(void) {
         prepare_output(port);
     }
     cpu_set_t cpus;
+    CPU_ZERO(&cpus);
     int available = sched_getaffinity(0, sizeof cpus, &cpus) == 0 ? CPU_COUNT(&cpus) : 1;
     worker_count = (int)env_uint("FANOUT_WORKERS", available > PORTS ? PORTS : available, PORTS);
     receiver_count = (int)env_uint("FANOUT_RECEIVERS", available >= 4 ? 2 : 0, PORTS);
@@ -231,6 +230,12 @@ int net_open(void) {
     sender_count = (int)env_uint("FANOUT_SENDERS", 0, PORTS);
     share_rows = !sender_count && env_uint("FANOUT_GATHER", 1, 1);
     if (worker_count < 1) { fputs("Invalid FANOUT_WORKERS\n", stderr); return -1; }
+    unsigned queues = (unsigned)env_uint("FANOUT_TX_QUEUES", 0, PORTS);
+    if (queues == 1 || (queues & (queues - 1))) {
+        fputs("FANOUT_TX_QUEUES must be 0, 2, 4, 8 or 16\n", stderr);
+        return -1;
+    }
+    if (!sender_count) prepare_queues(queues, base, bind_addr, &cpus, worker_count);
     for (int worker = 1; worker < worker_count; ++worker) {
         pthread_t thread;
         worker_ids[worker] = worker;
@@ -242,6 +247,7 @@ int net_open(void) {
     if (pthread_create(&monitor, NULL, sample_capacity,
                        (ntohl(bind_addr.s_addr) >> 24) == 127 ? (void *)"lo" : NULL) == 0)
         pthread_detach(monitor);
+    select_outputs(0);
     return 0;
 }
 
@@ -308,6 +314,9 @@ static int collect_port(int worker, int port, int start) {
  * out. A receiver never touches a player, session, or published inbox.
  * Visit each of its sockets before taking a second batch from a busy one. */
 static void *receiver_loop(void *arg) {
+    /* Receivers start lazily and inherit worker zero's CPU. */
+    if (dedicated && sched_setaffinity(0, sizeof original_cpus, &original_cpus))
+        perror("UDP receiver affinity");
     int first = *(int *)arg;
     int space[PORTS];
     for (int port = first; port < PORTS; port += receiver_count) space[port] = RX_LIMIT;
@@ -415,9 +424,10 @@ static void send_separately(int fd, struct msghdr header) {
 
 static void flush_messages(int port) {
     Transmit *b = &tx[port].io;
+    int fd = outputs[port];
     int i = 0, attempts = 0;
     while (i < b->count) {
-        int n = sendmmsg(fds[port], &b->msg[i], b->count - i, MSG_DONTWAIT);
+        int n = sendmmsg(fd, &b->msg[i], b->count - i, MSG_DONTWAIT);
         if (n > 0) { i += n; attempts = 0; continue; }
         if (!n) errno = EAGAIN;
         if (retry_send(&attempts)) continue;
@@ -430,7 +440,7 @@ static void flush_messages(int port) {
         if (b->msg[i].msg_hdr.msg_controllen) {
             if (errno == EINVAL || errno == EOPNOTSUPP || errno == ENOPROTOOPT || errno == EIO || errno == EMSGSIZE)
                 b->gso = 0;
-            send_separately(fds[port], b->msg[i].msg_hdr);
+            send_separately(fd, b->msg[i].msg_hdr);
         } else {
             atomic_fetch_add_explicit(&tx_unsent, 1, memory_order_relaxed);
         }

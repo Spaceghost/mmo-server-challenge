@@ -122,23 +122,26 @@ static double capacity_clock(void) {
     return t.tv_sec + t.tv_nsec * 1e-9;
 }
 
+static int default_route(char device[IF_NAMESIZE]) {
+    FILE *routes = fopen("/proc/net/route", "r");
+    if (!routes) return 0;
+    char line[512];
+    unsigned dest, flags, mask;
+    int found = 0;
+    while (fgets(line, sizeof line, routes)) {
+        if (sscanf(line, "%15s %x %*s %x %*s %*s %*s %x", device, &dest, &flags, &mask) == 4 &&
+            !dest && !mask && (flags & 1)) {
+            found = 1;
+            break;
+        }
+    }
+    fclose(routes);
+    return found;
+}
+
 static void *sample_capacity(void *arg) {
     char device[IF_NAMESIZE] = "lo";
-    if (!arg) {
-        FILE *routes = fopen("/proc/net/route", "r");
-        if (!routes) return NULL;
-        char line[512];
-        unsigned dest, flags;
-        int found = 0;
-        while (fgets(line, sizeof line, routes)) {
-            if (sscanf(line, "%15s %x %*s %x", device, &dest, &flags) == 3 && !dest && (flags & 1)) {
-                found = 1;
-                break;
-            }
-        }
-        fclose(routes);
-        if (!found) return NULL;
-    }
+    if (!arg && !default_route(device)) return NULL;
     int bytes_fd = capacity_counter(device, "tx_bytes");
     int packets_fd = capacity_counter(device, "tx_packets");
     uint64_t last_bytes, packets, bytes;
