@@ -623,6 +623,44 @@ def check_5750():
     print("Verified five routes at 5,750 players with both thread configurations.")
 
 
+def check_headroom():
+    with gzip.open(scaling / "headroom.json.gz", "rt") as src:
+        data = json.load(src)
+    assert data["server"].startswith("7e4e028") and data["hotspot_seed"] == 718494030
+    assert data["gather"] and data["workers"] == 4 and data["names"] == "varied"
+    assert data["receiver_threads"] == data["sender_threads"] == data["tick_end_skip"] == 0
+    sizes = [32000, 36000, 40000, 44000]
+    chasers = [12810, 14395, 16026, 17649]
+    total = 0
+    for size, count, run in zip(sizes, chasers, data["runs"], strict=True):
+        r = run["report"]
+        assert r["transport"] == "memory" and r["online"] == r["players"] == size
+        assert r["tick_gaps"] == r["errors"] == r["incomplete"] == 0
+        assert run["first"] == r["warm_ticks"] == 2400
+        assert r["sample_ticks"] == len(run["traffic"]) == len(run["completion_ns"]) == 6000
+        assert r["tick_ends"] == 6000 * size
+        assert run["arrivals"] == [[3579 + 1200*i, count, count] for i in range(5)]
+        check_pacing(run)
+        total += r["tick_ends"]
+        if size != sizes[-1]:
+            assert r["missed_deadlines"] <= 600
+    assert sizes[-1] == 44000 or r["missed_deadlines"] > 600
+    # The tabulated link rates bound residual queue time alone. Pin the
+    # last decimal independently of the chart's slider or a search step.
+    with gzip.open(scaling / "paced.json.gz", "rt") as src:
+        baseline = json.load(src)["runs"][2]
+    assert baseline["build"] == "after"
+    tests = [(38.674, .1), (44.139, 1002.1), (55.725, 6133.1), (69.121, 61651.8), (83.929, 138681.3)]
+    for run, (rate, lag) in zip([baseline] + data["runs"], tests, strict=True):
+        sizes = traffic.ipv4(run)
+        assert round(max(traffic.queue(sizes, 40)), 1) == lag
+        assert max(traffic.queue(sizes, rate - .0005)) > 50
+        assert max(traffic.queue(sizes, rate + .0005)) <= 50
+    assert total == 912_000_000
+    assert sum(run["report"]["state_records"] for run in data["runs"]) == 481_552_452_066
+    print(f"Verified {total:,} in-memory player ticks and all five stops at each population.")
+
+
 def check_census(program):
     # Exhaust every ordered pair. Include the exact radii, map corners, a
     # stationary crowd and a far pair that ends outside the 150-unit circle.
@@ -667,6 +705,7 @@ if __name__ == "__main__":
     check_openwater()
     check_admission()
     check_paced()
+    check_headroom()
     check_udp_paced()
     check_holds()
     check_referee()

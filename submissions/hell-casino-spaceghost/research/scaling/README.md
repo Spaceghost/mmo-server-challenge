@@ -130,6 +130,24 @@ Each run delivered **180,000,000 TICK_ENDs**, with no gaps, incomplete snapshots
 
 [All four traces and reports](paced.json.gz) · [Archive checks](../../checks/traffic.py) · [Open the interactive chart](#compare-traffic-and-backlog)
 
+#### From 30,000 to 44,000 on the same clock
+
+At **32,000** the busiest second would need **45.03 Gbit/s**. That burst matters even with an average below 31 Gbit/s. If an empty 40 Gbit/s link received the stream, the queue would grow to one second of unsent packets. At 40,000 even mean demand exceeds that capacity. A faster visibility scan alone cannot deliver this traffic on the challenge machine.
+
+The first row repeats run 3 above. I ran the same binary and driver once at each higher population. These are five-minute **in-memory** replays at 20 Hz. They include no network, kernel sends or referee. The four new runs delivered all **912 million tick markers** and **481,552,452,066 position records** to the decoder without a gap, incomplete snapshot or decode error. Every chaser reached all five checks at each population. Finish time includes the simulated clients. CPU is the server's share across all four workers.
+
+| Players | Chasers | CPU ms/tick | Finish p95 / p99 ms | Late / 6,000 | IPv4 mean / peak Gbit/s | Max queue at 40 Gbit/s, ms | Gbit/s for ≤50 ms queue |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 30,000 | 11,997 | 28.528 | 20.171 / 25.795 | 6 | 27.052 / 39.452 | 0.1 | 38.674 |
+| 32,000 | 12,810 | 31.559 | 25.087 / 33.802 | 9 | 30.858 / 45.027 | 1002.1 | 44.139 |
+| 36,000 | 14,395 | 38.073 | 31.408 / 41.064 | 31 | 38.948 / 56.846 | 6133.1 | 55.725 |
+| 40,000 | 16,026 | 45.024 | 37.641 / 62.286 | 103 | 48.220 / 70.503 | 61651.8 | 69.121 |
+| 44,000 | 17,649 | 52.411 | 45.484 / 78.976 | 194 | 58.491 / 85.612 | 138681.3 | 83.929 |
+
+The final column gives the lowest constant rate that keeps the [modelled backlog](traffic.py) at or below one tick. The model adds 28 bytes per UDP datagram to the recorded payload, drains the queue every 50 ms and ignores lower-layer overhead, packet loss and burst credits. The 50 ms bound describes that queue alone. Referee jitter depends on the complete path to each socket. A different hotspot route or [arrival schedule](#gradual-arrivals-with-varied-names) changes the traffic.
+
+Choose **vs 30,000** in the [interactive chart](#compare-traffic-and-backlog) to compare any row to the reference. Try the 40 and 80 Gbit/s presets. To repeat the sweep, run the [paced command](#finishing-on-the-20-hz-clock) separately for each `CROWD`, saving each CSV and JSON under its own name. The [four traces](headroom.json.gz) include all 24,000 completion times and the counts at each stop. The [archive check](../../checks/traffic.py) verifies the queue bound and recomputes every timing column.
+
 ### Gradual admission
 
 The published bytes per player per second use the [whole run](../../../../crates/bot/src/main.rs), including the initial climb. The five-minute check uses the final population. To separate these, `ramp.so` starts after three seconds, adds groups of 1,000 every minute at 40 per tick, then allows thirteen seconds from the start of the final group before measuring. At 28,000 players that is 32,720 warmup ticks and 6,000 measured ticks. All traffic measurements count game payload, unless explicitly labelled IPv4.
@@ -183,7 +201,8 @@ The [paced UDP replays](#delivery-and-cpu-placement-on-four-shared-cores) add fi
 mkdir -p build
 python3 -B research/scaling/traffic.py --archive research/scaling/load.json.gz \
   --admission research/scaling/admission.json.gz --paced research/scaling/paced.json.gz \
-  --udp research/scaling/udp-paced.json.gz --html build/traffic.html build/load.svg
+  --udp research/scaling/udp-paced.json.gz --headroom research/scaling/headroom.json.gz \
+  --html build/traffic.html build/load.svg
 # Optional browser test with Playwright and Chromium
 node checks/traffic.mjs build/traffic.html
 ```

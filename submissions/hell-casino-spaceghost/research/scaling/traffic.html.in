@@ -300,15 +300,17 @@ function update() {
   const mode = get("mode").value;
   const placement = mode.startsWith("cpus");
   const udp = placement || mode.startsWith("udp");
-  const paced = udp || mode.startsWith("clock");
-  const names = placement ? ["2 / 2 CPUs", "3 / 1 CPUs"] : ["PR #3", "New server"];
-  if (udp !== (sample?.udp ?? false)) {
+  const scaling = mode.startsWith("scale");
+  const paced = udp || scaling || mode.startsWith("clock");
+  const names = scaling ? ["30,000", modes[mode][1].toLocaleString("en-US")] :
+    placement ? ["2 / 2 CPUs", "3 / 1 CPUs"] : ["PR #3", "New server"];
+  if (udp !== (sample?.udp ?? false) || scaling !== (sample?.scaling ?? false)) {
     const rate = get("rate");
-    const presets = udp ? [1, 2.5] : [12.5, 40];
+    const presets = udp ? [1, 2.5] : scaling ? [40, 80] : [12.5, 40];
     rate.min = udp ? .5 : 12.5;
-    rate.max = udp ? 5 : 50;
+    rate.max = udp ? 5 : scaling ? 100 : 50;
     rate.step = udp ? .1 : .5;
-    rate.value = presets[1];
+    rate.value = scaling ? 40 : presets[1];
     document.querySelectorAll("[data-rate]").forEach((b,i) => {
       b.textContent = b.dataset.rate = presets[i];
     });
@@ -316,9 +318,9 @@ function update() {
   const rate = +get("rate").value;
   if (!sample || mode !== sample.mode) {
     document.querySelector('[data-plot="finish"]').hidden = !paced;
-    headings.cells[0].textContent = placement ? "Send / receive" : "Server";
+    headings.cells[0].textContent = scaling ? "Players" : placement ? "Send / receive" : "Server";
     document.querySelectorAll("[data-peak]").forEach((b,i) => {
-      b.textContent = (placement ? names[i] : i ? "New" : "PR #3")+" peak";
+      b.textContent = (placement || scaling ? names[i] : i ? "New" : "PR #3")+" peak";
     });
     if (paced) metric = "finish";
     else if (metric === "finish") metric = "queue";
@@ -328,7 +330,7 @@ function update() {
     for (const [pr,seed] of routes) select.add(new Option("PR #"+pr+"  ·  "+seed,seed));
     if (routes.some(([,s]) => s === previous)) select.value = previous;
     const size = players.toLocaleString("en-US");
-    const title = udp ? "UDP delivery to " + size + " sockets" : "Server load at " + size + " players";
+    const title = scaling ? names.join(" vs ")+" players" : udp ? "UDP delivery to " + size + " sockets" : "Server load at " + size + " players";
     document.querySelector(".tag").textContent = udp ? "Local loopback" : "Local replay";
     document.querySelector("h1").textContent = title;
     document.title = "Hell Casino · " + title;
@@ -340,7 +342,9 @@ function update() {
   const totals = [], deadlines = [], finish = [], hist = [];
   report.replaceChildren();
   ["before","after"].forEach((build,i) => {
-    const [first,bytes,ns,timing,buckets] = traces[seed+"-"+mode+"-"+build];
+    // Reuse the same reference in every population comparison.
+    const [first,bytes,ns,timing,buckets] = scaling && !i
+      ? traces[seed+"-clock2-after"] : traces[seed+"-"+mode+"-"+build];
     if (buckets) hist.push(buckets);
     start = first;
     let sum=0, second=0, backlog=0, late=0, work=0, total=0;
@@ -387,7 +391,8 @@ function update() {
     ? "Fixed load admits 100 players per tick and reuses each chaser’s target offset."
     : "Gradual admission adds 1,000 players a minute in groups of 40 per tick.") +
     " The chart begins at tick "+start.toLocaleString("en-US")+". Both servers run Hell Casino. " +
-    (placement ? "Each run used "+revision+" on four cores. CPU counts list the sender first." :
+    (scaling ? "Both use "+revision+" on four workers. The 30,000-player reference comes from paced pair 2." :
+     placement ? "Each run used "+revision+" on four cores. CPU counts list the sender first." :
      revision ? "The bundled runs compare f71818a and "+revision+" with names from one to sixteen bytes."
             : "The bundled runs compare f71818a and f9be357 with everyone named Guest.") +
     " The PR numbers identify the sources of the seeds.";
@@ -397,11 +402,13 @@ function update() {
     get("method").textContent += " Each player had a UDP socket on the same desktop. "+
       "The sender ran at 20 Hz"+(placement ? "" : " on three CPUs with both receivers on a fourth")+
       ". The first run used "+earlier+".";
+  } else if (scaling) {
+    get("method").textContent += " The driver decoded every tick in memory at 20 Hz. Queue time assumes a constant link rate. These runs exclude socket and network costs.";
   } else if (paced) {
     get("method").textContent += " The shared host scheduled ticks at 20 Hz. " +
       (mode === "clock1" ? "Pair 1 ran PR #3 first." : "Pair 2 ran the new server first.");
   }
-  sample = {start, ipv4, queue, cpu, mode, seed, network:totals, deadlines, finish, names, udp, hist};
+  sample = {start, ipv4, queue, cpu, mode, seed, network:totals, deadlines, finish, names, udp, hist, scaling};
   delivery();
   drawMetric();
   if (changed) peak(0);

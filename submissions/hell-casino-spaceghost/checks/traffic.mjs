@@ -1,4 +1,4 @@
-// Pass a local HTML file from traffic.py --html ... --admission ... --paced ... [--udp ...]
+// Pass a local HTML file from traffic.py --html ... --admission ... --paced ... [--udp ...] [--headroom ...]
 import assert from "node:assert/strict";
 import { gunzipSync } from "node:zlib";
 import { readFile } from "node:fs/promises";
@@ -88,6 +88,33 @@ try {
     assert.equal(await page.locator("#rate").inputValue(), "40");
     assert.equal(await page.locator("#delivery").isVisible(), false);
   }
+  const larger = await mode.locator('option[value^="scale"]').count();
+  if (larger) {
+    const file = new URL("../research/scaling/headroom.json.gz", import.meta.url);
+    const sweep = JSON.parse(gunzipSync(await readFile(file)));
+    assert.equal(larger, sweep.runs.length);
+    for (const run of sweep.runs) {
+      const { players } = run.report;
+      await mode.selectOption("scale" + players);
+      assert.equal(await page.locator("#rate").inputValue(), "40");
+      assert.equal(await page.locator("#rate").getAttribute("max"), "100");
+      for (const [i, sample] of [runs[2], run].entries()) {
+        const values = await rows.nth(i).locator("td").allTextContents();
+        const { report, completion_ns: ends } = sample;
+        const sorted = ends.slice().sort((a,b) => a-b);
+        assert.equal(await rows.nth(i).locator("th").textContent(), report.players.toLocaleString("en-US"));
+        assert.deepEqual(values, [String(report.over_50ms), String(report.missed_deadlines),
+          ...[5699,5939,5999].map(k => ms(sorted[k]))]);
+      }
+    }
+    await plot("queue").click();
+    const full = await rows.allTextContents();
+    await page.locator('[data-rate="80"]').click();
+    assert.notDeepEqual(await rows.allTextContents(), full);
+    await mode.selectOption("clock1");
+    assert.equal(await page.locator("#rate").getAttribute("max"), "50");
+    assert.equal(await page.locator("#rate").inputValue(), "40");
+  }
   let routes = 0;
   for (const choice of await mode.locator("option").evaluateAll(opts => opts.map(o => o.value))) {
     await mode.selectOption(choice);
@@ -99,9 +126,12 @@ try {
       ++routes;
     }
   }
-  assert.equal(routes, udp ? 20 : 15);
+  assert.equal(routes, (udp ? 20 : 15) + larger);
   await mode.selectOption("clock1");
-  for (const name of udp ? ["clock1","cpus7b"] : ["clock1"]) {
+  const screens = ["clock1"];
+  if (udp) screens.push("cpus7b");
+  if (larger) screens.push("scale32000");
+  for (const name of screens) {
     await mode.selectOption(name);
     for (const width of [320, 390, 600, 768, 1366]) {
       await page.setViewportSize({width, height:960});

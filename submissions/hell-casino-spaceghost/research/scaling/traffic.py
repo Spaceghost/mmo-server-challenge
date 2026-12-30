@@ -204,7 +204,29 @@ def read_udp(path, modes):
     return pairs
 
 
-def interactive(runs, extra=None, paced=None, udp=None):
+def read_headroom(path, modes):
+    """Pair larger crowds with the measured 30,000-player run in paced pair 2."""
+    with gzip.open(path, "rt") as src:
+        archive = json.load(src)
+    if (archive["hotspot_seed"] != 718494030 or not archive["server"].startswith("7e4e028")
+            or archive["workers"] != 4 or archive["names"] != "varied" or not archive["gather"]
+            or archive["receiver_threads"] or archive["sender_threads"] or archive["tick_end_skip"]):
+        raise ValueError("Incompatible scaling sweep")
+    extra = {}
+    last = 30000
+    for run in archive["runs"]:
+        size = run["report"]["players"]
+        if (size <= last or run["first"] != 2400 or run["report"]["transport"] != "memory" or
+                len(run["traffic"]) != 6000 or len(run["completion_ns"]) != 6000):
+            raise ValueError(f"Unexpected scaling run at {size} players")
+        key = f"scale{size}"
+        modes[key] = [f"{size:,} · vs 30,000", size, [(18, 718494030, "7e4e028")]]
+        extra[f"718494030-{key}-after"] = run
+        last = size
+    return extra
+
+
+def interactive(runs, extra=None, paced=None, udp=None, headroom=None):
     modes = {}
     if extra or paced or udp:
         runs = runs.copy()
@@ -212,6 +234,10 @@ def interactive(runs, extra=None, paced=None, udp=None):
         runs.update(read_paced(paced))
         for pair in (1, 2):
             modes[f"clock{pair}"] = [f"30,000 · Paced pair {pair}", 30000, [(18, 718494030, "7e4e028")]]
+    if headroom:
+        if not paced:
+            raise ValueError("The scaling sweep needs the 30,000-player paced run")
+        runs.update(read_headroom(headroom, modes))
     if udp:
         runs.update(read_udp(udp, modes))
     if extra:
@@ -252,8 +278,11 @@ if __name__ == "__main__":
     parser.add_argument("--html", type=Path, help="Write a self-contained interactive comparison")
     parser.add_argument("--admission", type=Path, help="Also include the 28k and 30k varied-name replays in the HTML")
     parser.add_argument("--paced", type=Path, help="Include the two 20 Hz pairs in the HTML")
+    parser.add_argument("--headroom", type=Path, help="Compare larger crowds with the 30,000-player paced run")
     parser.add_argument("--udp", type=Path, help="Include the paced UDP delivery comparisons in the HTML")
     args = parser.parse_args()
+    if args.headroom and not (args.paced and args.html):
+        parser.error("--headroom needs --paced and --html")
     if args.udp and not args.html:
         parser.error("--udp needs --html")
     if args.paced and not args.html:
@@ -279,4 +308,4 @@ if __name__ == "__main__":
         data = json.dumps(runs, separators=(",", ":")).encode()
         args.save.write_bytes(gzip.compress(data, mtime=0))
     if args.html:
-        args.html.write_text(interactive(runs, args.admission, args.paced, args.udp))
+        args.html.write_text(interactive(runs, args.admission, args.paced, args.udp, args.headroom))
