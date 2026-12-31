@@ -128,6 +128,9 @@ try {
       }
       if (i < 3 || i === 4) await snapshot(game + "-" + i);
     }
+    if (process.env.CASINO_VULKAN === "1") {
+      await page.locator("#parlorStage .pieces[data-samples='16']").waitFor();
+    }
     await page.emulateMedia({ reducedMotion: "no-preference" });
     await page.evaluate(
       ([a, b]) => {
@@ -184,6 +187,8 @@ try {
   assert.equal(new Set(files).size, 6);
   await page.evaluate(() => art.reset("war"));
   await pieces.waitFor({ timeout: 55000 });
+  if (process.env.CASINO_VULKAN === "1")
+    await page.locator("#parlorStage .pieces[data-samples='16']").waitFor();
   await snapshot("backs");
   assert.equal(await page.locator("#parlorHands").isHidden(), true);
   const pairs = [

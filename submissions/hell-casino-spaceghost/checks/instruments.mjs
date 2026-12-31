@@ -120,6 +120,14 @@ try {
     assert(size[3] > 45000);
     if (process.env.CASINO_VULKAN === "1") assert.deepEqual(size.slice(0, 2), [4096, 1382]);
     assert(await box.evaluate((c) => c.width === 1280 && document.elementFromPoint(110, 90) === c));
+    if (process.env.CASINO_VULKAN === "1") {
+      await page.locator("#revueWindow canvas.instrument[data-samples='16']").waitFor();
+      const reset = await page.evaluate(async kind => {
+        await display.draw({ ...before(kind), time: 190 }, true);
+        return document.querySelector("#revueWindow .instrument").dataset.samples;
+      }, kind);
+      assert.equal(reset, "1");
+    }
     if (kind === "music") {
       for (let light = -1; light < 3; ++light) {
         const frame = await pose({ kind, light });

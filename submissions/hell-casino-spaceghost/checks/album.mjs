@@ -159,6 +159,8 @@ try {
     await page.waitForFunction(
       () => Number(document.querySelector("#casePortrait canvas")?.dataset.splats) > 200000,
     );
+    if (process.env.CASINO_VULKAN === "1")
+      await page.locator("#casePortrait canvas[data-samples='16']").waitFor();
     assert.deepEqual(plates, [10, 24, 35]);
   } else releaseQueen();
   const shot = async (name) => {

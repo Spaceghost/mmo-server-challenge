@@ -1,24 +1,21 @@
 // The canvas is premultiplied sRGB. Integrate in linear light with
 // exact integer sums, then premultiply again on the final store.
 // Sixteen 65535 * 255 terms fit in 28 bits. Split the 12 bits of
-// coverage between the three spare nibbles so a full 4096 by 2560
-// frame fits within the standard 128 MiB storage binding limit.
+// coverage between the three spare nibbles. Two columns of storage
+// keep even a 4096² view within the 128 MiB limit per binding.
 const shader = `
-struct Pixel {
-  r: u32,
-  g: u32,
-  b: u32,
-}
 @group(0) @binding(0) var source: texture_2d<f32>;
-@group(0) @binding(1) var<storage,read_write> sum: array<Pixel>;
-@group(0) @binding(2) var<storage,read> result: array<Pixel>;
-@group(0) @binding(3) var<uniform> count: f32;
+@group(0) @binding(1) var<storage,read_write> sumRG: array<vec2u>;
+@group(0) @binding(2) var<storage,read_write> sumB: array<u32>;
+@group(0) @binding(3) var<storage,read> resultRG: array<vec2u>;
+@group(0) @binding(4) var<storage,read> resultB: array<u32>;
+@group(0) @binding(5) var<uniform> count: f32;
 
-fn coverage(p: Pixel) -> u32 {
+fn coverage(p: vec3u) -> u32 {
   return (p.r >> 28) | ((p.g >> 24) & 240u) | ((p.b >> 20) & 3840u);
 }
-fn light(p: Pixel) -> vec3u {
-  return vec3u(p.r,p.g,p.b) & vec3u(0x0fffffffu);
+fn light(p: vec3u) -> vec3u {
+  return p & vec3u(0x0fffffffu);
 }
 
 @compute @workgroup_size(8,8)
@@ -32,12 +29,12 @@ fn collect(@builtin(global_invocation_id) at: vec3u) {
   let linear = select(pow((value+.055)/1.055,vec3f(2.4)), value/12.92,
                       value <= vec3f(.04045));
   let i = at.y*size.x + at.x;
-  let old = sum[i];
+  let old = vec3u(sumRG[i], sumB[i]);
   let colour = light(old) + a*vec3u(round(65535.*linear));
   let alpha = coverage(old) + a;
-  sum[i] = Pixel(colour.r | ((alpha & 15u) << 28),
-                 colour.g | ((alpha & 240u) << 24),
-                 colour.b | ((alpha & 3840u) << 20));
+  sumRG[i] = vec2u(colour.r | ((alpha & 15u) << 28),
+                   colour.g | ((alpha & 240u) << 24));
+  sumB[i] = colour.b | ((alpha & 3840u) << 20);
 }
 
 @vertex fn triangle(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f {
@@ -46,7 +43,8 @@ fn collect(@builtin(global_invocation_id) at: vec3u) {
 }
 
 @fragment fn resolve(@builtin(position) xy: vec4f) -> @location(0) vec4f {
-  let p = result[u32(xy.y) * textureDimensions(source).x + u32(xy.x)];
+  let i = u32(xy.y) * textureDimensions(source).x + u32(xy.x);
+  let p = vec3u(resultRG[i], resultB[i]);
   let a = f32(coverage(p));
   if (a == 0.) { return vec4f(0.); }
   let v = vec3f(light(p)) / (65535.*a);
@@ -77,34 +75,39 @@ export async function webgpu(canvas, device) {
   ]);
   return () => {
     const { width, height } = canvas;
-    const bytes = width * height * 12;
-    if (bytes > device.limits.maxStorageBufferBindingSize) return;
+    const bytes = width * height * 4;
+    if (2 * bytes > device.limits.maxStorageBufferBindingSize) return;
     const size = { width, height };
     const frame = device.createTexture({
       size, format, usage: GPUTextureUsage.COPY_DST | GPUTextureUsage.TEXTURE_BINDING,
     });
-    const buffer = device.createBuffer({
-      size: bytes, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
-    });
+    const usage = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST;
+    const rg = device.createBuffer({ size: 2 * bytes, usage });
+    const blue = device.createBuffer({ size: bytes, usage });
     const total = device.createBuffer({
       size: 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
     const source = { binding: 0, resource: frame.createView() };
     const add = device.createBindGroup({
       layout: collect.getBindGroupLayout(0),
-      entries: [source, { binding: 1, resource: { buffer } }],
+      entries: [source, { binding: 1, resource: { buffer: rg } },
+        { binding: 2, resource: { buffer: blue } }],
     });
     const finish = device.createBindGroup({
       layout: resolve.getBindGroupLayout(0),
-      entries: [source, { binding: 2, resource: { buffer } },
-        { binding: 3, resource: { buffer: total } }],
+      entries: [source, { binding: 3, resource: { buffer: rg } },
+        { binding: 4, resource: { buffer: blue } },
+        { binding: 5, resource: { buffer: total } }],
     });
     const count = new Float32Array(1);
     return {
       take(n, present) {
         const target = context.getCurrentTexture();
         const encoder = device.createCommandEncoder();
-        if (n === 1) encoder.clearBuffer(buffer);
+        if (n === 1) {
+          encoder.clearBuffer(rg);
+          encoder.clearBuffer(blue);
+        }
         encoder.copyTextureToTexture({ texture: target }, { texture: frame }, size);
         const pass = encoder.beginComputePass();
         pass.setPipeline(collect);
@@ -127,7 +130,8 @@ export async function webgpu(canvas, device) {
       },
       dispose() {
         frame.destroy();
-        buffer.destroy();
+        rg.destroy();
+        blue.destroy();
         total.destroy();
       },
     };

@@ -1,6 +1,7 @@
 // Small, independently lit scenes on the gaming floor. Keep their
 // device and disposable meshes separate from the main deck.
 import { Scene, SplatMesh } from "./library.js";
+import { exposure } from "./exposure.js";
 import { ellipses, openBackend } from "./paint.js";
 import { checkLighting } from "./spz-archive.js";
 export { checkLighting, get, lumpBytes } from "./spz-archive.js";
@@ -40,9 +41,39 @@ export async function miniature(
   let device,
     painter,
     closed = false;
+  let lens, serial = 0, timer, refresh;
+  function interrupt() {
+    ++serial;
+    clearTimeout(timer);
+    cancelAnimationFrame(refresh);
+  }
+  // A wager, instrument cue or newly streamed portrait invalidates the
+  // entire sum. Never let an old subpixel view paint over a new result.
+  function refine() {
+    if (!lens) return;
+    const ticket = serial;
+    const ready = lens.warm();
+    let samples = 0;
+    function pair() {
+      if (ticket !== serial) return;
+      if (!device.busy()) {
+        if (!lens.pair(samples)) return;
+        device.submitted();
+        samples += 2;
+        canvas.dataset.samples = String(samples);
+      }
+      if (samples < 16) refresh = requestAnimationFrame(pair);
+    }
+    timer = setTimeout(async () => {
+      await ready;
+      if (ticket === serial) refresh = requestAnimationFrame(pair);
+    }, 250);
+  }
   function dispose() {
     if (closed) return;
     closed = true;
+    interrupt();
+    lens?.drop();
     canvas.remove();
     painter?.dispose();
     // Copies of an instrument share their backing stores.
@@ -82,6 +113,11 @@ export async function miniature(
     painter = ellipses(renderer);
     painter.autoUpdate = false;
     scene.add(painter);
+    if (!software) {
+      // Roulette already frames the wheel off-centre.
+      if (!camera.view?.enabled) camera.setViewOffset(width, height, 0, 0, width, height);
+      lens = exposure(canvas, renderer, scene, camera, painter, camera.setViewOffset.bind(camera));
+    }
 
     // WebGL sorts asynchronously. Keep just the newest pending pose and
     // always finish the last one, even when the user stops moving.
@@ -110,12 +146,14 @@ export async function miniature(
         if (+canvas.dataset.splats !== rows) canvas.dataset.splats = String(rows);
       }
       device.submitted();
+      if (canvas.dataset.samples !== "1") canvas.dataset.samples = "1";
       present?.(state);
     }
     await paint(first);
     signal.throwIfAborted();
     if (closed) throw Error("Lost the table");
     canvas.dataset.degree = "4";
+    refine();
     signal.addEventListener("abort", dispose, { once: true });
     let busy = false,
       pending;
@@ -125,6 +163,7 @@ export async function miniature(
     }
     async function draw(next) {
       if (closed) return;
+      interrupt();
       current = pending = next;
       if (busy) return;
       busy = true;
@@ -137,7 +176,10 @@ export async function miniature(
           const state = pending;
           pending = null;
           await paint(state);
-          if (!closed && !pending && !software) settled?.(state, redraw);
+          if (!closed && !pending && !software) {
+            settled?.(state, redraw);
+            if (!pending) refine();
+          }
         }
       } catch (error) {
         fail(error);

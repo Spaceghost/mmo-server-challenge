@@ -24,6 +24,65 @@ try {
   });
   await page.goto(url);
   const rows = await page.evaluate(async ({ width, backend }) => {
+    // Odd dimensions exercise partial compute groups. Include fully
+    // covered white to fill all three colour sums and the high alpha bits.
+    async function checkMix() {
+      const tile = new OffscreenCanvas(19, 11);
+      const { webgpu } = await import("/lantern/integrate.js");
+      const { webgl } = await import("/lantern/integrate-gl.js");
+      let lens, fill, close;
+      if (backend === "webgpu") {
+        const adapter = await navigator.gpu.requestAdapter();
+        const device = await adapter.requestDevice();
+        const context = tile.getContext("webgpu");
+        context.configure({
+          device, format: navigator.gpu.getPreferredCanvasFormat(), alphaMode: "premultiplied",
+          usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC,
+        });
+        fill = clearValue => {
+          const encoder = device.createCommandEncoder();
+          const pass = encoder.beginRenderPass({ colorAttachments: [{
+            view: context.getCurrentTexture().createView(), clearValue, loadOp: "clear", storeOp: "store",
+          }] });
+          pass.end();
+          device.queue.submit([encoder.finish()]);
+        };
+        close = () => { context.unconfigure(); device.destroy(); };
+        lens = (await webgpu(tile, device))();
+      } else {
+        const { WebGLRenderer } = await import("/lantern/library.js");
+        const renderer = new WebGLRenderer({ canvas: tile, alpha: true });
+        const gl = renderer.getContext();
+        fill = value => { gl.clearColor(...value); gl.clear(gl.COLOR_BUFFER_BIT); };
+        close = () => { renderer.dispose(); renderer.forceContextLoss(); };
+        lens = webgl(tile, renderer);
+      }
+      const ctx = new OffscreenCanvas(19, 11).getContext("2d", { willReadFrequently: true });
+      const white = [1, 1, 1, 1], black = [0, 0, 0, 1], clear = [0, 0, 0, 0];
+      try {
+        for (const [samples, wanted] of [
+          [Array(16).fill(white), [255, 255, 255, 255]],
+          [[white, black, clear, clear], [188, 188, 188, 128]],
+          [Array(9).fill(clear), [0, 0, 0, 0]],
+          // A partial result must survive a presentation in the middle of a sum.
+          [Array(8).fill([1, 0, 0, 1]).concat(Array(8).fill([0, 1, 0, 1])), [188, 188, 0, 255]],
+        ]) {
+          for (const [i, rgba] of samples.entries()) {
+            fill(rgba);
+            lens.take(i + 1, i === 1 || i + 1 === samples.length);
+          }
+          ctx.clearRect(0, 0, 19, 11);
+          ctx.drawImage(tile, 0, 0);
+          const pixels = ctx.getImageData(0, 0, 19, 11).data;
+          if (pixels.some((v, i) => Math.abs(v - wanted[i % 4]) > 2))
+            throw Error("Wrong colour or coverage " + pixels.slice(0, 4) + " vs " + wanted);
+        }
+      } finally {
+        lens.dispose();
+        close();
+      }
+    }
+    await checkMix();
     const { landing } = await import("/lantern/paint.js");
     const canvas = document.querySelector("canvas");
     let lost = false;
