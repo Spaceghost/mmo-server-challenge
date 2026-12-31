@@ -166,7 +166,9 @@ At [**5,600 players**](research/scaling/README.md#four-routes-at-5600), 3 of 8 f
 
 At [**5,750 players**](research/scaling/README.md#batch-scheduling-at-5750), 1 of 3 fresh five-minute holds passed with Linux batch scheduling on the server. Seed 188726638 saw 34 / 58 ms jitter, 75 / 87 ms input latency and 100% visibility. The other two runs missed the jitter limits. These local results depend on competition for the same four CPUs.
 
-On [the new routes](research/scaling/quays.md#five-minutes-on-four-shared-cpus), the round-platform pilot passed a five-minute hold at **5,850 players** with 25 / 40 ms jitter. The seven holds on the shipped quays at 5,850–6,250 all failed on jitter. They recorded zero missed ticks and drops, and all 171,383,772 visibility checks passed. Both programs shared four local CPUs.
+On [thirteen stops](research/scaling/quays.md#five-minutes-on-four-shared-cpus), the round-platform pilot passed a five-minute hold at **5,850 players** with 25 / 40 ms jitter. The seven holds on the first quays layout at 5,850–6,250 all failed on jitter. They recorded zero missed ticks and drops, and all 171,383,772 visibility checks passed. Both programs shared four local CPUs.
+
+In [twelve shorter UDP runs](research/scaling/quays.md#two-minutes-at-6000-players), **6,000 clients passed twice** after instant admission. Both 120-second passes used shorter Linux time slices. Jitter was 31 / 55 and 33 / 45 ms. Nine trials failed and one was void. The default scheduler settings are unchanged.
 
 [Traffic chart](research/scaling/load.svg) · [Interactive chart and archived data](research/scaling/README.md#compare-traffic-and-backlog) · [Live referee checks](research/scaling/README.md#live-checks-on-the-shared-host) · [30,000 and 32,000-player trials](research/scaling/README.md#bandwidth-at-30000-and-32000)
 

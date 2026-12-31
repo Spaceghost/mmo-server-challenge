@@ -117,3 +117,39 @@ taskset -c 0-3 "$BOT" --host 127.0.0.1 --port 29502 --seed 188726638 \
 ```
 
 Run `python3 -B checks/traffic.py` in the submission directory to check the recorded thresholds, tick counts and map identities.
+
+## Two minutes at 6,000 players
+
+Two of [twelve local UDP trials](holds-slices.json) passed at 6,000 clients. These used **instant admission and a 120-second hold**. Nine trials missed the jitter limits. The referee voided the 6 ms trial because more than 1% of its loop iterations ran slowly. A five-minute hold after gradual admission is a separate test.
+
+Each trial used [225bb0f](https://github.com/Spaceghost/mmo-server-challenge/commit/225bb0f24dd484a0c67e8aec49f6fde891d4df18) on the 14,032-cell rail layout from [526e95f](https://github.com/Spaceghost/mmo-server-challenge/commit/526e95f25800e924302bbd6c754c1268257cc9cc), seed 188726638. The first and last rows repeat the same control. The two rows marked *split* use one worker and two senders. All other trials used three workers sending inline. Both programs ran on CPUs 0–3. The referee always used the normal policy with three threads.
+
+| Server policy | Server slice µs | Referee slice µs | Jitter p95 / p99 ms | Input p95 / p99 ms | Late USE | Verdict |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| BATCH | 2800 | 2800 | 85 / 235 | 85 / 112 | 0 | fail |
+| BATCH | 500 | 2800 | 69 / 187 | 84 / 109 | 0 | fail |
+| BATCH | 500 | 500 | 51 / 78 | 79 / 94 | 0 | fail |
+| OTHER | 500 | 500 | 97 / 161 | 84 / 110 | 13 | fail |
+| OTHER | 500 | 2800 | 31 / 55 | 78 / 94 | 0 | pass |
+| BATCH | 100 | 100 | 431 / 640 | 108 / 175 | 168 | fail |
+| OTHER | 100 | 100 | 105 / 218 | 90 / 124 | 13 | fail |
+| BATCH | 1200 | 1200 | 33 / 45 | 76 / 88 | 0 | pass |
+| OTHER | 6000 | 6000 | 1902 / 2001 | 98 / 150 | 31 | void |
+| BATCH *split* | 2800 | 2800 | 55 / 207 | 96 / 132 | 9 | fail |
+| BATCH *split* | 500 | 500 | 97 / 185 | 105 / 140 | 4 | fail |
+| BATCH | 2800 | 2800 | 78 / 239 | 83 / 113 | 0 | fail |
+
+Across all twelve runs the referee counted 173,319,976 player ticks, no missed ticks or drops and 112,524,824 successful visibility checks. All 55,094 lock probes passed. Of 1,231,915 USE replies, 238 arrived late and none went unanswered. Both passes had zero late replies.
+
+In the two passes, server threads spent an average of 21.7% and 20.4% of the sample runnable and waiting for CPU time. In the two controls the figures were 26.0% and 25.9%. The archive includes per-thread scheduling counters, queue timings, host load and the complete referee reports. The shared host's load changed during the sweep. One pass per configuration is too little evidence to change the default.
+
+### Reproduce the two passes
+
+Use the five-minute commands above with the 14,032-rail map, the specified binary and the following changes. The test host used Linux 7.1.10 and util-linux 2.42.4. The `-T` values here are in **nanoseconds**. The time slice applies to the launched process and its threads. Both policies ran at ordinary priority.
+
+| Jitter p95 / p99 ms | Replace server launch prefix with | Replace referee launch prefix with |
+| --- | --- | --- |
+| 31 / 55 | `chrt -o -T 500000 0 taskset -c 0-3` | `chrt -o -T 2800000 0 taskset -c 0-3` |
+| 33 / 45 | `chrt -b -T 1200000 0 taskset -c 0-3` | `chrt -o -T 1200000 0 taskset -c 0-3` |
+
+Use `--mode hold --count 6000 --secs 120 --warmup instant`, with a fresh server and a different output file for each trial.

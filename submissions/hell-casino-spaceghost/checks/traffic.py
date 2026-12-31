@@ -498,12 +498,14 @@ def current_trials(name):
     return data["trials"]
 
 
-def thread_stats(trial):
+def thread_stats(trial, seconds=300, senders=0):
     result = []
-    for role, count in [("game", trial["workers"]), ("bot", trial["bot_threads"])]:
+    for role, count in [("game", trial["workers"] + senders), ("bot", trial["bot_threads"])]:
         threads = trial["threads"][role]
         assert len(threads) == count
-        assert all(298e9 < t["ns"] <= 300e9 for t in threads)
+        # Shorter trials include a busy admission period with a little more sampling jitter.
+        floor = 117.9 if seconds == 120 else 298
+        assert all(floor * 1e9 < t["ns"] <= seconds * 1e9 for t in threads)
         assert all(0 <= t["run_ns"] <= t["ns"] and 0 <= t["runnable_ns"] <= t["ns"] for t in threads)
         cores = sum(t["run_ns"] / t["ns"] for t in threads)
         wait = sum(t["runnable_ns"] / t["ns"] for t in threads) / count
@@ -570,6 +572,51 @@ def check_quay_holds():
                                c["vis_near"] + c["vis_far"], c["lock_probes"]))
         assert passes == ([(5850, 188726638, 25, 40, 35064651, 24797890, 10733)] if pilot else [])
         print(f"Verified {len(data['trials'])} gradual holds in {name}.")
+
+
+def check_slices():
+    data = json.loads((scaling / "holds-slices.json").read_text())
+    previous = json.loads((scaling / "holds-quays.json").read_text())
+    for key in ("referee_sha256", "gather", "receiver_threads", "map_sha256",
+                "cpus", "tick_end_skip", "bot_seed"):
+        assert data[key] == previous[key], key
+    assert data["server"] == "225bb0f24dd484a0c67e8aec49f6fde891d4df18"
+    assert data["server_sha256"] == "70935a1a62caec41e4365e6c5e9a98ba98c356e7d6f47160f695d79837a251a8"
+    assert data["warmup"] == "instant" and data["tx_queues"] == 0 and data["bot_policy"] == "OTHER"
+    # Requested time slices in microseconds, with one builder and two
+    # senders in the last two experiments before the repeated control.
+    settings = [(2800, 2800), (500, 2800), (500, 500), (500, 500), (500, 2800), (100, 100),
+                (100, 100), (1200, 1200), (6000, 6000), (2800, 2800), (500, 500), (2800, 2800)]
+    ticks = checks = uses = late = locks = 0
+    passes = []
+    for i, (trial, slices) in enumerate(zip(data["trials"], settings, strict=True)):
+        assert (trial["server_slice_us"], trial["bot_slice_us"]) == slices
+        assert trial["server_policy"] == ("OTHER" if i in (3, 4, 6, 8) else "BATCH")
+        assert trial["sample_seconds"] == 120 and trial["hotspot_seed"] == 188726638
+        assert trial["bot_threads"] == 3 and trial["advance_us"] == 10500
+        assert (trial["workers"], trial["sender_threads"]) == ((1, 2) if i in (9, 10) else (3, 0))
+        thread_stats(trial, seconds=120, senders=trial["sender_threads"])
+        report = trial["report"]
+        assert report["valid"] and report["mode"] == "hold"
+        step, = report["steps"]
+        assert step["players"] == 6000
+        verdict = check_step(step)
+        assert report["void"] == (verdict == "void") == (i == 8)
+        assert report["score"] == (6000 if verdict == "pass" else 0)
+        c = step["counters"]
+        assert step["missed"] == c["udp_gap"] == c["use_noreply"] == c["lock_fail"] == 0
+        assert c["unexpected_rejects"] == c["move_ack_fail"] == trial["tx_unsent"] == 0
+        ticks += c["ticks"]
+        checks += c["vis_near"] + c["vis_far"]
+        uses += c["uses"]
+        late += c["use_late"]
+        locks += c["lock_probes"]
+        if verdict == "pass":
+            passes.append((i, step["tick_p95"], step["tick_p99"], step["input_p95"], step["input_p99"],
+                           c["vis_near"] + c["vis_far"], c["use_late"]))
+    assert passes == [(4, 31, 55, 78, 94, 9507737, 0), (7, 33, 45, 76, 88, 9217993, 0)]
+    assert (ticks, checks, uses, late, locks) == (173319976, 112524824, 1231915, 238, 55094)
+    print("Verified all twelve two-minute 6,000-player time slice trials.")
 
 
 def check_queues():
@@ -820,6 +867,7 @@ if __name__ == "__main__":
     check_batch()
     check_queues()
     check_quay_holds()
+    check_slices()
     check_live_ramp()
     check_cpu()
     if len(sys.argv) > 1:
