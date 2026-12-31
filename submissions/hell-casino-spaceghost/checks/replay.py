@@ -3,6 +3,7 @@
 import csv
 import json
 import os
+import struct
 import subprocess
 import tempfile
 from pathlib import Path
@@ -26,7 +27,79 @@ def check_journeys():
     print(f"All chasers arrived on {len(legs)} legs. Shortest jump {min(distances):.2f}.")
 
 
-def trial(directory, count, ticks, workers, single_port=None, *, paced=False):
+def check_walks():
+    import sys
+    sys.path.insert(0, str(entry / "research/scaling"))
+    from footfall import Crossing, rails_for
+    from quays import SITES, SPACING, terrain
+
+    for earlier in (False, True):
+        floor = terrain(earlier=earlier).splitlines()[2:]
+        routes = 0
+        for start in SITES:
+            for end in SITES:
+                dx, dy = end[0]-start[0], end[1]-start[1]
+                if abs(dx) != SPACING or abs(dy) != SPACING:
+                    continue
+                crossing = Crossing(start, end, 15, rails_for(earlier))
+                # Five distinct counts expose an accidental reflection. Step
+                # through the centre of each opening, then cross it again.
+                a, b = [0]*5, [0]*5
+                for n, (x, y) in enumerate(crossing.gates(), 1):
+                    assert floor[y//2][x//2] == ord("5")
+                    for _ in range(n):
+                        a.extend((12.5*x-dx/10, 12.5*y-dy/10))
+                        b.extend((12.5*x+dx/10, 12.5*y+dy/10))
+                crossing.sample(a, b, 12)
+                crossing.sample(a, b, 14)
+                assert crossing.bins[12] == [1, 2, 3, 4, 5]
+                assert not crossing.unseen and sum(map(sum, crossing.bins)) == 15
+                routes += 1
+        assert routes == 32
+    print("Checked first crossings on all 32 directed trips on both layouts.")
+
+
+def check_chart(directory):
+    report = directory / "walk.csv"
+    raw = directory / "positions.f32"
+    results = []
+    for workers in (1, 4):
+        results.append(trial(directory, 1025, 41, workers, positions=raw, chart=report))
+        with report.open() as file:
+            rows = csv.reader(file)
+            names = next(rows)
+            assert names[:5] == ["tick", "cart_x", "cart_y", "inside", "chasers"]
+            indices = [int(n[1:]) for n in names[5::2]]
+            assert indices == sorted(set(indices)) and len(indices) == 256
+            assert names[6::2] == [f"y{i}" for i in indices]
+            records = list(rows)
+        assert [int(r[0]) for r in records] == [1520, 1530, 1540, 1550, 1560]
+        data = raw.read_bytes()
+        assert len(data) == 1025 * 41 * 8
+        for r in records:
+            assert len(r) == len(names) and 0 <= int(r[3]) <= int(r[4]) <= 1025
+            assert 0 < float(r[1]) < 10000 and 0 < float(r[2]) < 10000
+            for j, index in enumerate(indices):
+                offset = ((int(r[0]) - 1520) * 1025 + index) * 8
+                xy = struct.pack("ff", float(r[5 + 2*j]), float(r[6 + 2*j]))
+                assert xy == data[offset:offset+8]
+        results.append(report.read_bytes())
+    assert results[:2] == results[2:]
+    assert results[0] == trial(directory, 1025, 41, 4, positions=raw)
+    same = trial(directory, 1025, 41, 4, chart=report, all_chasers=True)
+    assert same == results[0]
+    with report.open() as file:
+        all_rows = list(csv.reader(file))
+    labels = all_rows[0][5::2]
+    assert int(all_rows[1][4]) == len(labels) > 256
+    assert len(labels) == len(set(labels))
+    take = [5 + 2 * (i * len(labels) // 256) + offset for i in range(256) for offset in range(2)]
+    for small, full in zip([names, *records], all_rows, strict=True):
+        assert small == full[:5] + [full[n] for n in take]
+    print("One and four workers agree on 256 markers and the full trace delivers the same ticks.")
+
+
+def trial(directory, count, ticks, workers, single_port=None, *, paced=False, positions=None, chart=None, all_chasers=False):
     trace = directory / "ticks.csv"
     viewers = count if count <= 512 else 32
     result = subprocess.run(
@@ -44,6 +117,9 @@ def trial(directory, count, ticks, workers, single_port=None, *, paced=False):
             **({"SINGLE_PORT": str(single_port)} if single_port is not None else {}),
             "CASINO_REFERENCE_MAP": str(entry / "terrain.txt"),
             "LD_PRELOAD": str(driver),
+            **({"CROWD_POSITION_TRACE": str(positions)} if positions else {}),
+            **({"CROWD_CHART_TRACE": str(chart)} if chart else {}),
+            "CROWD_CHART_ALL": str(int(all_chasers)),
             "CROWD_TICK_TRACE": str(trace),
             "TRACK_ORDER": "1",
             "AUDIT": "1" if count <= 512 else "0",
@@ -114,7 +190,9 @@ def trial(directory, count, ticks, workers, single_port=None, *, paced=False):
 
 if __name__ == "__main__":
     check_journeys()
+    check_walks()
     with tempfile.TemporaryDirectory() as tmp:
+        check_chart(Path(tmp))
         for n, duration in [(1, 20), (241, 1500), (1000, 75), (1001, 125), (2678, 1260)]:
             serial = trial(Path(tmp), n, duration, 1)
             parallel = trial(Path(tmp), n, duration, 4)

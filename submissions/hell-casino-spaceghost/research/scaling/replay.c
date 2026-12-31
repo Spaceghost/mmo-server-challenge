@@ -18,6 +18,49 @@ static uint64_t *completion;
 static uint64_t tick_cpu_start, last_decode, last_input, tick_cpu_total;
 static float (*positions)[2];
 static unsigned count, warm, sample, step, base, cursor[16], joined_limit;
+#ifdef CROWD_QUAYS
+/* Optional overhead chart, sampled after the tick timer stops. Keep the
+ * same guests across cart jumps and spread them across admission batches. */
+static FILE *chart;
+static const Guest **markers;
+static unsigned marked, chasing;
+static void open_chart(const char *path, unsigned all) {
+    chart = fopen(path, "w");
+    if (!chart) abort();
+    for (unsigned i = 0; i < count; ++i)
+        chasing += !!guests[i].chasing;
+    if (!chasing) abort();
+    unsigned limit = all || chasing < 256 ? chasing : 256;
+    markers = calloc(limit, sizeof *markers);
+    if (!markers) abort();
+    fputs("tick,cart_x,cart_y,inside,chasers", chart);
+    for (unsigned i = 0, n = 0; i < count && marked < limit; ++i) {
+        if (!guests[i].chasing) continue;
+        if (n++ != (uint64_t)marked * chasing / limit) continue;
+        markers[marked++] = guests + i;
+        fprintf(chart, ",x%u,y%u", i, i);
+    }
+    fputc('\n', chart);
+}
+
+static void record_chart(void) {
+    unsigned tick = guests[0].last_tick, inside = 0;
+    float x = markers[0]->hot_x, y = markers[0]->hot_y;
+    for (unsigned i = 0; i < count; ++i) {
+        const Guest *g = guests + i;
+        if (!g->chasing) continue;
+        if (g->stage != 3 || g->last_tick != tick || g->hot_x != x || g->hot_y != y)
+            abort();
+        float dx = g->x - x, dy = g->y - y;
+        inside += dx*dx + dy*dy <= 300.f * 300.f;
+    }
+    fprintf(chart, "%u,%.9g,%.9g,%u,%u", tick, x, y, inside, chasing);
+    for (unsigned i = 0; i < marked; ++i)
+        fprintf(chart, ",%.9g,%.9g", markers[i]->x, markers[i]->y);
+    if (fputc('\n', chart) == EOF) abort();
+}
+#endif
+
 /* By default client i uses socket i % 16. A single busy socket with
  * empty neighbours exercises the first and last group boundaries. */
 static unsigned single_port = 16;
@@ -270,6 +313,10 @@ __attribute__((constructor)) static void init(void) {
         if (tight)
             guests[i].offset_x = guests[i].offset_y = 0;
     }
+#ifdef CROWD_QUAYS
+    const char *chart_path = getenv("CROWD_CHART_TRACE");
+    if (chart_path) open_chart(chart_path, setting("CROWD_CHART_ALL", 0));
+#endif
     audit_start(setting("AUDIT", 0) ? count : setting("AUDIT_VIEWERS", 0));
     for (unsigned i = 0; i < 1024; i++)
         ports[i] = -1;
@@ -531,6 +578,10 @@ int clock_nanosleep(clockid_t clk, int flags, const struct timespec *abs, struct
             completion[step - warm] = now - wall_start - (step - warm) * UINT64_C(50000000);
         if (departures) sample_order();
         if (position_trace) record_positions();
+#ifdef CROWD_QUAYS
+        if (chart && ((step - warm) % 10 == 0 || step + 1 == warm + sample))
+            record_chart();
+#endif
         Traffic sent = record_rate();
         if (tick_trace) {
             uint64_t decoded = 0, input = 0;
@@ -554,6 +605,10 @@ int clock_nanosleep(clockid_t clk, int flags, const struct timespec *abs, struct
     }
     if (++step == warm + sample) {
         if (position_trace && fclose(position_trace)) abort();
+#ifdef CROWD_QUAYS
+        if (chart && fclose(chart)) abort();
+        free(markers);
+#endif
         if (tick_trace && fclose(tick_trace)) abort();
         double cpu_ms_per_tick = (process_ns() - cpu_start) / (1e6 * sample);
         uint64_t bytes = 0, ends = 0, gaps = 0, partial = 0, errors = 0, records = 0, uses = 0,

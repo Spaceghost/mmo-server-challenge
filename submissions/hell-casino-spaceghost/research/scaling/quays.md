@@ -92,6 +92,30 @@ CROWD_TICK_TRACE="$PWD/build/quays.csv" LD_PRELOAD="$PWD/build/stock-nav/quays.s
 
 Use `python3 -B research/scaling/quays.py --earlier build/first.txt` to reconstruct the 14,032-rail layout in `526e95f`. To reconstruct the pilot with round platforms at all thirteen stops, run `python3 -B research/scaling/quays.py --pilot build/pilot.txt`. For comparisons, give each run its own directory with that map named `terrain.txt`. Set `CASINO_REFERENCE_MAP` to the same file and use absolute paths to the server and replay library.
 
+### Counting the five walks
+
+`CROWD_CHART_TRACE` records the cart, the number inside the 300-unit circle, and 256 chasers at half-second intervals. The markers cover the whole admission order. Add `CROWD_CHART_ALL=1` to follow every chaser. This costs about 157 MB of scratch space at 30,000 players. Use separate runs for timing, since writing the chart adds work between ticks.
+
+From the submission directory, start a fresh run with the current map. To measure the first thirteen-stop layout, substitute its terrain file and add `--earlier` to the last command. The open-crossing layout uses the current curves.
+
+```sh
+entry=$PWD
+mkdir build/visitors
+cp terrain.txt build/visitors/
+cd build/visitors || exit 1
+HOTSPOT_SEED=718494030 PORT=29667 BIND_ADDRESS=127.0.0.1 \
+FANOUT_WORKERS=4 FANOUT_SENDERS=0 FANOUT_RECEIVERS=0 FANOUT_ADVANCE_US=0 \
+FANOUT_GATHER=1 FANOUT_TX_QUEUES=0 TICK_END_SKIP=0 REPLAY_CLOCK=1 \
+CROWD_NAMES=1 SAMPLE_TICKS=6000 CROWD=30000 CASINO_REFERENCE_MAP="$PWD/terrain.txt" \
+CROWD_CHART_ALL=1 CROWD_CHART_TRACE="$PWD/all.csv" CROWD_TICK_TRACE="$PWD/ticks.csv" \
+LD_PRELOAD="$entry/build/stock-nav/quays.so" "$entry/build/hellcasino" > results.json 2> replay.log
+python3 -B "$entry/research/scaling/footfall.py" all.csv .
+```
+
+[The counter](footfall.py) turns each trip into the orientation used by the map generator and interpolates where each guest first crosses the middle of the five paths. It writes the original 256 markers to `positions.csv` and counts arrivals at that line in half-second bins in `crossings.json`. The first and last trips extend beyond the recording. The four complete trips must account for every chaser exactly once each.
+
+On seed 718494030, the busiest walk carried 3,281, 3,777, 3,289 and 3,490 guests on the four complete trips. That averages 28.8% of the 11,997 chasers. The full census reproduced the shorter trace byte for byte after reduction and matched every tick’s payload and datagram count.
+
 ## How the bends affect arrivals
 
 On the first quays the railings started in a straight line. In this revision the middle railings start farther back from the cashier. Each half curves away from the straight diagonal and returns to meet the other half. Guests can take five walks with different lengths. Moving the openings farther apart also spreads traffic through the three central crossings. The exchanges and their platform cells stayed in place.
