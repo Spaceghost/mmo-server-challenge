@@ -208,3 +208,53 @@ Use the five-minute commands above with the 14,032-rail map, the specified binar
 | 33 / 45 | `chrt -b -T 1200000 0 taskset -c 0-3` | `chrt -o -T 1200000 0 taskset -c 0-3` |
 
 Use `--mode hold --count 6000 --secs 120 --warmup instant`, with a fresh server and a different output file for each trial.
+
+
+## Checking the revised quays over UDP
+
+Only **one of [28 local trials](holds-crossings.json)** passed. That was a two-minute test at 6,000 players after instant admission. The same settings failed on the repeat. No five-minute trial passed. The new paths reduce peak traffic in the replay. These runs give no evidence of a higher live score.
+
+All 28 trials used the server, referee, bot seed and two scheduling profiles from the [short holds above](#reproduce-the-two-passes). The server collected input up to 10.5 ms early, used shared rows and sent every snapshot inline. Both processes shared the same four CPUs. The tables show **p95 / p99 tick jitter in ms**. Unmarked results failed. The host also ran other jobs, and the archive includes CPU and I/O pressure sampled during each trial.
+
+### Five minutes after gradual admission
+
+Both programs used three threads for traffic. The first column of measurements uses OTHER with a 500 µs server slice and 2,800 µs for the referee. The second uses BATCH on the server with 1,200 µs for both processes. Each column ran from top to bottom.
+
+| Map | Players | Cart seed | OTHER | BATCH |
+| --- | ---: | ---: | ---: | ---: |
+| First | 6,000 | 188726638 | 86 / 282 | 925 / 1395 |
+| Revised | 6,000 | 188726638 | 214 / 616 | 50 / 298 |
+| Revised | 6,000 | 718494030 | 83 / 235 | 2001 / 2001 (void) |
+| Revised | 6,250 | 188726638 | 133 / 292 | 1101 / 2001 |
+| Revised | 5,850 | 188726638 | 82 / 196 | 1838 / 2001 (void) |
+
+The 50 ms p95 result fails the strict limit. In the two void runs the referee exceeded its slow-loop allowance. The 2,001 ms values are the last [histogram bucket](../../../../crates/bot/src/metrics.rs). The referee counted 125,111 fewer player ticks than expected (0.349%) at 6,000 players and 120,980 fewer (0.346%) at 5,850. Neither run showed gaps in the packet sequences.
+
+### Repeating the 6,000-player test
+
+For the next eight runs, admission was instant, the hold was 120 seconds and the cart seed was 188726638. Both programs used OTHER. Run the first column downwards, then the repeat column upwards. The CPU lists give the server first and the referee second.
+
+| Workers + referee threads | Allowed CPUs | First | Repeat |
+| --- | --- | ---: | ---: |
+| 3 + 3 | 0–3 / 0–3 | 175 / 302 | 36 / 217 |
+| 2 + 2 | 0–1 / 2–3 | 131 / 264 | 131 / 307 |
+| 3 + 3 | 0–2 / 1–3 | 102 / 381 | 53 / 88 |
+| 2 + 2 | 0–3 / 0–3 | 47 / 64 (pass) | 139 / 311 |
+
+In the passing run, input latency was 87 / 99 ms. All 8,577,978 visibility checks passed. The two-worker configuration on CPUs 0–3 also ran six times for 300 seconds.
+
+| Players | Cart seed | Instant admission | Gradual admission |
+| ---: | ---: | ---: | ---: |
+| 6,000 | 188726638 | 138 / 317 | 2001 / 2001 |
+| 6,250 | 188726638 | 2001 / 2001 | 1061 / 1472 |
+| 6,000 | 718494030 | 209 / 507 | 1702 / 1840 |
+
+The six longer runs delivered 219,337,315 player ticks with zero missed ticks or drops. Of 1,566,486 USE replies, 400 came late. The referee counted 19 unexpected rejections, all in one 6,250-player run. This counter combines USE and layer changes.
+
+### Checking the clock as well as the sequence
+
+The final four 120-second trials had one worker and two or three referee threads. At 6,000 clients they fell **28.5–30.4%** short of the expected player ticks. The packet sequences stayed consecutive. A server that completes too few ticks per second can fail this way even over lossless loopback. [The archive check](../../checks/traffic.py) uses the larger of the sequence gaps and the shortfall against the wall clock in each run.
+
+Across all 28 trials the referee counted 736,099,943 player ticks, 472,894,597 successful visibility checks, 228,925 successful lock probes and zero drops. There were 1,157 late replies to 5,375,906 USE requests and 418 unexpected rejections. The four single-worker trials accounted for 395 of these. Every USE received a reply. The archive includes the two void trials and all four single-worker trials.
+
+To reproduce a trial, use the commands in [Five minutes on four shared CPUs](#five-minutes-on-four-shared-cpus) with the recorded worker count, thread count, CPU lists and scheduling prefixes. Add `--warmup instant` only for instant admission. The first row of the gradual comparison uses `--earlier` on the terrain generator. The remaining rows use the checked-in map. Keep the server and referee on identical terrain and start fresh processes for every hold.

@@ -498,13 +498,13 @@ def current_trials(name):
     return data["trials"]
 
 
-def thread_stats(trial, seconds=300, senders=0):
+def thread_stats(trial, seconds=300, senders=0, *, floor=None):
     result = []
     for role, count in [("game", trial["workers"] + senders), ("bot", trial["bot_threads"])]:
         threads = trial["threads"][role]
         assert len(threads) == count
-        # Shorter trials include a busy admission period with a little more sampling jitter.
-        floor = 117.9 if seconds == 120 else 298
+        if floor is None:
+            floor = 117.9 if seconds == 120 else 298
         assert all(floor * 1e9 < t["ns"] <= seconds * 1e9 for t in threads)
         assert all(0 <= t["run_ns"] <= t["ns"] and 0 <= t["runnable_ns"] <= t["ns"] for t in threads)
         cores = sum(t["run_ns"] / t["ns"] for t in threads)
@@ -617,6 +617,75 @@ def check_slices():
     assert passes == [(4, 31, 55, 78, 94, 9507737, 0), (7, 33, 45, 76, 88, 9217993, 0)]
     assert (ticks, checks, uses, late, locks) == (173319976, 112524824, 1231915, 238, 55094)
     print("Verified all twelve two-minute 6,000-player time slice trials.")
+
+
+def check_crossings():
+    data = json.loads((scaling / "holds-crossings.json").read_text())
+    previous = json.loads((scaling / "holds-slices.json").read_text())
+    for key in ("server", "server_sha256", "referee_sha256", "gather", "receiver_threads",
+                "cpus", "tick_end_skip", "bot_seed", "bot_policy"):
+        assert data[key] == previous[key], key
+    assert data["sender_threads"] == 0
+    first = hashlib.sha256(quays.terrain(earlier=True)).hexdigest()
+    revised = hashlib.sha256(quays.terrain()).hexdigest()
+    assert first == previous["map_sha256"] != revised
+    gradual = [6000, 6000, 6000, 6250, 5850] * 2
+    # First two sets reproduce the same five gradual holds. Next come the
+    # eight CPU placements in reverse pairs, six longer two-worker tests
+    # and four single-worker trials.
+    players = gradual + [6000]*8 + [6000, 6000, 6250, 6250, 6000, 6000] + [6000]*4
+    group = data["cpus"]
+    placements = [(group, group), ([0, 1], [2, 3]), ([0, 1, 2], [1, 2, 3]), (group, group)]
+    totals = {120: [0]*5, 300: [0]*5}
+    passes, voids, shortfalls = [], [], {}
+    for i, (trial, count) in enumerate(zip(data["trials"], players, strict=True)):
+        seconds = 300 if i < 10 or 18 <= i < 24 else 120
+        batch = 5 <= i < 10 or i in (25, 26)
+        instant = seconds == 120 or i in (18, 20, 23)
+        cpus = placements[min(i-10, 17-i)] if 10 <= i < 18 else (group, group)
+        workers = 3 if i < 10 or i in (10, 12, 15, 17) else 2 if i < 24 else 1
+        bots = workers if i < 24 else 2 + i % 2
+        assert trial["sample_seconds"] == seconds
+        assert trial["warmup"] == ("instant" if instant else "ramp")
+        assert trial["map_sha256"] == (first if i in (0, 5) else revised)
+        assert trial["hotspot_seed"] == (718494030 if i in (2, 7, 22, 23) else 188726638)
+        assert trial["advance_us"] == 10500 and trial["tx_queues"] == 0
+        assert (trial["server_cpus"], trial["bot_cpus"]) == cpus
+        assert (trial["workers"], trial["bot_threads"]) == (workers, bots)
+        assert trial["server_policy"] == ("BATCH" if batch else "OTHER")
+        assert (trial["server_slice_us"], trial["bot_slice_us"]) == ((1200, 1200) if batch else (500, 2800))
+        # The independent schedstat sampler missed up to four seconds.
+        thread_stats(trial, seconds, floor=seconds-5)
+        report = trial["report"]
+        assert report["mode"] == "hold" and report["valid"]
+        step, = report["steps"]
+        assert step["players"] == count
+        verdict = check_step(step)
+        assert report["void"] == (verdict == "void")
+        assert report["score"] == (count if verdict == "pass" else 0)
+        c = step["counters"]
+        if workers == 1:
+            # Even with consecutive packets, finishing too few ticks in
+            # the wall-clock window counts against coverage.
+            assert .28 < step["missed"] < .31 and c["missed_ticks"] == 0
+        elif step["missed"]:
+            shortfalls[i] = c["tick_slots"] - c["ticks"]
+        assert c["missed_ticks"] == c["udp_gap"] == c["use_noreply"] == trial["tx_unsent"] == 0
+        assert c["lock_fail"] == c["move_ack_fail"] == c["terrain_fail"] == c["layer_fail"] == 0
+        assert c["over_fail"] == c["pos_fail"] == c["ledger_fail"] == 0
+        if verdict == "void":
+            voids.append(i)
+        if verdict == "pass":
+            passes.append((i, step["tick_p95"], step["tick_p99"], step["input_p95"], step["input_p99"]))
+        values = (c["ticks"], c["vis_near"] + c["vis_far"], c["uses"], c["use_late"], c["unexpected_rejects"])
+        for j, value in enumerate(values):
+            totals[seconds][j] += value
+    assert totals[120] == [156174944, 92913680, 1228053, 68, 395]
+    assert totals[300] == [579924999, 379980917, 4147853, 1089, 23]
+    assert passes == [(13, 47, 64, 87, 99)]
+    assert voids == [7, 9]
+    assert shortfalls == {7: 125111, 9: 120980}
+    print("Verified all 28 five-minute and two-minute holds on both quay layouts.")
 
 
 def check_queues():
@@ -868,6 +937,7 @@ if __name__ == "__main__":
     check_queues()
     check_quay_holds()
     check_slices()
+    check_crossings()
     check_live_ramp()
     check_cpu()
     if len(sys.argv) > 1:

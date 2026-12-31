@@ -1,6 +1,6 @@
 # Hell Casino
 
-[Watch the 48-second tour](web/art/menu/riverboat-demo.mp4) · [Compare 24 views](web/compare.html) · [Explore the ship](doom/README.md#gaussian-splats-across-the-packet) · [Read the 28,000-player comparison](research/scaling/README.md#the-28000-player-replay)
+[Watch the 48-second tour](web/art/menu/riverboat-demo.mp4) · [Compare 24 views](web/compare.html) · [Explore the ship](doom/README.md#gaussian-splats-across-the-packet) · [Compare traffic at 30,000 players](research/scaling/quays.md#how-the-bends-affect-arrivals)
 
 ![Boarding the packet beneath a brass chandelier, facing the stained-glass screens](doom/proof/saloon-glass.jpg)
 
@@ -169,6 +169,8 @@ At [**5,750 players**](research/scaling/README.md#batch-scheduling-at-5750), 1 o
 On [thirteen stops](research/scaling/quays.md#five-minutes-on-four-shared-cpus), the round-platform pilot passed a five-minute hold at **5,850 players** with 25 / 40 ms jitter. The seven holds on the first quays layout at 5,850–6,250 all failed on jitter. They recorded zero missed ticks and drops, and all 171,383,772 visibility checks passed. Both programs shared four local CPUs.
 
 In [twelve shorter UDP runs](research/scaling/quays.md#two-minutes-at-6000-players), **6,000 clients passed twice** after instant admission. Both 120-second passes used shorter Linux time slices. Jitter was 31 / 55 and 33 / 45 ms. Nine trials failed and one was void. The default scheduler settings are unchanged.
+
+On the revised map, one [two-minute trial](research/scaling/quays.md#checking-the-revised-quays-over-udp) with 6,000 clients passed at 47 / 64 ms jitter. The repeat failed. None of sixteen five-minute trials on these two layouts passed. The referee voided two and failed the rest.
 
 Across [five seeds at 30,000 players](research/scaling/quays.md#how-the-bends-affect-arrivals), the revised quays cut the mean of the five peak IPv4 rates to **31.17 Gbit/s**. The first thirteen-stop layout needed 36.06 and the earlier sixteen-stop floor needed 46.58. All 11,997 chasers reached each stop. Each replay delivered 180 million tick endings in memory.
 
