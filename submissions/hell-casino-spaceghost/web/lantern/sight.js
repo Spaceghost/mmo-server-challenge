@@ -76,3 +76,54 @@ export function sight(x, y, yaw) {
   }
   return visible;
 }
+
+// Depth-only faces on the outside of the deck. A ray looking over a
+// rail can still see the boat and the river. If it enters another wing
+// across the water, the native sky has already ended the column. Stop
+// that wing's trim from floating in the sky. Merge adjacent bay edges.
+export function shoreline() {
+  const faces = [];
+  const open = i => sectors[i] >> 7;
+  function span(count, read, emit) {
+    let start = 0, side = 0;
+    for (let i = 0; i <= count; i++) {
+      const next = i < count ? read(i) : 0;
+      if (side === next) continue;
+      if (side > 0) emit(start, i);
+      if (side < 0) emit(i, start);
+      start = i;
+      side = next;
+    }
+  }
+  // The renderer takes north as -Z. With this winding the face normal
+  // points towards the missing bay on both axes.
+  for (let row = 0; row <= aisles.length; row++) {
+    const at = (row + 1) * pitch + 1, y = bottom + row;
+    span(right - left, i => open(at + i) - open(at + i - pitch),
+      (a, b) => faces.push([left + a, y, left + b, y]));
+  }
+  for (let x = left; x <= right; x++) {
+    const at = pitch + 1 + x - left;
+    span(aisles.length, i => open(at + i*pitch - 1) - open(at + i*pitch),
+      (a, b) => faces.push([x, bottom + a, x, bottom + b]));
+  }
+  return faces;
+}
+
+// Projecting roofs reach beyond their last bay. A back face over the
+// water hides that overhang. At an outside corner extend both faces
+// until they meet. Beside a recess the next bay can be deck instead,
+// so stop exactly at the end of the wall.
+export function riverWalls() {
+  const margin = 24;
+  const water = (x, y) => !(sectors[(Math.floor(y)-bottom+1)*pitch + Math.floor(x)-left+1] & 128);
+  return shoreline().map(([a,b,c,d]) => {
+    const dx = Math.sign(c-a), dy = Math.sign(d-b);
+    const start = water(a+(dy-dx)/2, b-(dx+dy)/2) ? margin : 0;
+    const end = water(c+(dy+dx)/2, d+(dy-dx)/2) ? margin : 0;
+    // The Belle crosses above the short returns at the Moonlight landing.
+    const head = a > c && c*bay > 1920 && b*bay >= 3040 ? 20 : 384;
+    return [a*bay + dy*margin - dx*start, b*bay - dx*margin - dy*start,
+            c*bay + dy*margin + dx*end,   d*bay - dx*margin + dy*end, head];
+  });
+}

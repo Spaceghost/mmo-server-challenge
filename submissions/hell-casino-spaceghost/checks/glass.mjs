@@ -4,7 +4,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
 import { inView, neighborhood, promenade } from "../web/lantern/stream.js";
 import { size, tiles, bay, aisles, barriers, left as westEdge, right as eastEdge, bottom as southEdge } from "../web/lantern/tiles.js";
-import { sight } from "../web/lantern/sight.js";
+import { riverWalls, shoreline, sight } from "../web/lantern/sight.js";
 import { parlors } from "../web/lantern/fittings.js";
 import { WadParser } from "../web/vendor/wad-parser.js";
 import { wallCharts } from "../web/lantern/charts.js";
@@ -353,6 +353,50 @@ const deck = decodeDeck(wad.buffer.slice(wad.byteOffset, wad.byteOffset + wad.by
 
 const { left: west, bottom, width, height, step } = deck.nav;
 assert(tiles.length < 128);
+// Water on one side, a walkable tile on the other. In Doom's XY plane
+// the right-hand normal of each directed edge points out over the river.
+// Compare individual bays so splitting or merging the faces cannot hide
+// a reversed edge, a doubled bay, or a hole through to a second wing.
+{
+  const edges = new Set();
+  const open = (x,y) => aisles[y-southEdge]?.some((a,i,row) =>
+    i%2 === 0 && a <= x && x < row[i+1]);
+  for (let y=southEdge; y<southEdge+aisles.length; ++y) {
+    for (let x=westEdge; x<eastEdge; ++x) {
+      if (!open(x,y)) continue;
+      if (!open(x,y-1)) edges.add(String([x,y,x+1,y]));
+      if (!open(x+1,y)) edges.add(String([x+1,y,x+1,y+1]));
+      if (!open(x,y+1)) edges.add(String([x+1,y+1,x,y+1]));
+      if (!open(x-1,y)) edges.add(String([x,y+1,x,y]));
+    }
+  }
+  const faces = shoreline();
+  assert(faces.length > 0 && faces.length < edges.size);
+  for (const [a,b,c,d] of faces) {
+    assert((a === c) !== (b === d));
+    const dx = Math.sign(c-a), dy = Math.sign(d-b);
+    for (let x=a,y=b; x!==c || y!==d; x+=dx,y+=dy) {
+      assert(edges.delete(String([x,y,x+dx,y+dy])), "Unexpected river edge at "+[x,y]);
+    }
+  }
+  assert.equal(edges.size,0);
+  const walls = riverWalls();
+  assert.equal(walls.length, faces.length);
+  let low = 0;
+  for (const [i,[x,y,u,v,head]] of walls.entries()) {
+    const [a,b,c,d] = faces[i];
+    const dx = Math.sign(u-x), dy = Math.sign(v-y);
+    assert(dx === Math.sign(c-a) && dy === Math.sign(d-b));
+    if (head === 20) ++low;
+    else assert.equal(head,384);
+    // Sample each unit between the two endpoints, including corners.
+    for (let step=.5; step<Math.abs(u-x)+Math.abs(v-y); step+=1)
+      assert(!open(Math.floor((x+step*dx)/bay), Math.floor((y+step*dy)/bay)),
+        "Occluder reaches the playable floor at " + [x,y,u,v]);
+  }
+  assert.equal(low,2);
+}
+
 // Each bay of a depth barrier must face an open sector, including
 // the short walls either side of a door and the risers of the stair.
 assert(barriers.length > 0);

@@ -2,6 +2,7 @@
 // its lights are behind a solid wall. Use MAP01 to write depth once before
 // blending those splats. Doom keeps its own colours and sprite clipping.
 import { Mesh, BufferGeometry, Float32BufferAttribute, MeshBasicMaterial } from "./library.js";
+import { riverWalls } from "./sight.js";
 import { bay, barriers } from "./tiles.js";
 
 export function partition(scene, walls = barriers) {
@@ -15,7 +16,14 @@ export function partition(scene, walls = barriers) {
     vertices.push(x,foot,-z, u,foot,-v, u,head,-v,
                   x,foot,-z, u,head,-v, x,head,-z);
   }
-  if (walls !== barriers) {
+  if (walls === barriers) {
+    // Back faces from inside the deck. A ray that crosses the river
+    // cannot see the trim of a second wing through the sky.
+    for (const [x,y,u,v,head] of riverWalls()) {
+      vertices.push(x,-128,-y, u,-128,-v, u,head,-v,
+                    x,-128,-y, u,head,-v, x,head,-y);
+    }
+  } else {
     // Quay lifts cover one another where the two steps overlap.
     for (const [w,h] of [[128,5.86],[64,11.86]])
       vertices.push(-w,h,w, w,h,w, w,h,-w, -w,h,w, w,h,-w, -w,h,-w);

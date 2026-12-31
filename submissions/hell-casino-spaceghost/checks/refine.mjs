@@ -105,6 +105,7 @@ try {
       ["lantern", 2, 3870, 81, .15],
       ["crown-keep", -66, -158, 41, .2],
       ["boiler-ring", 0, -82, 41, .03],
+      ["promenade", -1904, -3248, 41, 0],
     ];
     const rows = [];
     try {
@@ -127,6 +128,14 @@ try {
           if (lost || performance.now() - start > 120000) throw Error(place + " stalled " + counts.slice(-16));
           await frame();
         } while (true);
+        if (x === -1904) {
+          // Against open sky at the south rail, no trim from the next
+          // wing can show through the native horizon on the right.
+          let sky = 0;
+          for (let j=112; j<154; ++j) for (let i=540; i<640; ++i)
+            sky += settled[(j*640+i)*4+3];
+          if (sky > 4200) throw Error("River view obscured by distant roof " + sky);
+        }
         const elapsed = Math.round(performance.now() - start);
         for (let i = 0; i < 6; ++i) {
           await frame();
@@ -158,7 +167,7 @@ try {
     return rows;
   }, { width, backend });
   assert.deepEqual(errors, []);
-  assert.equal(rows.length, 4);
+  assert.equal(rows.length, 5);
   for (const row of rows) assert.deepEqual(row, [2, 4, 6, 8, 10, 12, 14, 16]);
 } finally {
   await browser.close();
