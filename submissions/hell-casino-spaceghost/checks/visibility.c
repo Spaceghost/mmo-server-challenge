@@ -101,7 +101,7 @@ static void compare(void) {
     uint8_t bytes[13*guests], seen[guests] = {0};
     RowCursor cursor = {0};
     CHECK(w->row_count >= 0 && w->row_count < population);
-    write_spans(bytes, server_ordered_rows.v, w->spans, w->edges, w->edge_count, &cursor, w->row_count);
+    write_spans(bytes, server_ordered_rows, w->spans, w->edges, w->edge_count, &cursor, w->row_count);
     for (int i=0; i<w->row_count; ++i) {
         uint8_t *b = bytes+13*i;
         unsigned id = wire_read_le(b, 4), slot = id & 65535;
@@ -175,6 +175,8 @@ static void exercise(unsigned run, int offset, int transpose) {
             p->dy = sign*(transpose ? dx : dy)/5;
             CHECK(p->dx*p->dx+p->dy*p->dy <= 1);
         }
+        /* The live tick reserves its row buffer before building the index. */
+        server_ordered_rows = net_begin_rows(13*guests + 3);
         server_move_and_index();
         if (t >= 9) directions |= server_vertical_strips ? 2 : 1;
         for (viewer=0; viewer<population; ++viewer) compare();
