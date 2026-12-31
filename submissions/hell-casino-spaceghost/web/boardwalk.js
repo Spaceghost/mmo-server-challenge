@@ -17,42 +17,71 @@ export function boardwalk(text) {
       lines.some(row => !/^[457]{400}$/.test(row))) throw Error("Invalid quay chart");
   const floor = lines.join("");
   const toward = new Int32Array(floor.length);
-  const queue = new Int32Array(floor.length);
   let stop = -1;
+  // Cost of a 25-unit step. 41/29 is within 0.03 percent of sqrt(2).
+  // A ring of 42 queues suffices because no edge costs more than 41.
+  const cost = new Int32Array(floor.length);
+  const buckets = Array.from({ length: 42 }, () => []);
   function plan(finish) {
     const goal = index(finish);
     if (stop === goal) return;
     if (floor[goal] !== "7") throw Error("The chart does not cover this stop");
     toward.fill(-1);
-    let end = 0;
-    function link(from, i) {
-      if (toward[i] === -1 && floor[i] !== "4") {
+    cost.fill(0x7fffffff);
+    let left = 0;
+    function link(from, i, d) {
+      if (d < cost[i] && floor[i] !== "4") {
+        cost[i] = d;
         toward[i] = from;
-        queue[end++] = i;
+        buckets[d % 42].push(i);
+        ++left;
       }
     }
-    link(goal, goal);
-    for (let head = 0; head < end; ++head) {
-      const at = queue[head];
-      if (at % width) link(at, at - 1);
-      if ((at + 1) % width) link(at, at + 1);
-      link(at, at - width);
-      link(at, at + width);
+    link(goal, goal, 0);
+    for (let d = 0; left; ++d) {
+      const queue = buckets[d % 42];
+      while (queue.length) {
+        const at = queue.pop();
+        --left;
+        if (cost[at] !== d) continue;
+        // A diagonal needs both adjacent cells to be clear. Otherwise
+        // even a perfect direction could cut across the end of a rail.
+        const west = at % width && floor[at-1] !== "4";
+        const east = (at+1) % width && floor[at+1] !== "4";
+        if (west) link(at, at-1, d+29);
+        if (east) link(at, at+1, d+29);
+        for (let delta = -width; delta <= width; delta += 2*width) {
+          const next = at + delta;
+          if (next < 0 || next >= floor.length || floor[next] === "4") continue;
+          link(at, next, d+29);
+          if (west) link(at, next-1, d+41);
+          if (east) link(at, next+1, d+41);
+        }
+      }
     }
     stop = goal;
   }
-  // Leave room for the last five-unit stride and the rounding of the
-  // direction sent by the guide. Never cut the corner of a railing.
+  // Every shortcut joins two cell centres. Test the entire segment
+  // against each rail cell expanded by nine units for stride rounding.
+  // In half units a cell is 50 across and its padded radius is 43.
   function straight(a, b) {
-    const d = distance(a, b);
-    if (d > 500) return false;
-    const ticks = Math.ceil(d / 3);
-    for (let i = 1; i < ticks; ++i) {
-      const x = a.x + (b.x - a.x) * i / ticks;
-      const y = a.y + (b.y - a.y) * i / ticks;
-      for (let r = cell(y - 9); r <= cell(y + 9); r++)
-        for (let c = cell(x - 9); c <= cell(x + 9); c++)
-          if (floor[r * width + c] === "4") return false;
+    const dx = (b.x - a.x) / scale, dy = (b.y - a.y) / scale;
+    if (dx*dx + dy*dy > 400) return false;
+    let x = Math.abs(dx), y = Math.abs(dy);
+    let step = Math.sign(dx), side = Math.sign(dy) * width;
+    if (y > x) {
+      [x, y] = [y, x];
+      [step, side] = [side, step];
+    }
+    // A box touches the line if |x*j - y*i| <= radius * (x + y).
+    // Scan on the longer axis and stay inside the segment's bounds.
+    const pad = 43 * (x + y);
+    let at = index(a);
+    for (let i = 0; i <= x; ++i, at += step) {
+      const start = Math.max(0, Math.ceil((50*y*i - pad) / (50*x)));
+      const end = Math.min(y, Math.floor((50*y*i + pad) / (50*x)));
+      for (let j = start; j <= end; ++j)
+        if (floor[at + side*j] === "4") return false;
     }
     return true;
   }
@@ -69,15 +98,26 @@ export function boardwalk(text) {
         if (d < best) { best = d; k = i; }
       }
     }
-    const turns = [center(k)];
-    let last = turns[0];
+    const course = [center(k)];
     while (k !== stop) {
-      const next = center(toward[k]);
-      if (!straight(turns.at(-1), next)) turns.push(last);
       k = toward[k];
-      last = next;
+      course.push(center(k));
     }
-    if (turns.at(-1) !== last) turns.push(last);
+    // Each bend needs a braking command and the confirmed stop. Price
+    // it at two five-unit strides when comparing safe alternatives.
+    const next = new Int32Array(course.length);
+    const time = new Float64Array(course.length);
+    for (let i = course.length-2; i >= 0; --i) {
+      time[i] = Infinity;
+      for (let j = Math.min(i + 20, course.length - 1); j > i; --j) {
+        const via = time[j] + distance(course[i], course[j]) + 10;
+        if (via >= time[i] || (j > i+1 && !straight(course[i], course[j]))) continue;
+        next[i] = j;
+        time[i] = via;
+      }
+    }
+    const turns = [course[0]];
+    for (let i = 0; next[i]; i = next[i]) turns.push(course[next[i]]);
     turns.push({ x: finish.x, y: finish.y, remaining: 0 });
     for (let n = turns.length - 2; n >= 0; --n)
       turns[n].remaining = distance(turns[n], turns[n + 1]) + turns[n + 1].remaining;

@@ -41,7 +41,7 @@ def controls(lane, mouth, earlier):
     return [(start, y), (x1, y1), (middle - scale * arm, max(y1, y2)), (middle, HALF)]
 
 
-def railing(earlier):
+def railing(earlier, open_crossings):
     """Six cubic curves form five separate walks between adjacent stops."""
     cells = set()
     crossings = []
@@ -68,6 +68,9 @@ def railing(earlier):
                 if mouth - 1 <= col <= SPACING - mouth:
                     cells.add((col, math.floor(y)))
 
+    if open_crossings:
+        return cells
+
     # Stagger the openings in the middle three walks. A guest taking
     # either turn must walk through it instead of cutting a corner.
     for k in range(1, 4):
@@ -83,7 +86,7 @@ def railing(earlier):
     return cells
 
 
-def terrain(*, pilot=False, earlier=False):
+def terrain(*, pilot=False, earlier=False, open_crossings=False):
     # Everyone starts on foot. A boarding pass unlocks the gallery over
     # the whole map, including cells where railings block the public floor.
     rows = [bytearray(b"5" * WIDTH) for _ in range(WIDTH)]
@@ -97,7 +100,7 @@ def terrain(*, pilot=False, earlier=False):
                     continue
                 if (dx + .5)**2 + (dy + .5)**2 <= 9:
                     rows[y + dy][x + dx] = ord("7")
-    rails = railing(earlier or pilot)
+    rails = railing(earlier or pilot, open_crossings)
     for (x, y), (bx, by) in combinations(SITES, 2):
         if bx - x != SPACING or abs(by - y) != SPACING:
             continue
@@ -114,7 +117,12 @@ def main():
     variants.add_argument("--write", action="store_true", help="regenerate both current maps")
     variants.add_argument("--earlier", type=Path, help="write the map used in 526e95f")
     variants.add_argument("--pilot", type=Path, help="write the original thirteen round stops to a test file")
+    variants.add_argument("--open-crossings", type=Path, help="omit the short cross rails on a test map")
     args = parser.parse_args()
+    if args.open_crossings:
+        with args.open_crossings.open("xb") as out:
+            out.write(terrain(open_crossings=True))
+        return
     if args.pilot or args.earlier:
         with (args.pilot or args.earlier).open("xb") as out:
             out.write(terrain(pilot=bool(args.pilot), earlier=True))

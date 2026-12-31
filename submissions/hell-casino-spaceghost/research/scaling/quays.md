@@ -32,7 +32,19 @@ Parties of up to twelve board at salon centres between 1,500 and 4,800 units fro
 
 Any client can redeem a gallery pass by sending opcode `0xB2` with one byte `02`. A successful first redemption returns opcode `0xB3` and the same byte. The ordinary LAYER request still checks the cell first (reason 16), then ownership (reason 17). A fresh connection starts on layer 0 with no pass. The visibility, movement speed, USE and tick rules are identical on all three layers. The [challenge rules](../../../../docs/CORE.md#terrain) apply to every guest.
 
-The [guide](../../web/boardwalk.js) reads a compressed copy of the exact same map. It works back from the cart to build a direction field, then combines straight sections with clearance for rounding. A guest standing over a rail walks to a safe landing upstairs first. The browser uses ordinary MOVE and LAYER requests and waits for the server to confirm each turn. Near a platform edge, one final stride keeps the landing inside the cart's cell.
+The [guide](../../web/boardwalk.js) reads a compressed copy of the same map. For each new goal it works back from the cart, charging 29 for a straight step and 41 for a diagonal. Both neighbours of a diagonal must be clear. Along the resulting path it chooses shortcuts up to 500 units long that leave at least nine units between the centre line and any rail. It counts each extra stop as two five-unit strides to allow for braking and confirmation. A guest standing over a rail walks to a safe landing upstairs first. The guide uses ordinary MOVE and LAYER requests. Near a platform edge, one final stride keeps the landing inside the cart's cell.
+
+### How long does the walk take?
+
+[The route check](../../checks/quay-trips.mjs) follows every directed trip between platform cell centres on diagonally adjacent quays, 20,480 trips in all. It rounds the direction to the wire format, advances in single precision and checks every stride against the public map. These times count movement at 20 Hz. Stops, network delays and interruptions add to them.
+
+| Guide and map | Mean seconds | 95th percentile | Longest | Mean legs |
+| --- | ---: | ---: | ---: | ---: |
+| [Earlier guide](https://github.com/Spaceghost/mmo-server-challenge/blob/a356dd1a28eb2d793fe2fc2f31399cb0895526bd/submissions/hell-casino-spaceghost/web/boardwalk.js) | 37.386 | 39.60 | 40.80 | 34.34 |
+| Current guide, same map | 33.835 | 34.65 | 35.10 | 13.48 |
+| Current guide, open crossings | 33.171 | 33.95 | 34.45 | 10.48 |
+
+On this set the new guide saves 3.55 seconds of movement and about 21 stops per trip. Removing the short cross rails on the three middle paths saves a further 0.66 seconds and three stops. To try that last case, write a separate test map with `python3 -B research/scaling/quays.py --open-crossings build/open.txt` and run `node checks/quay-trips.mjs build/open.txt`. The server and browser keep their regular maps.
 
 ## Verify the map
 
@@ -44,6 +56,7 @@ mkdir -p build
 gcc -std=c11 -O2 -ffp-contract=off checks/terrain.c -lm -o build/check-terrain
 ./build/check-terrain
 node checks/boardwalk.mjs
+node checks/quay-trips.mjs
 node checks/glass.mjs
 ```
 
