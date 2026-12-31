@@ -84,7 +84,7 @@ void main() {
 const finishes = ["HCPLANK","HCPARQ","HCTILE","HCRUNNER","HCDAMASK","HCIRON",
   "MAHOGANY","ROSEWOOD","HCCOFF","HCGLASS"];
 const transom = finishes.length;
-export const grain = `vec3 splats(vec2 world, vec2 dx, vec2 dy, int layer, ivec2 size, bool fine) {
+export const grain = `vec3 splats(vec2 world, vec2 dx, vec2 dy, int layer, ivec2 size, highp sampler2DArray source) {
   bool panel = layer == transom;
   vec2 p = (panel ? clamp(world,0.,1.) : fract(world))*vec2(size)-.5;
   vec2 spread = (dx*dx+dy*dy)/12.+vec2(.22);
@@ -95,7 +95,7 @@ export const grain = `vec3 splats(vec2 world, vec2 dx, vec2 dy, int layer, ivec2
     ivec2 at = base+ivec2(i,j);
     ivec3 code = ivec3(at & (size-1),layer);
     vec4 texel = panel ? texelFetch(glass,clamp(at,ivec2(0),size-1),0) :
-        fine ? texelFetch(closeup,code,0) : texelFetch(finishes,code,0);
+        texelFetch(source,code,0);
     sum += weighted(texel,p-vec2(at),spread,shear);
   }
   return sum.rgb/sum.a;
@@ -110,15 +110,24 @@ vec3 grain(vec2 world, vec2 dx, vec2 dy, int layer) {
   dy *= vec2(size);
   float footprint = max(length(dx),length(dy));
   if (footprint >= 1.65) return mip;
-  // Both passes integrate the same projected pixel in material space.
+  // Each level integrates the same projected pixel in material space.
   // Crossfade at a footprint of 1–2 fine samples to avoid a visible seam.
   bool fine = (detailed & (1 << layer)) != 0 && footprint < 1.;
   vec3 dye = vec3(0.);
   if (fine) {
-    dye = splats(world,2.*dx,2.*dy,layer,2*size,true);
+    if (footprint < .5) {
+      int slot = layer == inlaid.x ? 0 : layer == inlaid.y ? 1 : layer == inlaid.z ? 2 : -1;
+      if (slot >= 0) {
+        vec3 accent = splats(world,4.*dx,4.*dy,slot,4*size,detail);
+        if (footprint <= .25) return accent;
+        dye = splats(world,2.*dx,2.*dy,layer,2*size,closeup);
+        return mix(accent,dye,smoothstep(.25,.5,footprint));
+      }
+    }
+    dye = splats(world,2.*dx,2.*dy,layer,2*size,closeup);
     if (footprint <= .5) return dye;
   }
-  vec3 plain = splats(world,dx,dy,layer,size,false);
+  vec3 plain = splats(world,dx,dy,layer,size,finishes);
   plain = mix(plain,mip,smoothstep(.85,1.65,footprint));
   return fine ? mix(dye,plain,smoothstep(.5,1.,footprint)) : plain;
 }`;
@@ -141,6 +150,8 @@ uniform highp isampler2D charts;
 uniform sampler2D illumination;
 uniform sampler2DArray finishes;
 uniform sampler2DArray closeup;
+uniform sampler2DArray detail;
+uniform ivec3 inlaid;
 uniform int detailed;
 uniform sampler2D glass;
 const int transom = ${transom};
@@ -388,6 +399,8 @@ export async function surfaceGlass(gl, link, bitmap, software) {
   const loaded = gl.getUniformLocation(floor,"loaded");
   const closeup = gl.getUniformLocation(floor,"closeup");
   const detailed = gl.getUniformLocation(floor,"detailed");
+  const detail = gl.getUniformLocation(floor,"detail");
+  const inlaid = gl.getUniformLocation(floor,"inlaid");
   const landing = gl.getUniformLocation(floor,"landing");
   const quay = gl.getUniformLocation(floor,"quay");
   const room = gl.getUniformLocation(floor,"room");
@@ -493,7 +506,7 @@ export async function surfaceGlass(gl, link, bitmap, software) {
     gl.uniform1i(loaded,layers);
     const mask = fine.prepare(layers,w);
     gl.uniform1i(detailed,mask);
-    gl.uniform1i(closeup,mask ? 14 : 3);
+    fine.bind(closeup,detail,inlaid);
     gl.uniform3f(eye,x,y,h);
     gl.uniform2f(forward,Math.sin(yaw),Math.cos(yaw));
     gl.uniform2f(resolution,w,v);

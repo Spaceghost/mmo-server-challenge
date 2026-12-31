@@ -148,16 +148,20 @@ priv fn motif(layer: u64, x: f32, y: f32) -> color.Rgb {
 /// Add two rows and columns of neighbours on each edge to estimate the
 /// local structure tensor across both periodic seams.
 priv fn surface_splats(side: u64) -> Vec<u8> {
-    let out = Vec.with_capacity<u8>(side*side*4*10)
+    // The runner and two veneers are large enough on screen to use
+    // a third scale. Keep the original order within this subset.
+    let sheets: u64 = if side == 4096 { 3 } else { 10 }
+    let out = Vec.with_capacity<u8>(side*side*4*sheets)
     let stride = side+4
     let step = 128.0/side.to_f32()
     for layer in 0..10 {
+        if side == 4096 && layer != 3 && layer != 6 && layer != 7 { continue }
         let field = Vec.with_capacity<u8>(stride*stride*4)
         for v in 0..stride {
             let y = (((v+side-2)%side).to_f32()+0.5)*step
             for u in 0..stride {
                 let x = (((u+side-2)%side).to_f32()+0.5)*step
-                if side == 2048 {
+                if side >= 2048 {
                     // Cover a fine splat's full cell, including narrow
                     // bevels and seams that miss its centre.
                     let red: f32 = 0.0

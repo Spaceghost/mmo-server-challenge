@@ -73,7 +73,7 @@ priv fn bake(data: [u8]) -> Vec<u8> fails { std.Malformed } {
     if magic == 0x01514648 { return finish_reference(mut src)? }
     if magic == 0x01464348 {
         let .Some(side) = src.u32_le() else { fail std.Malformed { at: src.pos() } }
-        if src.remaining()!=0 || (side!=512 && side!=1024 && side!=2048) { fail std.Malformed { at: src.pos() } }
+        if src.remaining()!=0 || (side!=512 && side!=1024 && side!=2048 && side!=4096) { fail std.Malformed { at: src.pos() } }
         return surface_splats(side.to_u64())
     }
     if magic == 0x02525748 {

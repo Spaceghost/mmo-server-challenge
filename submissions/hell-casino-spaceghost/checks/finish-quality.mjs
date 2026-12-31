@@ -1,4 +1,4 @@
-// Compare both Gaussian resolutions against sixteen direct evaluations
+// Compare all three Gaussian resolutions against sixteen direct evaluations
 // of Blood's procedural material per pixel. Run with a fresh Glassworks.
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, writeFileSync, readFileSync, rmSync } from "node:fs";
@@ -12,6 +12,7 @@ const names = ["HCPLANK","HCPARQ","HCTILE","HCRUNNER","HCDAMASK","HCIRON",
                "MAHOGANY","ROSEWOOD","HCCOFF","HCGLASS"];
 // Unit length is one regular texel. Include grazing and oblique surfaces,
 // the scale transition, periodic seams and the lower-resolution mip path.
+const inlay = ["HCRUNNER","MAHOGANY","ROSEWOOD"];
 const closeViews = 10;
 const cases = [
   [.125,0,0,.125],[.25,0,0,.375],[.304,.205,-.177,.391],
@@ -62,7 +63,7 @@ try {
   await page.route(url, r => r.fulfill({contentType:"text/html",body:"<canvas></canvas>"}));
   await page.route("**/reference.bin", r => r.fulfill({contentType:"application/octet-stream",body:data}));
   await page.goto(url);
-  const result = await page.evaluate(async ({names,transforms}) => {
+  const result = await page.evaluate(async ({names,transforms,inlay}) => {
     const [{grain},{weight},raw] = await Promise.all([
       import("/lantern/marquetry.js"), import("/lantern/ellipse.js"),
       fetch("/reference.bin").then(r => r.arrayBuffer()),
@@ -82,7 +83,7 @@ try {
     attach(gl.VERTEX_SHADER, "void main(){vec2 v=vec2((gl_VertexID<<1)&2,gl_VertexID&2);gl_Position=vec4(2.*v-1.,0.,1.);}");
     attach(gl.FRAGMENT_SHADER,
       "precision highp float;\nprecision highp int;\nprecision highp sampler2DArray;\n" +
-      "uniform sampler2DArray finishes,closeup;\nuniform sampler2D glass;\n" +
+      "uniform sampler2DArray finishes,closeup,detail;uniform ivec3 inlaid;\nuniform sampler2D glass;\n" +
       "uniform int detailed;const int transom=10;\nuniform vec2 tiles[64],du,dv;\nout vec4 rgba;\n" +
       weight+"\n"+grain+"\n" +
       "void main(){ ivec2 tile=ivec2(gl_FragCoord.xy)/16;" +
@@ -94,9 +95,9 @@ try {
     gl.useProgram(program);
     const loc = name => gl.getUniformLocation(program,name);
     const tex = gl.TEXTURE_2D_ARRAY;
-    for (let i=0; i<2; ++i) {
+    for (let i=0; i<3; ++i) {
       const w = 1024<<i;
-      gl.uniform1i(loc(i ? "closeup" : "finishes"),i);
+      gl.uniform1i(loc(["finishes","closeup","detail"][i]),i);
       gl.activeTexture(gl.TEXTURE0+i);
       gl.bindTexture(tex,gl.createTexture());
       gl.texStorage3D(tex,i ? 1 : 11,gl.RGBA8,w,w,1);
@@ -104,8 +105,8 @@ try {
       const ext = gl.getExtension("EXT_texture_filter_anisotropic");
       if (ext && !i) gl.texParameterf(tex,ext.TEXTURE_MAX_ANISOTROPY_EXT,Math.min(16,gl.getParameter(ext.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
     }
-    gl.uniform1i(loc("glass"),2);
-    gl.activeTexture(gl.TEXTURE2);
+    gl.uniform1i(loc("glass"),3);
+    gl.activeTexture(gl.TEXTURE3);
     gl.bindTexture(gl.TEXTURE_2D,gl.createTexture());
     gl.texStorage2D(gl.TEXTURE_2D,1,gl.RGBA8,1,1);
     gl.disable(gl.DITHER);
@@ -113,8 +114,9 @@ try {
     const results = [];
     let bytes = 0;
     for (const name of names) {
-      for (let i=0; i<2; ++i) {
-        const src = await fetch("/lantern/"+name+(i ? "-2x" : "")+".webp");
+      const levels = inlay.includes(name) ? 3 : 2;
+      for (let i=0; i<levels; ++i) {
+        const src = await fetch("/lantern/"+name+["","-2x","-4x"][i]+".webp");
         const image = await createImageBitmap(await src.blob(),{premultiplyAlpha:"none",colorSpaceConversion:"none"});
         gl.activeTexture(gl.TEXTURE0+i);
         gl.texSubImage3D(tex,0,0,0,0,image.width,image.height,1,gl.RGBA,gl.UNSIGNED_BYTE,image);
@@ -127,8 +129,9 @@ try {
         gl.uniform2fv(loc("du"),tile[0].slice(2,4));
         gl.uniform2fv(loc("dv"),tile[0].slice(4));
         const errors = [];
-        for (let mode=0; mode<2; ++mode) {
-          gl.uniform1i(loc("detailed"),mode);
+        for (let mode=0; mode<3; ++mode) {
+          gl.uniform1i(loc("detailed"),Number(mode>0));
+          gl.uniform3i(loc("inlaid"),mode===2 && levels===3 ? 0 : -1,-1,-1);
           gl.drawArrays(gl.TRIANGLES,0,3);
           gl.readPixels(0,0,128,128,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
           if (gl.getError()) throw Error("Material readback failed");
@@ -147,18 +150,24 @@ try {
     }
     if (bytes !== reference.length) throw Error("Short sample set");
     return results;
-  },{names,transforms});
+  },{names,transforms,inlay});
   assert.deepEqual(errors,[]);
-  const sum = rows => rows.reduce(([a,b],[c,d]) => [a+c,b+d],[0,0]);
+  const sum = rows => rows.reduce(([a,b,c],[x,y,z]) => [a+x,b+y,c+z],[0,0,0]);
   const close = result.map(samples => sum(samples.slice(0,closeViews)));
   const totals = cases.map((_,k) => sum(result.map(r => r[k])));
   console.log(JSON.stringify({pixels:names.length*imageSize*closeViews, close:Object.fromEntries(names.map((name,i) => [name,close[i]])),totals, combined:sum(close)}));
-  const [low,high] = sum(close);
-  assert(high < low*.5);
-  for (const [index,[old,now]] of close.entries())
-    assert(now < old, names[index] + " lost detail");
-  for (const [old,now] of totals.slice(0,closeViews)) assert(now < old);
-  for (const [old,now] of totals.slice(closeViews)) assert.equal(old,now);
+  const [low,fine,high] = sum(close);
+  assert(fine < low*.5 && high < fine);
+  for (const [index,[old,mid,now]] of close.entries()) {
+    assert(mid < old, names[index] + " lost detail");
+    if (inlay.includes(names[index])) assert(now < mid, names[index] + " lost inlay detail");
+    else assert.equal(now,mid);
+  }
+  for (const [old,mid,now] of totals.slice(0,closeViews)) assert(mid < old && now < old);
+  for (const [old,mid,now] of totals.slice(closeViews)) {
+    assert.equal(old,mid);
+    assert.equal(old,now);
+  }
 } finally {
   await browser.close();
 }

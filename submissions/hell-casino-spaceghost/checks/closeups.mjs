@@ -10,7 +10,8 @@ assert([2048,4096].includes(width));
 const browser = await chromium.launch({
   executablePath: process.env.CHROME_BIN, timeout:120000, args: graphicsArgs("webgl2"),
 });
-let release;
+let release, finish;
+const pending = new Promise(resolve => { finish = resolve; });
 const held = new Promise(resolve => { release = resolve; });
 try {
   const page = await browser.newPage();
@@ -19,18 +20,24 @@ try {
   page.on("console", m => {
     if (m.type() === "error" || m.type() === "warning") console.log(m.text().slice(0,140));
   });
-  await page.route("**/lantern/*-2x.webp", async route => {
+  await page.route(/\/lantern\/[^/]+-[24]x\.webp$/, async route => {
     const name = new URL(route.request().url()).pathname.split("/").pop();
     fetches.push(name);
     if (name === "HCPLANK-2x.webp") {
       await held;
       await route.continue();
-    } else await route.abort();
+    } else if (name === "HCRUNNER-4x.webp") {
+      await pending;
+      await route.continue();
+    } else if (name === "HCRUNNER-2x.webp" || name === "MAHOGANY-2x.webp" ||
+               name.startsWith("ROSEWOOD-")) await route.continue();
+    else await route.abort();
   });
   const url = new URL("/close-test", base).href;
   await page.route(url, route => route.fulfill({ contentType: "text/html", body: "<canvas></canvas>" }));
   await page.goto(url);
   await page.exposeFunction("release", release);
+  await page.exposeFunction("finish", finish);
   const result = await page.evaluate(async width => {
     const { waterline } = await import("/lantern/waterline.js");
     const plate = waterline({capture:true});
@@ -48,7 +55,8 @@ try {
       const program = gl.getParameter(gl.CURRENT_PROGRAM);
       const coverage = gl.getUniformLocation(program,"detailed");
       if (!coverage) throw Error("Expected the material program");
-      return { gl, fine:gl.getUniform(program,coverage), ready:plate.ready() };
+      const slots = gl.getUniform(program, gl.getUniformLocation(program,"inlaid"));
+      return { gl, fine:gl.getUniform(program,coverage), slots, ready:plate.ready() };
     }
     async function wait(size, layer, until) {
       for (;;) {
@@ -111,6 +119,28 @@ try {
     sample(failure);
     const again = sample(await wait(width,1,p => p.ready));
     if (again.some((x,i) => x !== high[i])) throw Error("Fallback changed the previous surface");
+    const mid = await wait(width,4,p => p.fine === 8);
+    const cloth = sample(mid);
+    if (width === 2048) {
+      if (!mid.ready || mid.slots[0] !== -1) throw Error("Unneeded large finish");
+    } else {
+      if (mid.ready || mid.slots[0] !== -1) throw Error("Pending large finish");
+      await window.finish();
+      const sharp = await wait(width,4,p => p.ready);
+      if (sharp.slots[0] !== 3) throw Error("No large runner");
+      const detail = sample(sharp);
+      let dye = 0;
+      for (let i=0; i<detail.length; ++i) if (detail[i] !== cloth[i]) ++dye;
+      if (dye < 10000) throw Error("Runner did not change");
+      const oak = await wait(width,7,p => p.ready);
+      if (oak.fine !== 64 || oak.slots[1] !== -1) throw Error("Expected regular mahogany");
+      sample(oak);
+      const rose = await wait(width,8,p => p.ready);
+      if (rose.fine !== 128 || rose.slots[2] !== 7) throw Error("No large rosewood");
+      sample(rose);
+      const revisit = sample(await wait(width,4,p => p.ready));
+      if (revisit.some((x,i) => x !== detail[i])) throw Error("Lost the runner");
+    }
     return {width, changed, moved, aligned};
   }, width);
   console.log(result);
@@ -118,10 +148,14 @@ try {
   if (result.software) {
     assert.deepEqual(fetches,[]);
   } else {
-    assert.deepEqual(fetches,["HCPLANK-2x.webp","HCTILE-2x.webp"]);
+    const expected = ["HCPLANK-2x.webp","HCTILE-2x.webp","HCRUNNER-2x.webp"];
+    if (width === 4096) expected.push("HCRUNNER-4x.webp","MAHOGANY-2x.webp",
+      "MAHOGANY-4x.webp","ROSEWOOD-2x.webp","ROSEWOOD-4x.webp");
+    assert.deepEqual(fetches,expected);
     assert(result.changed > 50000 && result.moved > 100000 && result.aligned < result.moved*.2);
   }
 } finally {
   release();
+  finish();
   await browser.close();
 }

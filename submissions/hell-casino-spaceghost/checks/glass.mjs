@@ -54,6 +54,7 @@ for (const [name, w, h] of [
   ...["transom","castle","semaphore","orangery"].map(name => [name,2172,724]), ["wake", 2304, 4*768],
   ...["HCPLANK","HCPARQ","HCTILE","HCRUNNER","HCDAMASK","HCIRON",
     "MAHOGANY","ROSEWOOD","HCCOFF","HCGLASS"].flatMap(name => [[name,1024,1024],[name+"-2x",2048,2048]]),
+  ...["HCRUNNER","MAHOGANY","ROSEWOOD"].map(name => [name+"-4x",4096,4096]),
 ]) lossless(name, w, h);
 lossless("relief", 320, 320, {alpha:false});
 lossless("spin", 1280, 640, {alpha:false});

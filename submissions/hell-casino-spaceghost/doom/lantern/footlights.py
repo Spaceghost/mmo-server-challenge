@@ -306,24 +306,26 @@ def field():
 
 
 def fabrics(side=1024):
+    names = ("HCRUNNER", "MAHOGANY", "ROSEWOOD") if side == 4096 else FINISHES
+    suffix = {1024: "", 2048: "-2x", 4096: "-4x"}[side]
     with tempfile.TemporaryDirectory() as work:
         src, dst = Path(work)/"plane", Path(work)/"twill"
         src.write_bytes(struct.pack("<4sI",b"HCF\1",side))
         subprocess.run([optics.BAKER,src,dst], check=True)
         result = dst.read_bytes()
         layer = side*side*4
-        assert len(result) == layer*len(FINISHES)
+        assert len(result) == layer*len(names)
         total = 0
-        for i,k in enumerate(FINISHES):
-            suffix = "-2x" if side == 2048 else ""
+        for i,k in enumerate(names):
             target = optics.OUT/(k+suffix+".webp")
             lossless(target,side,side,result[i*layer:(i+1)*layer])
             total += target.stat().st_size
-        print(f"{side*side*len(FINISHES):,} surface splats, {total:,} bytes", flush=True)
+        print(f"{side*side*len(names):,} surface splats, {total:,} bytes", flush=True)
 
 
 if __name__=="__main__":
     optics.OUT.mkdir(exist_ok=True,parents=True)
     fabrics()
     fabrics(2048)
+    fabrics(4096)
     field()
