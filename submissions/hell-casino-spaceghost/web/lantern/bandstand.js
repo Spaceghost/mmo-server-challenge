@@ -180,6 +180,7 @@ export function bandstand(scene, create, invalidate, capture, software, reflect)
     }
   }
   function arrange(nearby, seconds, yaw) {
+    let moved = false;
     if (!nearby && !live.size) return;
     for (const [kind, entry] of live) {
       if (!nearby?.some((p) => p.kind === kind)) remove(kind, entry);
@@ -198,10 +199,11 @@ export function bandstand(scene, create, invalidate, capture, software, reflect)
       if (beat !== entry.at) {
         entry.at = beat;
         entry.pose(beat);
-        invalidate();
+        moved = true;
       }
       if (!entry.parts[0].parent) scene.add(...entry.parts);
     }
+    return moved;
   }
   function presented() {
     mask = count = 0;
@@ -222,6 +224,14 @@ export function bandstand(scene, create, invalidate, capture, software, reflect)
   return {
     arrange,
     presented,
+    movingArea(area, camera) {
+      for (const [kind, {parts}] of live) {
+        if (!parts[0]?.parent) continue;
+        // The first piece of an instrument is bolted to the deck.
+        for (let i = kind === "boat" ? 0 : 1; i < parts.length; ++i)
+          area.include(parts[i], camera);
+      }
+    },
     get mask() {
       return mask;
     },

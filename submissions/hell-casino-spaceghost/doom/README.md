@@ -680,7 +680,11 @@ To reproduce all 24 [gallery](../web/compare.html) views as numbered PNGs, set `
 
 The [gallery recorder](lantern/record.mjs) holds the simulation, lights and animation clock at one instant. It shifts the projection by fractions of a pixel on a 4 × 4 grid and scales the Gaussian filter’s variance by 1/16. The [integrator](../web/lantern/photograph.js) converts each sample to linear light, weights it by its coverage and converts back to sRGB after averaging. Each 3,840 × 2,400 photograph samples the 3D splats at **147,456,000 positions** without allocating a 15,360 × 9,600 render target. The river, reflections and costumes retain their own filters. Both engines interpolate the native colour behind the splats while keeping the indexed sprite masks and classic view sharp.
 
-In the [live view](../web/lantern/paint.js), hardware renderers raise the resolution after 350 ms at rest. Once the scene has stayed unchanged for 200 ms they add two opposite subpixel samples per update. The eight pairs cover all sixteen positions without shifting the centre of the image. A turn, a change of scene, new geometry or a moving hull resets the sum. After convergence a stationary scene needs no more draws. Software rendering keeps the single projection and its 960-pixel cap.
+In the [live view](../web/lantern/paint.js), hardware renderers raise the resolution after 350 ms at rest. Once the scene has stayed unchanged for 200 ms they add two opposite subpixel samples per update. The eight pairs cover all sixteen positions without shifting the centre of the image. A turn, change of scene or new geometry resets the sum. After convergence a stationary scene needs no more draws. Software rendering keeps the single projection and its 960-pixel cap.
+
+The Belle rocks at the landing and on the card table. During the Revue, notes rise from the organ while the gauges and steam move. The live renderer keeps a fresh frame over these moving parts while the surrounding scenery settles. It groups splats in [model space](../web/lantern/movement.js) and projects the groups with four standard deviations of clearance. For each of 32 horizontal strips it keeps the union of every position covered during the exposure. Both hardware paths resolve the sixteen samples only outside those strips' moving spans. A fully static scene can again use the whole frame.
+
+[The motion check](../checks/waves.mjs) reads the frame immediately before and after the final draw on each renderer. It checks the full-size and model boats and all four instruments. Over twelve further updates the moving parts must change and every pixel outside their bounds must remain still. Turning must discard the previous exposure.
 
 The [portrait, table and instrument renderer](../web/lantern/miniature.js) uses the [same sixteen projections](../web/lantern/exposure.js) once a pose holds for 250 ms. A new card, wager, streamed portrait or musical cue interrupts the sum. The [card](../checks/album.mjs), [casino](../checks/croupier.mjs) and [Revue](../checks/instruments.mjs) tests check the sample count on both graphics APIs. [The filter test](../checks/refine.mjs) supplies known colours and transparencies at an odd image size to check the running sums independently of the scene.
 
@@ -708,6 +712,7 @@ for api in webgpu webgl2; do
   node checks/photograph.mjs http://127.0.0.1:8090/ "$api" 4096
   node checks/photograph.mjs http://127.0.0.1:8090/ "$api" 4096 gpu
   node checks/refine.mjs http://127.0.0.1:8090/ "$api" 4096
+  node checks/waves.mjs http://127.0.0.1:8090/ "$api" 4096
 done
 ```
 

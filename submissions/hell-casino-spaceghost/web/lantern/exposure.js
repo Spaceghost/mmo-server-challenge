@@ -36,7 +36,7 @@ export function exposure(canvas, renderer, scene, camera, painter, offset) {
 
   // A grid of off-axis projections covers the same sample centres as
   // one much larger render. Keep the actual target within the GPU limit.
-  function project(grid, first, end, order, collect) {
+  function project(grid, first, end, order, collect, show = true) {
     if (!collect && !openSurface()) return false;
     const { width: priorWidth, height: priorHeight } = canvas;
     const { fullWidth, fullHeight, offsetX, offsetY, width, height } = camera.view;
@@ -51,7 +51,7 @@ export function exposure(canvas, renderer, scene, camera, painter, offset) {
         offset(fullWidth, fullHeight, x, y, width, height);
         renderer.render(scene, camera);
         if (collect) collect();
-        else surface.take(k + 1, k + 1 === end);
+        else surface.take(k + 1, show && k + 1 === end);
       }
     } finally {
       offset(fullWidth, fullHeight, offsetX, offsetY, width, height);
@@ -62,8 +62,11 @@ export function exposure(canvas, renderer, scene, camera, painter, offset) {
 
   return {
     warm,
-    pair(first) {
-      return project(4, first, first + 2, strata);
+    pair(first, show = true) {
+      return project(4, first, first + 2, strata, null, show);
+    },
+    outside(count, moving) {
+      surface.outside(count, moving);
     },
     record(grid, collect) {
       return project(grid, 0, grid * grid, null, collect);

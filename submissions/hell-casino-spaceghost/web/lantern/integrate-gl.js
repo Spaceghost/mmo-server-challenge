@@ -75,7 +75,29 @@ export function webgl(canvas, renderer) {
     dispose();
     return;
   }
+  function display(n, moving) {
+    gl.disable(gl.BLEND);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.bindTexture(gl.TEXTURE_2D, sum);
+    gl.uniform1f(count, n);
+    if (moving) {
+      gl.enable(gl.SCISSOR_TEST);
+      moving.outside((x,y,w,h) => {
+        gl.scissor(x,height-y-h,w,h);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+      });
+      gl.disable(gl.SCISSOR_TEST);
+    } else gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
   return {
+    outside(n, moving) {
+      renderer.resetState();
+      gl.viewport(0, 0, width, height);
+      gl.useProgram(program);
+      gl.activeTexture(gl.TEXTURE0);
+      display(n, moving);
+      renderer.resetState();
+    },
     take(n, present) {
       renderer.resetState();
       gl.viewport(0, 0, width, height);
@@ -89,13 +111,7 @@ export function webgl(canvas, renderer) {
       gl.blendFunc(gl.ONE, gl.ONE);
       gl.uniform1f(count, 0);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
-      if (present) {
-        gl.disable(gl.BLEND);
-        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-        gl.bindTexture(gl.TEXTURE_2D, sum);
-        gl.uniform1f(count, n);
-        gl.drawArrays(gl.TRIANGLES, 0, 3);
-      }
+      if (present) display(n);
       renderer.resetState();
     },
     dispose,

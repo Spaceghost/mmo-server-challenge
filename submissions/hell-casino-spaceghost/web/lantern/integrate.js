@@ -100,7 +100,29 @@ export async function webgpu(canvas, device) {
         { binding: 5, resource: { buffer: total } }],
     });
     const count = new Float32Array(1);
+    function display(encoder, target, n, moving) {
+      count[0] = n;
+      device.queue.writeBuffer(total, 0, count);
+      const render = encoder.beginRenderPass({ colorAttachments: [{
+        view: target.createView(), loadOp: moving ? "load" : "clear", storeOp: "store",
+        clearValue: { r:0, g:0, b:0, a:0 },
+      }] });
+      render.setPipeline(resolve);
+      render.setBindGroup(0, finish);
+      if (moving) {
+        moving.outside((x,y,w,h) => {
+          render.setScissorRect(x,y,w,h);
+          render.draw(3);
+        });
+      } else render.draw(3);
+      render.end();
+    }
     return {
+      outside(n, moving) {
+        const encoder = device.createCommandEncoder();
+        display(encoder, context.getCurrentTexture(), n, moving);
+        device.queue.submit([encoder.finish()]);
+      },
       take(n, present) {
         const target = context.getCurrentTexture();
         const encoder = device.createCommandEncoder();
@@ -114,18 +136,7 @@ export async function webgpu(canvas, device) {
         pass.setBindGroup(0, add);
         pass.dispatchWorkgroups(Math.ceil(width/8), Math.ceil(height/8));
         pass.end();
-        if (present) {
-          count[0] = n;
-          device.queue.writeBuffer(total, 0, count);
-          const render = encoder.beginRenderPass({ colorAttachments: [{
-            view: target.createView(), loadOp: "clear", storeOp: "store",
-            clearValue: { r:0, g:0, b:0, a:0 },
-          }] });
-          render.setPipeline(resolve);
-          render.setBindGroup(0, finish);
-          render.draw(3);
-          render.end();
-        }
+        if (present) display(encoder, target, n);
         device.queue.submit([encoder.finish()]);
       },
       dispose() {

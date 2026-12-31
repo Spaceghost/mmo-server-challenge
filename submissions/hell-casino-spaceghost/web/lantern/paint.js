@@ -16,6 +16,7 @@ import { receiveStand } from "./stand-frame.js";
 import { get } from "./spz-archive.js";
 import { clipDoor } from "./clip.js";
 import { exposure } from "./exposure.js";
+import { movingArea } from "./movement.js";
 
 // The deck and all four parlor games share the same renderer settings.
 // Both live views can receive new poses faster than the device displays
@@ -169,8 +170,8 @@ export async function landing(canvas, gpu, lost, {
     device.dispose();
   }
   try {
-    let dirty = true;
-    painter = ellipses(renderer, () => { dirty = true; });
+    let dirty = true, sorted = false, moving, idleAt;
+    painter = ellipses(renderer, () => { sorted = true; });
     scene.add(painter);
     lens = exposure(canvas, renderer, scene, camera, painter, offset);
     let wide = false, wideUntil = 0;
@@ -253,7 +254,7 @@ export async function landing(canvas, gpu, lost, {
       if (deck || table) carriage(stop);
       deck?.update(x, y, yaw);
       if (deck && !deck.ready()) return;
-      revue?.arrange(instruments, seconds, yaw);
+      let animated = revue?.arrange(instruments, seconds, yaw);
       const still = Math.abs(x - oldX) < 0.1 && Math.abs(y - oldY) < 0.1 &&
         eye === oldEye && yaw === oldYaw && horizon === oldHorizon && doorY === oldDoor;
       // Give hairlines and distant metalwork a denser grid when the
@@ -293,22 +294,41 @@ export async function landing(canvas, gpu, lost, {
           if (table) modelBoat(sets.get(active)[1], beat);
           else floatHull(sets.get(active)[2], beat);
           lastTide = beat;
-          dirty = true;
+          animated = true;
         }
       }
       // A recording reads back each pose immediately. Once the browser
       // presents the previous frame, that swap texture can be empty.
-      if (!capture && still && !dirty) {
-        // Never mix samples across a scene edit, boat animation, view
-        // change or resize. Once converged the display costs no more draws.
+      const hold = !capture && !software && !dirty && still &&
+        x === oldX && y === oldY && doorY === undefined;
+      if (hold && animated) {
+        // Nothing in the surroundings has changed. Track the union of
+        // all moving footprints, including where each model used to be.
+        if (!moving) {
+          collected = 0;
+          moving = movingArea(w, h);
+        }
+        idleAt = now + 500;
+      }
+      if (moving && (!hold || now > idleAt)) {
+        moving = undefined;
+        dirty = true;
+      }
+      if (moving) {
+        if (refine && now >= stableAfter && collected < 16 && lens.pair(collected, false)) {
+          collected += 2;
+        } else if (!animated && !sorted) return;
+      } else if (!capture && still && !dirty && !sorted && !animated) {
+        // A fully static scene can use every sample, even over the hull.
         if (refine && now >= stableAfter && collected < 16 && lens.pair(collected)) {
           collected += 2;
           return true;
         }
         return;
+      } else {
+        collected = 0;
+        stableAfter = now + 200;
       }
-      collected = 0;
-      stableAfter = now + 200;
       oldX = x;
       oldY = y;
       oldEye = eye;
@@ -320,7 +340,7 @@ export async function landing(canvas, gpu, lost, {
         if (wide) offset(640, 400, 320*(1-spanX), 200*(1-spanY), 640*spanX, 400*spanY);
         else offset(640, 400, 0, -horizon, 640, 400);
       }
-      dirty = false;
+      dirty = sorted = false;
       const north = y > 0;
       camera.position.set(
         x / 64,
@@ -329,6 +349,11 @@ export async function landing(canvas, gpu, lost, {
       );
       camera.rotation.set(0, -yaw, 0);
       renderer.render(scene, camera);
+      if (moving && collected) {
+        if (stairs || table) moving.include(sets.get(active)[table ? 1 : 2], camera);
+        revue?.movingArea(moving, camera);
+        lens.outside(collected, moving);
+      }
       if (!software || capture) lens.warm();
       // Report only models submitted with this frame. A transfer may
       // finish while the device is still busy with the previous view.
