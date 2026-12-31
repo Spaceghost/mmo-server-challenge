@@ -1,6 +1,7 @@
 """Cross-check the replay archive, queue model, live holds and optional visibility census."""
 import csv
 import gzip
+import hashlib
 import json
 from pathlib import Path
 import struct
@@ -12,6 +13,7 @@ scaling = Path(__file__).resolve().parents[1] / "research/scaling"
 sys.path.insert(0, str(scaling))
 import cost  # noqa: E402
 import traffic  # noqa: E402
+import quays  # noqa: E402
 
 
 def check_archive():
@@ -534,6 +536,42 @@ def check_batch():
     print("Verified the 5,750-player scheduling sweep and three gradual holds.")
 
 
+def check_quay_holds():
+    common = json.loads((scaling / "holds-queues.json").read_text())
+    routes = [(5850, 188726638), (6000, 188726638), (6000, 718494030)]
+    more = [(6000, 42), (6000, 321857849), (6250, 188726638), (6250, 718494030)]
+    for pilot in (True, False):
+        name = "holds-pilot.json" if pilot else "holds-quays.json"
+        data = json.loads((scaling / name).read_text())
+        for key in ("referee_sha256", "gather", "sender_threads", "receiver_threads",
+                    "cpus", "tick_end_skip", "bot_seed"):
+            assert data[key] == common[key], key
+        assert data["map_sha256"] == hashlib.sha256(quays.terrain(pilot=pilot)).hexdigest()
+        assert data["server"] == "526e95f25800e924302bbd6c754c1268257cc9cc"
+        assert data["server_sha256"] == "25ac9707e58e50357f3b834148ee96c5f3c912e5e27f6a416e025ac3c102222e"
+        assert data["batch_server"] and not data["batch_bot"]
+        passes = []
+        for (players, seed), trial in zip(routes if pilot else routes + more, data["trials"], strict=True):
+            assert trial["seconds"] == trial["sample_seconds"] == 300 and trial["warmup"] == "ramp"
+            assert trial["workers"] == trial["bot_threads"] == 3 and trial["tx_queues"] == 0
+            assert trial["advance_us"] == 10500 and trial["hotspot_seed"] == seed
+            thread_stats(trial)
+            report = trial["report"]
+            assert report["valid"] and report["mode"] == "hold"
+            step, = report["steps"]
+            assert step["players"] == players
+            verdict = check_step(step)
+            assert report["void"] == (verdict == "void")
+            assert report["score"] == (players if verdict == "pass" else 0)
+            c = step["counters"]
+            assert c["lock_probes"] > 0 and c["lock_fail"] == c["move_ack_fail"] == 0
+            if verdict == "pass":
+                passes.append((players, seed, step["tick_p95"], step["tick_p99"], c["ticks"],
+                               c["vis_near"] + c["vis_far"], c["lock_probes"]))
+        assert passes == ([(5850, 188726638, 25, 40, 35064651, 24797890, 10733)] if pilot else [])
+        print(f"Verified {len(data['trials'])} gradual holds in {name}.")
+
+
 def check_queues():
     name = "holds-queues.json"
     data = json.loads((scaling / name).read_text())
@@ -781,6 +819,7 @@ if __name__ == "__main__":
     check_5750()
     check_batch()
     check_queues()
+    check_quay_holds()
     check_live_ramp()
     check_cpu()
     if len(sys.argv) > 1:

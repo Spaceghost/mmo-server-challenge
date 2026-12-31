@@ -78,3 +78,42 @@ CROWD_TICK_TRACE="$PWD/build/quays.csv" LD_PRELOAD="$PWD/build/stock-nav/quays.s
 ```
 
 To reconstruct the pilot with round platforms at all thirteen stops, run `python3 -B research/scaling/quays.py --pilot build/pilot.txt`. For comparisons, give each run its own directory with that map named `terrain.txt`. Set `CASINO_REFERENCE_MAP` to the same file and use absolute paths to the server and replay library.
+
+## Five minutes on four shared CPUs
+
+The [round-platform pilot](holds-pilot.json) passed one full 5,850-player hold. The [five-walk map in 526e95f](holds-quays.json) failed all seven holds on jitter, including the run with that same population and seed. The threshold is strictly below 50 ms at p95 and below 100 ms at p99. A value of 100 fails.
+
+| Map | Players | Cart seed | Jitter p95 / p99 ms | Input p95 / p99 ms | Visibility checks | Late USE | Result |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| Pilot | 5,850 | 188726638 | 25 / 40 | 71 / 83 | 24,797,890 | 0 | pass |
+| Pilot | 6,000 | 188726638 | 58 / 100 | 78 / 98 | 25,780,045 | 0 | fail |
+| Pilot | 6,000 | 718494030 | 82 / 143 | 83 / 109 | 23,395,515 | 27 | fail |
+| Quays | 5,850 | 188726638 | 45 / 119 | 76 / 93 | 23,636,194 | 1 | fail |
+| Quays | 6,000 | 188726638 | 106 / 372 | 82 / 111 | 23,791,827 | 11 | fail |
+| Quays | 6,000 | 718494030 | 99 / 286 | 85 / 115 | 24,468,724 | 26 | fail |
+| Quays | 6,000 | 42 | 128 / 301 | 88 / 123 | 23,590,613 | 22 | fail |
+| Quays | 6,000 | 321857849 | 356 / 1549 | 89 / 130 | 23,788,008 | 18 | fail |
+| Quays | 6,250 | 188726638 | 52 / 282 | 79 / 99 | 25,886,005 | 24 | fail |
+| Quays | 6,250 | 718494030 | 64 / 223 | 80 / 99 | 26,222,401 | 6 | fail |
+
+The pilot's passing run delivered 35,064,651 player ticks and passed all 10,733 locked-layer probes. On the quays, the seven holds delivered 254,189,316 player ticks with zero missed ticks, zero drops and 171,383,772 successful visibility checks. All 76,959 locked-layer probes passed. Of 1,827,843 USEs, 108 replies arrived late and none went unanswered. The referee briefly flagged overload early in the first 6,250-player run. Its final verdict was a failure on jitter.
+
+The server and unmodified referee shared CPUs 0–3 on an i7-9700K. At 6,000 players on the quays, the server used about 0.62 of a CPU. On average each server thread spent 25–29% of the measured time runnable and waiting for CPU time. The corresponding range for the referee threads was 44–48%. These figures come from the change in each thread's Linux `schedstat` counters over the last 299–300 seconds. The host also handled other workloads. This sample cannot isolate the map's effect on jitter.
+
+Run a fresh server and referee from the directory containing the chosen `terrain.txt`. Launch each process separately. Both maps used the same [server revision](https://github.com/Spaceghost/mmo-server-challenge/commit/526e95f25800e924302bbd6c754c1268257cc9cc) and referee binary. The archives include their SHA-256 checksums. Set `SERVER` and `BOT` to the absolute paths of the two executables.
+
+```sh
+# Server
+BIND_ADDRESS=127.0.0.1 PORT=29502 HOTSPOT_SEED=188726638 \
+FANOUT_WORKERS=3 FANOUT_RECEIVERS=0 FANOUT_SENDERS=0 FANOUT_GATHER=1 \
+FANOUT_TX_QUEUES=0 FANOUT_ADVANCE_US=10500 TICK_END_SKIP=0 \
+  chrt --batch 0 taskset -c 0-3 "$SERVER"
+
+# Referee
+ulimit -Sn 65536
+taskset -c 0-3 "$BOT" --host 127.0.0.1 --port 29502 --seed 188726638 \
+  --bot-seed 713921 --threads 3 --terrain terrain.txt --transport udp \
+  --mode hold --count 5850 --secs 300 --out hold.json
+```
+
+Run `python3 -B checks/traffic.py` in the submission directory to check the recorded thresholds, tick counts and map identities.
