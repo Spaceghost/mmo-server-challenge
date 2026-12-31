@@ -13,56 +13,77 @@ SITES = [(30 + SPACING * i, 30 + SPACING * j)
          for i in range(5) for j in range(5) if (i + j) % 2 == 0]
 
 
-def controls(lane):
-    """Control points for the first half of a railing, from mouth to crossing."""
-    mouth, spread = 13, 10.5
-    height = HALF + spread * lane
-    width = HALF - mouth
-    bend = math.copysign(1 - (1 - abs(lane)) ** 1.57, lane)
-    extent = width + (width - 4.2) * bend
-    middle = mouth + extent
+def controls(lane, mouth, earlier):
+    """Control points from the mouth of a walk to the central crossing."""
+    # The first route used a flat entrance. On the new route the central
+    # railings start farther from the cashier and fan out near the bend.
     inside = lane < -.3
-    x1 = mouth + extent * .85 * ((1 + lane) / 2) ** (.42 if inside else .8)
-    y1 = -spread * lane + height * (.08 if inside else .24) * (1 - max(0., lane)) ** 2
-    y2 = HALF - height * (.46 + .53 * min(1., max(0., lane) * 1.45))
-    x2 = middle - min(extent * .58, (HALF - y2) * (.42 * (1 - abs(lane)) ** 2 + .045))
-    return [(mouth, -spread * lane), (x1, y1), (x2, max(y1, y2)), (middle, HALF)]
+    if earlier:
+        spread = lane
+        start = mouth
+        inset, power, length, turn, scale = 4.2, 1.57, .85, .46, 1
+        tangent, lift = (.42, .08) if inside else (.8, .24)
+    else:
+        spread = math.copysign(abs(lane) ** 1.08, lane)
+        start = mouth + 1.5 * (1 - abs(spread))
+        inset, power, length, turn, scale = 2.15, 2.16, 1.11, .61, 1.25
+        tangent, lift = (.36, .106) if inside else (.8, .13)
+
+    y = -10.5 * spread
+    height = HALF - y
+    bend = math.copysign(1 - (1 - abs(lane)) ** power, lane)
+    middle = HALF + (HALF - mouth - inset) * bend
+    extent = middle - start
+    x1 = start + extent * length * ((1 + lane) / 2) ** tangent
+    y1 = y + height * lift * (1 - max(0., lane)) ** 2
+    y2 = HALF - height * (turn + (.99 - turn) * min(1., max(0., lane) * 1.45))
+    arm = min(extent * .58, (HALF - y2) * (.42 * (1 - abs(lane)) ** 2 + .045))
+    return [(start, y), (x1, y1), (middle - scale * arm, max(y1, y2)), (middle, HALF)]
 
 
-def railing():
+def railing(earlier):
     """Six cubic curves form five separate walks between adjacent stops."""
     cells = set()
     crossings = []
+    mouth = 13 if earlier else 11
     for wall in range(6):
         lane = (2 * wall - 5) / 5
         for sign in (-1, 1):
-            points = controls(sign * lane)
+            points = controls(sign * lane, mouth, earlier)
             if sign == 1:
                 crossings.append(points[-1][0])
             for i in range(161):
                 t = i / 160
                 s = 1 - t
-                x, y = [math.floor(HALF + sign * (
+                x, y = [HALF + sign * (
                     a * s**3 + 3 * b * s**2 * t + 3 * c * s * t**2 + d * t**3 - HALF
-                )) for a, b, c, d in zip(*points)]
-                if 12 <= x <= SPACING - 13:
-                    cells.add((x, y))
+                ) for a, b, c, d in zip(*points)]
+                if not earlier:
+                    # The middle of each half bows away from the direct
+                    # diagonal. Both offsets fade to zero at the crossing.
+                    phase = math.pi * ((x - mouth) / (SPACING - 2 * mouth))
+                    y += 3.2 * math.sin(2 * phase) * math.sin(phase)**2
+                    x += 2.1 * sign * math.sin(math.pi * t)**2
+                col = math.floor(x)
+                if mouth - 1 <= col <= SPACING - mouth:
+                    cells.add((col, math.floor(y)))
 
-    # Offset the openings on the middle three paths so that a bend never
-    # gives a straight shortcut through the rail on the opposite bank.
+    # Stagger the openings in the middle three walks. A guest taking
+    # either turn must walk through it instead of cutting a corner.
     for k in range(1, 4):
         a, b = crossings[k:k + 2]
         if b - a < 6:
             continue
         for sign in (-1, 1):
-            gap = 42 - sign if k == 2 else math.floor((a + b - 1) / 2 - sign * .5 + .5)
+            offset = sign * (.5 if earlier else 1)
+            gap = 42 - sign if k == 2 else math.floor((a + b - 1) / 2 - offset + .5)
             for x in range(int(a), int(b) + 1):
                 if x != gap:
                     cells.add((x, 42 + sign))
     return cells
 
 
-def terrain(*, pilot=False):
+def terrain(*, pilot=False, earlier=False):
     # Everyone starts on foot. A boarding pass unlocks the gallery over
     # the whole map, including cells where railings block the public floor.
     rows = [bytearray(b"5" * WIDTH) for _ in range(WIDTH)]
@@ -76,7 +97,7 @@ def terrain(*, pilot=False):
                     continue
                 if (dx + .5)**2 + (dy + .5)**2 <= 9:
                     rows[y + dy][x + dx] = ord("7")
-    rails = railing()
+    rails = railing(earlier or pilot)
     for (x, y), (bx, by) in combinations(SITES, 2):
         if bx - x != SPACING or abs(by - y) != SPACING:
             continue
@@ -89,12 +110,14 @@ def terrain(*, pilot=False):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--write", action="store_true", help="replace both maps instead of checking")
-    parser.add_argument("--pilot", type=Path, help="write the original thirteen round stops to a test file")
+    variants = parser.add_mutually_exclusive_group()
+    variants.add_argument("--write", action="store_true", help="regenerate both current maps")
+    variants.add_argument("--earlier", type=Path, help="write the map used in 526e95f")
+    variants.add_argument("--pilot", type=Path, help="write the original thirteen round stops to a test file")
     args = parser.parse_args()
-    if args.pilot:
-        with args.pilot.open("xb") as out:
-            out.write(terrain(pilot=True))
+    if args.pilot or args.earlier:
+        with (args.pilot or args.earlier).open("xb") as out:
+            out.write(terrain(pilot=bool(args.pilot), earlier=True))
         return
     root = Path(__file__).resolve().parents[2]
     land = root / "terrain.txt"

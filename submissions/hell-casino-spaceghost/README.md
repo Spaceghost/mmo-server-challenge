@@ -170,6 +170,8 @@ On [thirteen stops](research/scaling/quays.md#five-minutes-on-four-shared-cpus),
 
 In [twelve shorter UDP runs](research/scaling/quays.md#two-minutes-at-6000-players), **6,000 clients passed twice** after instant admission. Both 120-second passes used shorter Linux time slices. Jitter was 31 / 55 and 33 / 45 ms. Nine trials failed and one was void. The default scheduler settings are unchanged.
 
+Across [five seeds at 30,000 players](research/scaling/quays.md#how-the-bends-affect-arrivals), the revised quays cut the mean of the five peak IPv4 rates to **31.17 Gbit/s**. The first thirteen-stop layout needed 36.06 and the earlier sixteen-stop floor needed 46.58. All 11,997 chasers reached each stop. Each replay delivered 180 million tick endings in memory.
+
 [Traffic chart](research/scaling/load.svg) · [Interactive chart and archived data](research/scaling/README.md#compare-traffic-and-backlog) · [Live referee checks](research/scaling/README.md#live-checks-on-the-shared-host) · [30,000 and 32,000-player trials](research/scaling/README.md#bandwidth-at-30000-and-32000)
 
 Poker settlement runs on the simulation thread once per table decision. Occupied tables receive a one-second deadline check. A command has an 11-byte application payload and changed tables send a private 56-byte state payload per seat. Both poker variants share that rules engine. Blackjack takes a six-byte decision and returns a private 64-byte snapshot on the same reliable path. Only revealed cards leave the server. Blackjack adds no periodic table updates. The WebRTC gateway has no wallet, cards or route to that engine. [Poker evaluation](poker.nelua) · [Table rules](tables.nelua) · [Room and transport implementation](server.nelua)

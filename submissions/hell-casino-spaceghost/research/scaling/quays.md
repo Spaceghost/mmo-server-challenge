@@ -26,7 +26,7 @@ The [map](../../terrain.txt) has 400 × 400 cells. The header permits layers 0 a
 | 5 | Yes | No | Yes |
 | 7 | Yes | Yes | Yes |
 
-There are 288 platform cells and 14,032 railing cells. The exchange centres follow a 2,125-unit checkerboard starting at (750, 750). Each of the five inner platforms covers cells whose centres lie within 75 units of the exchange. The eight outer platforms are 100-unit squares. This keeps every stop within one salon, with space for both feet of the cart. The [carrier](../../web/lantern/carrier.js) checks the same cell centres and uses the native deck's floor heights, ceilings and lines of sight to place the illuminated chip cart. At the very edge a wall can hide the entire raised platform. In that case the sign and lamps stand in the adjoining visible aisle in the same salon. The cart's protocol position and the platform cells stay fixed. A table pavilion uses its own local coordinates.
+There are 288 platform cells and 14,602 railing cells. The exchange centres follow a 2,125-unit checkerboard starting at (750, 750). Each of the five inner platforms covers cells whose centres lie within 75 units of the exchange. The eight outer platforms are 100-unit squares. This keeps every stop within one salon, with space for both feet of the cart. The [carrier](../../web/lantern/carrier.js) checks the same cell centres and uses the native deck's floor heights, ceilings and lines of sight to place the illuminated chip cart. At the very edge a wall can hide the entire raised platform. In that case the sign and lamps stand in the adjoining visible aisle in the same salon. The cart's protocol position and the platform cells stay fixed. A table pavilion uses its own local coordinates.
 
 Parties of up to twelve board at salon centres between 1,500 and 4,800 units from the cart. The [server](../../terrain.h) runs a breadth-first search once per stop. Each legal desk must have all four cells under its 24 × 24 spawn square within 202 steps of the cashier on public ground. No corner can be on a railing. Each eligible desk gets one party before another round starts.
 
@@ -77,7 +77,25 @@ CROWD_TICK_TRACE="$PWD/build/quays.csv" LD_PRELOAD="$PWD/build/stock-nav/quays.s
   ./build/hellcasino > build/quays.json 2> build/quays.log
 ```
 
-To reconstruct the pilot with round platforms at all thirteen stops, run `python3 -B research/scaling/quays.py --pilot build/pilot.txt`. For comparisons, give each run its own directory with that map named `terrain.txt`. Set `CASINO_REFERENCE_MAP` to the same file and use absolute paths to the server and replay library.
+Use `python3 -B research/scaling/quays.py --earlier build/first.txt` to reconstruct the 14,032-rail layout in `526e95f`. To reconstruct the pilot with round platforms at all thirteen stops, run `python3 -B research/scaling/quays.py --pilot build/pilot.txt`. For comparisons, give each run its own directory with that map named `terrain.txt`. Set `CASINO_REFERENCE_MAP` to the same file and use absolute paths to the server and replay library.
+
+## How the bends affect arrivals
+
+On the first quays the railings started in a straight line. In this revision the middle railings start farther back from the cashier. Each half curves away from the straight diagonal and returns to meet the other half. Guests can take five walks with different lengths. Moving the openings farther apart also spreads traffic through the three central crossings. The exchanges and their platform cells stayed in place.
+
+The table compares the busiest rolling second in each 30,000-player replay. Rates include the UDP and IPv4 headers. The last column averages all 6,000 measured ticks on the revised quays. Over these five seeds the mean of the peak rates fell **13.5%** relative to the first thirteen-stop map and **33.1%** relative to the sixteen-stop floor.
+
+| Cart seed | Sixteen stops, peak Gbit/s | First quays, peak Gbit/s | Revised quays, peak Gbit/s | Revised quays, mean Gbit/s |
+| ---: | ---: | ---: | ---: | ---: |
+| 718494030 | 44.568 | 35.746 | 31.974 | 23.909 |
+| 188726638 | 45.768 | 36.361 | 31.152 | 23.271 |
+| 321857849 | 49.361 | 36.792 | 31.785 | 23.468 |
+| 42 | 45.184 | 35.419 | 30.612 | 22.899 |
+| 371462461 | 48.034 | 35.963 | 30.347 | 23.409 |
+
+In each run, the decoder received 180,000,000 tick endings without gaps. All 11,997 chasers reached the 300-unit circle by each of five checks, one second before the cart moved on. On the revised map the first sample showing 99% inside was 38.5–39.5 seconds after each jump, measured twice per second. The 20 Hz replay includes simulated admission in groups of 1,000, varied names and the unmodified navigation code. It does not model packet loss or measure network latency.
+
+The sixteen-stop runs and the first quays used server revision `526e95f`. The revised quays used `225bb0f`. Each ran with four workers, inline receive and send, gathering enabled, all snapshots enabled and the same per-guest random seeds. Use the replay commands above to compare them on one binary.
 
 ## Five minutes on four shared CPUs
 

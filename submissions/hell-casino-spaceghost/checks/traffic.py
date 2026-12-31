@@ -548,7 +548,7 @@ def check_quay_holds():
         for key in ("referee_sha256", "gather", "sender_threads", "receiver_threads",
                     "cpus", "tick_end_skip", "bot_seed"):
             assert data[key] == common[key], key
-        assert data["map_sha256"] == hashlib.sha256(quays.terrain(pilot=pilot)).hexdigest()
+        assert data["map_sha256"] == hashlib.sha256(quays.terrain(pilot=pilot, earlier=True)).hexdigest()
         assert data["server"] == "526e95f25800e924302bbd6c754c1268257cc9cc"
         assert data["server_sha256"] == "25ac9707e58e50357f3b834148ee96c5f3c912e5e27f6a416e025ac3c102222e"
         assert data["batch_server"] and not data["batch_bot"]
