@@ -342,6 +342,18 @@ Doom supplies a separate 640 × 400 mask of sky columns. Later floors, rail tops
 
 Walk from the open planks through the parquet to the tiled vestibule. The oak grain turns with each block, the nails move with the boards and the marble veins run under the enamel inlay. Look up for leaded skylights and gilt rosettes. Glassworks makes [six floor finishes](lantern/glassworks/marquetry.blood) and [four kinds of millwork](lantern/glassworks/millwork.blood) with Blood’s periodic noise. It uses Gabor noise for wood fibres and brushed metal and fits an ellipse to each colour sample across both seams. The ten lossless sheets hold **10,485,760 Gaussian samples** in 8,619,748 bytes. The browser requests a sheet when its material first appears.
 
+At a render width of 2,048 or higher, both engines can [stream a finer set](../web/lantern/closeups.js) over the first. Blood integrates a 4 × 4 grid inside each new sample, estimates its orientation from both sides of each repeating edge and stores the ellipse with its colour. This adds **41,943,040 Gaussian samples** in ten lossless 2,048 × 2,048 sheets (24,029,614 bytes together). Only one sheet downloads at a time. The full set occupies 160 MiB on the device. Software rendering, data saving and smaller targets use the first set. Each regular surface also stays in place if the device runs out of texture memory or the new file fails to load.
+
+At close range the shader projects the pixel onto the finer grid and integrates sixteen neighbouring ellipses. As the footprint crosses one to two fine texels it blends back into the original grid. Distant surfaces use the same anisotropic mipmaps. The [camera check](../checks/closeups.mjs) moves a plank wall exactly 23 pixels, withholds a file, then fails a download and checks that the earlier finish still works.
+
+[The reference test](../checks/finish-quality.mjs) compares RGB output to sixteen direct evaluations of [the Blood material](lantern/glassworks/reference.blood) per pixel. It covers periodic seams, panel interiors, oblique views and the transition. On the Quadro P4000 the sum of squared RGB errors across 1,638,400 near pixels fell from 387,263,769 to 96,982,498 (75.0%). All ten finishes improved. The two distant views matched exactly. Run these checks after rebuilding Glassworks, with the bridge serving the game and Chromium configured for hardware rendering.
+
+```sh
+node checks/finish-quality.mjs http://127.0.0.1:8090/
+node checks/closeups.mjs http://127.0.0.1:8090/ 2048
+node checks/closeups.mjs http://127.0.0.1:8090/ 4096
+```
+
 Doom identifies the floor on **28,721 of the 28,785 walkable bays** and the ceiling over **19,879 of the 19,987 roofed bays**. The other surfaces keep their sculpted seals and gilt trim. Clipped wall columns supply the plain wood and metal panels. The [per-frame palette](engine/facets.h) fits these surfaces and the sky in the same one-byte mask. A four-byte descriptor gives the material, axis and signed plane position. Paintings, lettering, switches and masked walls keep their native artwork.
 
 [The surface pass](../web/lantern/marquetry.js) intersects camera rays with the corresponding plane and projects the pixel footprint there. A sample on a stair tread never borrows the slope of a neighbouring step. The renderer shares a WebGL2 context and clipping mask with the river. Either engine can keep a missing finish in native paint.

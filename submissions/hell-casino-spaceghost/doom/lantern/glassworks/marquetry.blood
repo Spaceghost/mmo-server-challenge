@@ -157,10 +157,31 @@ priv fn surface_splats(side: u64) -> Vec<u8> {
             let y = (((v+side-2)%side).to_f32()+0.5)*step
             for u in 0..stride {
                 let x = (((u+side-2)%side).to_f32()+0.5)*step
-                let c = motif(layer,x,y)
-                field.push(byte(c.r))
-                field.push(byte(c.g))
-                field.push(byte(c.b))
+                if side == 2048 {
+                    // Cover a fine splat's full cell, including narrow
+                    // bevels and seams that miss its centre.
+                    let red: f32 = 0.0
+                    let green: f32 = 0.0
+                    let blue: f32 = 0.0
+                    for b in 0..4 {
+                        let v0 = y+((b.to_f32()+0.5)/4.0-0.5)*step
+                        for a in 0..4 {
+                            let u0 = x+((a.to_f32()+0.5)/4.0-0.5)*step
+                            let dye = motif(layer,u0,v0)
+                            red += byte(dye.r).to_f32()
+                            green += byte(dye.g).to_f32()
+                            blue += byte(dye.b).to_f32()
+                        }
+                    }
+                    field.push(byte(red/16.0))
+                    field.push(byte(green/16.0))
+                    field.push(byte(blue/16.0))
+                } else {
+                    let c = motif(layer,x,y)
+                    field.push(byte(c.r))
+                    field.push(byte(c.g))
+                    field.push(byte(c.b))
+                }
                 field.push(255)
             }
         }

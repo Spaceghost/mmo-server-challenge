@@ -305,10 +305,9 @@ def field():
     plan.write("footlights")
 
 
-def fabrics():
+def fabrics(side=1024):
     with tempfile.TemporaryDirectory() as work:
         src, dst = Path(work)/"plane", Path(work)/"twill"
-        side = 1024
         src.write_bytes(struct.pack("<4sI",b"HCF\1",side))
         subprocess.run([optics.BAKER,src,dst], check=True)
         result = dst.read_bytes()
@@ -316,7 +315,8 @@ def fabrics():
         assert len(result) == layer*len(FINISHES)
         total = 0
         for i,k in enumerate(FINISHES):
-            target = optics.OUT/(k+".webp")
+            suffix = "-2x" if side == 2048 else ""
+            target = optics.OUT/(k+suffix+".webp")
             lossless(target,side,side,result[i*layer:(i+1)*layer])
             total += target.stat().st_size
         print(f"{side*side*len(FINISHES):,} surface splats, {total:,} bytes", flush=True)
@@ -325,4 +325,5 @@ def fabrics():
 if __name__=="__main__":
     optics.OUT.mkdir(exist_ok=True,parents=True)
     fabrics()
+    fabrics(2048)
     field()

@@ -5,6 +5,7 @@
 import { wallCharts } from "./charts.js";
 import { pavilionShader } from "./pavilions.js";
 import { floorLights, gloss } from "./varnish.js";
+import { closeups } from "./closeups.js";
 import { silver, reflected } from "./silver.js";
 import { gallery } from "./gallery.js";
 import { weight } from "./ellipse.js";
@@ -83,6 +84,45 @@ void main() {
 const finishes = ["HCPLANK","HCPARQ","HCTILE","HCRUNNER","HCDAMASK","HCIRON",
   "MAHOGANY","ROSEWOOD","HCCOFF","HCGLASS"];
 const transom = finishes.length;
+export const grain = `vec3 splats(vec2 world, vec2 dx, vec2 dy, int layer, ivec2 size, bool fine) {
+  bool panel = layer == transom;
+  vec2 p = (panel ? clamp(world,0.,1.) : fract(world))*vec2(size)-.5;
+  vec2 spread = (dx*dx+dy*dy)/12.+vec2(.22);
+  float shear = (dx.x*dx.y+dy.x*dy.y)/12.;
+  vec4 sum = vec4(0.);
+  ivec2 base = ivec2(floor(p));
+  for (int j=-1; j<=2; ++j) for (int i=-1; i<=2; ++i) {
+    ivec2 at = base+ivec2(i,j);
+    ivec3 code = ivec3(at & (size-1),layer);
+    vec4 texel = panel ? texelFetch(glass,clamp(at,ivec2(0),size-1),0) :
+        fine ? texelFetch(closeup,code,0) : texelFetch(finishes,code,0);
+    sum += weighted(texel,p-vec2(at),spread,shear);
+  }
+  return sum.rgb/sum.a;
+}
+
+vec3 grain(vec2 world, vec2 dx, vec2 dy, int layer) {
+  bool panel = layer == transom;
+  ivec2 size = panel ? textureSize(glass,0) : textureSize(finishes,0).xy;
+  vec3 mip = panel ? textureGrad(glass,world,dx,dy).rgb :
+      textureGrad(finishes,vec3(world,layer),dx,dy).rgb;
+  dx *= vec2(size);
+  dy *= vec2(size);
+  float footprint = max(length(dx),length(dy));
+  if (footprint >= 1.65) return mip;
+  // Both passes integrate the same projected pixel in material space.
+  // Crossfade at a footprint of 1–2 fine samples to avoid a visible seam.
+  bool fine = (detailed & (1 << layer)) != 0 && footprint < 1.;
+  vec3 dye = vec3(0.);
+  if (fine) {
+    dye = splats(world,2.*dx,2.*dy,layer,2*size,true);
+    if (footprint <= .5) return dye;
+  }
+  vec3 plain = splats(world,dx,dy,layer,size,false);
+  plain = mix(plain,mip,smoothstep(.85,1.65,footprint));
+  return fine ? mix(dye,plain,smoothstep(.5,1.,footprint)) : plain;
+}`;
+
 export const landingFinishes = ["HCPLANK","HCRUNNER","HCDAMASK","HCIRON","ROSEWOOD","HCCOFF"]
   .reduce((set, name) => set | (1 << finishes.indexOf(name)), 0);
 const material = `#version 300 es
@@ -100,6 +140,8 @@ uniform highp isampler2D faces;
 uniform highp isampler2D charts;
 uniform sampler2D illumination;
 uniform sampler2DArray finishes;
+uniform sampler2DArray closeup;
+uniform int detailed;
 uniform sampler2D glass;
 const int transom = ${transom};
 in vec2 uv;
@@ -107,29 +149,7 @@ out vec4 color;
 ${grid}
 ${weight}
 
-vec3 grain(vec2 world, vec2 dx, vec2 dy, int layer) {
-  bool panel = layer == transom;
-  ivec2 size = panel ? textureSize(glass,0) : textureSize(finishes,0).xy;
-  vec3 mip = panel ? textureGrad(glass,world,dx,dy).rgb :
-      textureGrad(finishes,vec3(world,layer),dx,dy).rgb;
-  dx *= vec2(size);
-  dy *= vec2(size);
-  float footprint = max(length(dx),length(dy));
-  if (footprint >= 1.65) return mip;
-  vec2 p = (panel ? clamp(world,0.,1.) : fract(world))*vec2(size)-.5;
-  vec2 spread = (dx*dx+dy*dy)/12.+vec2(.22);
-  float shear = (dx.x*dx.y+dy.x*dy.y)/12.;
-  vec4 sum = vec4(0.);
-  ivec2 base = ivec2(floor(p));
-  for (int j=-1; j<=2; ++j) for (int i=-1; i<=2; ++i) {
-    ivec2 at = base+ivec2(i,j);
-    vec2 d = p-vec2(at);
-    vec4 texel = panel ? texelFetch(glass,clamp(at,ivec2(0),size-1),0) :
-        texelFetch(finishes,ivec3(at & (size-1),layer),0);
-    sum += weighted(texel,d,spread,shear);
-  }
-  return mix(sum.rgb/sum.a,mip,smoothstep(.85,1.65,footprint));
-}
+${grain}
 
 vec2 flatCoords(vec3 p, int axis) {
   return axis == 0 ? p.yz : (axis == 1 ? p.xz : p.xy);
@@ -324,8 +344,10 @@ export async function surfaceGlass(gl, link, bitmap, software) {
   const sheen = floorLights(gl,link,bitmap,software);
   const local = new Map();
   const cloth = fabrics(gl,bitmap);
+  const fine = closeups(gl,bitmap,finishes,software);
   function revisit() {
     cloth.revisit();
+    fine.revisit();
     sheen.revisit();
     for (const [hall,entry] of local) if (entry === false) local.delete(hall);
   }
@@ -364,6 +386,8 @@ export async function surfaceGlass(gl, link, bitmap, software) {
   const forward = gl.getUniformLocation(floor,"forward");
   const resolution = gl.getUniformLocation(floor,"resolution");
   const loaded = gl.getUniformLocation(floor,"loaded");
+  const closeup = gl.getUniformLocation(floor,"closeup");
+  const detailed = gl.getUniformLocation(floor,"detailed");
   const landing = gl.getUniformLocation(floor,"landing");
   const quay = gl.getUniformLocation(floor,"quay");
   const room = gl.getUniformLocation(floor,"room");
@@ -467,10 +491,17 @@ export async function surfaceGlass(gl, link, bitmap, software) {
     gl.uniform1i(room,hall?.id || 0);
     gl.uniform1f(pitch,horizon/320);
     gl.uniform1i(loaded,layers);
+    const mask = fine.prepare(layers,w);
+    gl.uniform1i(detailed,mask);
+    gl.uniform1i(closeup,mask ? 14 : 3);
     gl.uniform3f(eye,x,y,h);
     gl.uniform2f(forward,Math.sin(yaw),Math.cos(yaw));
     gl.uniform2f(resolution,w,v);
     gl.drawArrays(gl.TRIANGLES,0,3);
   }
-  return { prepare, changed, draw, revisit, ready: sheen.ready, mirrorChanged: mirror.changed };
+  return {
+    prepare, changed, draw, revisit,
+    ready: capture => sheen.ready() && (!capture || fine.ready()),
+    mirrorChanged: image => fine.changed() || mirror.changed(image),
+  };
 }

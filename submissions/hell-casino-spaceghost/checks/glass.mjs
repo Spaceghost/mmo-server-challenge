@@ -53,7 +53,7 @@ for (const [name, w, h] of [
   ["gratuity", 1472, 2176], ["mint", 2560, 1280], ["second-line", 512, 256], ["waterline", 4096, 724],
   ...["transom","castle","semaphore","orangery"].map(name => [name,2172,724]), ["wake", 2304, 4*768],
   ...["HCPLANK","HCPARQ","HCTILE","HCRUNNER","HCDAMASK","HCIRON",
-    "MAHOGANY","ROSEWOOD","HCCOFF","HCGLASS"].map(name => [name,1024,1024]),
+    "MAHOGANY","ROSEWOOD","HCCOFF","HCGLASS"].flatMap(name => [[name,1024,1024],[name+"-2x",2048,2048]]),
 ]) lossless(name, w, h);
 lossless("relief", 320, 320, {alpha:false});
 lossless("spin", 1280, 640, {alpha:false});

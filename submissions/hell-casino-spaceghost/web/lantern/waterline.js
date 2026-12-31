@@ -257,8 +257,8 @@ function link(gl, source, corners = vertex) {
   return program;
 }
 
-async function bitmap(name) {
-  const response = await fetch(new URL("./"+name+".webp", import.meta.url));
+async function bitmap(name, signal) {
+  const response = await fetch(new URL("./"+name+".webp", import.meta.url), { signal });
   if (!response.ok) throw Error("No "+name+" splats");
   // Most alpha channels are data. The wake is premultiplied in linear light.
   return createImageBitmap(await response.blob(),
@@ -555,7 +555,7 @@ export function waterline({capture = false} = {}) {
       if (canvas.style.opacity !== String(fade)) canvas.style.opacity = String(fade);
       canvas.hidden = false;
       ready = (!sky || !requested || !!river) && visible === finishes &&
-        (!boards || floor.ready()) && (!vessel || wake !== null);
+        (!boards || floor.ready(capture)) && (!vessel || wake !== null);
       return !!river;
     } catch (e) {
       fallback(e);
