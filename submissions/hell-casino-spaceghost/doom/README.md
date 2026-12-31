@@ -145,6 +145,31 @@ A trip through a door can briefly show two cameras. Each starts with a 640 × 40
 
 In the [three-player duel](../checks/arena.mjs) on a Quadro P4000, total GPU memory sampled every three seconds reached 7,797 MiB before all three WebGPU clients lost their contexts. With the smaller hidden views, two runs completed both duels and all payouts, with sampled highs of 6,979 and 7,038 MiB. WebGL2 completed at 6,765 MiB. These are whole-device readings on a shared desktop. The [stair test](../checks/lantern.mjs) checks the actual 640 × 400 and 4,096 × 2,560 canvas dimensions on either side of the doorway. Set `SPLAT_4K=1` on both checks.
 
+### Keeping the deck in step with a turn
+
+When you turn in place, the worker renders an extra strip around the promenade. At 4K the frame grows from 4,096 × 2,560 to 4,864 × 2,816. The centre keeps the same pixel density. Each bitmap arrives with the exact pose used to draw it. Between draws, [a perspective transform](../web/lantern/heading.js) sends the same rays to the positions they would occupy at the new yaw. The extra border covers up to 0.08 radians in either direction. After 180 ms without turning the border disappears and the still view can refine again.
+
+Turning around a fixed eye works at any depth. A step changes which objects occlude each other, so a change in position, eye height, horizon or doorway clipping disables the correction. The worker also needs a transferable bitmap and enough texture space. Doom and JFBuild still draw the foreground every frame.
+
+I ran [the screenshot comparison](../checks/bearing.mjs) on a Quadro P4000 in Chromium. For four headings at 4K, I paused a worker request, captured the scene before and after correction, then compared both images with a fresh render of the requested angle. The sum of absolute colour differences fell by 97.9% on WebGPU and 96.0% on WebGL2. In the outer 5% on each side it fell by 97.9% and 95.1% respectively.
+
+The [chip cart check](../checks/exchange.mjs) can also turn continuously for 6.5 seconds. Both visits below ran at 4K with 1,000 other clients. The two error columns use the same foreground frames with a border and give the mean absolute difference from the requested heading in radians. The rates count native frames and new splat draws separately.
+
+| Engine and backend | Frames with border | Original error | Corrected error | Native fps | Splat draws/s | Tick gaps over visit |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Doom and WebGPU | 361 of 366 | 0.038907 | 0.001929 | 56.1 | 20.1 | 0 of 1,853 |
+| JFBuild and WebGL2 | 374 of 378 | 0.020401 | 0.000230 | 57.9 | 52.7 | 0 of 1,989 |
+
+Run the screenshot comparison with the bridge active. For each live turn, start a fresh server and the crowd described under [Finding the chip cart](#finding-the-chip-cart). Set the bot hold to 230 seconds to allow for a late arrival.
+
+```sh
+export CASINO_VULKAN=1
+node checks/bearing.mjs http://127.0.0.1:8090/ webgpu 4096
+node checks/bearing.mjs http://127.0.0.1:8090/ webgl2 4096
+CONTINUOUS_TURN=1 WIDTH=4096 node checks/exchange.mjs http://127.0.0.1:8090/ webgpu doom
+CONTINUOUS_TURN=1 WIDTH=4096 node checks/exchange.mjs http://127.0.0.1:8090/ webgl2 build
+```
+
 <details>
 <summary>Measuring how far the splats trail a turn</summary>
 

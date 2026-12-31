@@ -4,6 +4,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
 import { inView, neighborhood, promenade } from "../web/lantern/stream.js";
 import { size, tiles, bay, aisles, barriers, left as westEdge, right as eastEdge, bottom as southEdge } from "../web/lantern/tiles.js";
+import { heading, spanX, spanY } from "../web/lantern/heading.js";
 import { riverWalls, shoreline, sight } from "../web/lantern/sight.js";
 import { parlors } from "../web/lantern/fittings.js";
 import { WadParser } from "../web/vendor/wad-parser.js";
@@ -788,6 +789,25 @@ for (const {glass, metal, shaped, reflected} of screens) {
   assert(metal > 0 && metal < glass && shaped > glass/2 && reflected > glass/2);
 }
 assert.equal(floors.size, 0, "Deck cells without a floor splat at the BSP height");
+// The projection of a fixed ray must survive a turn, including a
+// change of sign at ±π. The visible corners must stay on the canvas.
+for (const width of [377, 640, 4096]) {
+  for (let i = -160; i <= 160; ++i) {
+    const yaw = i / 2000, f = width / 2;
+    const m = heading(width, Math.PI, yaw - Math.PI);
+    for (const h of [-1, 0, 1]) for (const v of [-1, 0, 1]) {
+      const x = Math.tan(Math.atan(h) + yaw) / spanX;
+      const y = v / (Math.cos(yaw) - h*Math.sin(yaw)) / spanY;
+      const z = m[3] * x * f + m[15];
+      assert(Math.abs(x) <= 1 && Math.abs(y) <= 1);
+      assert(Math.abs(h - (m[0]*x + m[12]/f)/z) < 1e-12);
+      assert(Math.abs(v - m[5]*y/z) < 1e-12);
+    }
+  }
+}
+assert.deepEqual(heading(640, 0, 2), heading(640, 0, .08));
+assert(heading(0, 0, .07).every(Number.isFinite));
+
 const boarding = sight(0, -165, 0);
 const lookingAcross = sight(0, -165, Math.PI / 2);
 const forwardStair = tiles.findIndex(([x,y]) => x === 0 && y === Math.round(3743/size));

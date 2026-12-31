@@ -1,4 +1,5 @@
 import { receiveStand } from "./stand-frame.js";
+import { heading } from "./heading.js";
 
 // Compile shaders and sort splats off the socket and input thread when available.
 function initialPose(place) {
@@ -30,7 +31,7 @@ function stats(canvas, { splats, degree, cartSplats, fittings, stands }) {
 // turn two ticks to settle before exposing the native view behind it.
 function display(canvas, place) {
   const deck = place === "promenade";
-  let wanted, shown, ready, behind, visible;
+  let wanted, shown, ready, behind, visible, wide;
   function update() {
     let current = ready;
     if (deck && wanted && shown &&
@@ -40,6 +41,12 @@ function display(canvas, place) {
       behind ??= now;
       if (now - behind >= 100) current = false;
     } else behind = undefined;
+    if (wide && shown && wanted) {
+      const fixed = shown[0] === wanted[0] && shown[1] === wanted[1] &&
+        shown[2] === wanted[2] && wanted[8] === undefined && !wanted[7];
+      const m = heading(wanted[4], shown[3], fixed ? wanted[3] : shown[3]);
+      canvas.style.transform = "matrix3d(" + m + ")";
+    }
     if (visible !== current) {
       visible = current;
       canvas.dataset.ready = String(current);
@@ -51,7 +58,11 @@ function display(canvas, place) {
       wanted = pose;
       update();
     },
-    receive(state, rendered) {
+    receive(state, rendered, margin) {
+      if (rendered) {
+        if (wide && !margin) canvas.style.transform = "";
+        wide = margin;
+      }
       if (state) {
         stats(canvas, state);
         ready = state.ready;
@@ -63,12 +74,17 @@ function display(canvas, place) {
 }
 
 async function offscreen(canvas, gpu, lost, place, signal) {
-  const output = canvas.transferControlToOffscreen();
+  // Deliver image and pose together. Independently presenting an
+  // OffscreenCanvas lets the pose get ahead of the actual pixels.
+  const screenImage = place === "promenade" && typeof OffscreenCanvas !== "undefined" &&
+    OffscreenCanvas.prototype.transferToImageBitmap && typeof ImageBitmapRenderingContext !== "undefined" && canvas.getContext("bitmaprenderer");
+  const output = screenImage ? new OffscreenCanvas(640, 400) : canvas.transferControlToOffscreen();
   const worker = new Worker(new URL("./worker.js", import.meta.url), { type: "module" });
   const screen = display(canvas, place);
   let resolveSelection, rejectSelection, pendingPose, latest, initial;
   function dispose() {
     worker.terminate();
+    if (screenImage) screenImage.transferFromImageBitmap(null);
     canvas.remove();
   }
   function draw(...pose) {
@@ -88,7 +104,7 @@ async function offscreen(canvas, gpu, lost, place, signal) {
       rejectSelection = reject;
       initial = initialPose(key);
       const message = { place: key, pose: initial };
-      if (first) Object.assign(message, { canvas: output, gpu });
+      if (first) Object.assign(message, { canvas: output, gpu, stabilize: !!screenImage });
       worker.postMessage(message, first ? [output] : []);
     });
   }
@@ -98,13 +114,19 @@ async function offscreen(canvas, gpu, lost, place, signal) {
   }
   worker.onerror = (e) => fatal(Error(e.message || "Renderer worker failed"));
   worker.onmessage = ({ data }) => {
+    if (data.image) {
+      if (canvas.width !== data.image.width) canvas.width = data.image.width;
+      if (canvas.height !== data.image.height) canvas.height = data.image.height;
+      screenImage.transferFromImageBitmap(data.image);
+      if (data.parked) return;
+    }
     if (data.frame) receiveStand(canvas, data.frame);
     else if (data.backend) {
-      screen.receive(data.stats, initial);
+      screen.receive(data.stats, initial, data.wide);
       resolveSelection(data.backend);
       resolveSelection = rejectSelection = null;
     } else if ("rendered" in data) {
-      if (data.stats || data.rendered) screen.receive(data.stats, data.rendered && pendingPose);
+      if (data.stats || data.rendered) screen.receive(data.stats, data.rendered && pendingPose, data.wide);
       pendingPose = null;
       if (latest && !resolveSelection) {
         const pose = latest;
@@ -121,6 +143,7 @@ async function offscreen(canvas, gpu, lost, place, signal) {
   try {
     const backend = await select(place, true);
     function park() {
+      latest = null;
       if (!resolveSelection) worker.postMessage({ park:true });
     }
     return { canvas, backend, draw, select, dispose, park };

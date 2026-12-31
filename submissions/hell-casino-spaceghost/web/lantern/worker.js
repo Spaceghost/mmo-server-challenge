@@ -11,11 +11,17 @@ async function download(name) {
   }
 }
 
-let view, deck, count, ready, cartSplats, fittings, stands;
+let view, deck, count, ready, cartSplats, fittings, stands, output;
+function present(message) {
+  if (output && (message.rendered || message.parked || (message.backend && message.stats.ready))) {
+    const image = output.transferToImageBitmap();
+    self.postMessage({ ...message, image, wide: view.wide }, [image]);
+  } else self.postMessage(message);
+}
 self.onmessage = async ({ data }) => {
   try {
     if (data.park) {
-      view.park();
+      if (view.park() && output) present({ parked: true });
       return;
     }
     let first;
@@ -28,7 +34,9 @@ self.onmessage = async ({ data }) => {
         import("./paint.js"), import("./library.js"),
         ...(first ? [import("./stream.js"), import("./bulkheads.js")] : []),
       ]);
+      if (data.stabilize) output = data.canvas;
       view = await landing(data.canvas, data.gpu, () => self.postMessage({ lost: true }), {
+        wideTurns: !!output,
         reflect: frame => self.postMessage({ frame }, frame.vertices ? [frame.vertices.buffer] : []),
       });
     }
@@ -41,13 +49,13 @@ self.onmessage = async ({ data }) => {
       cartSplats = stats.cartSplats;
       fittings = stats.fittings;
       stands = stats.stands;
-      self.postMessage({ backend: view.backend, stats });
+      present({ backend: view.backend, stats });
     } else {
       const rendered = view.draw(...data.pose);
       const stats = (deck || view.cartSplats !== cartSplats) && view.stats();
       const changed = stats && (stats.splats !== count || stats.ready !== ready ||
         stats.cartSplats !== cartSplats || stats.fittings !== fittings || stats.stands !== stands);
-      self.postMessage({ rendered, stats: changed ? stats : null });
+      present({ rendered, stats: changed ? stats : null });
       if (changed) {
         count = stats.splats;
         ready = stats.ready;

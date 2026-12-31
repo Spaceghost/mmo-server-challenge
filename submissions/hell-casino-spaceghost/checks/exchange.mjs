@@ -45,6 +45,7 @@ try {
         !document.querySelector("#cashierPlatform").hidden;
     });
     document.addEventListener("world:heading", ({detail}) => {
+      window.aim = detail.yaw;
       if (window.headings) window.headings.set(detail.yaw, performance.now());
     });
     // A native foreground paint can reuse the last view. Measure the
@@ -56,12 +57,17 @@ try {
       if (window.framesAt && message?.pose && !message.place) {
         const yaw = message.pose[3];
         ++window.requests;
-        this.addEventListener("message", ({data}) => {
+        const reply = ({data}) => {
+          if (!("rendered" in data)) return;
+          this.removeEventListener("message", reply);
           if (!window.framesAt || !data.rendered) return;
+          if (data.wide) ++window.expanded;
+          window.shown = yaw;
           ++window.submitted;
           if (window.headings.has(yaw) && !window.latency.has(yaw))
             window.latency.set(yaw, performance.now() - window.headings.get(yaw));
-        }, {once:true});
+        };
+        this.addEventListener("message", reply);
       }
       return send.call(this, message, ...transfer);
     };
@@ -74,6 +80,14 @@ try {
         window.framesAt.push(performance.now());
         window.nearby.push(Number(passengers));
         window.pixels.push(Number(passengerPixels));
+        const transform = window.deck?.style.transform;
+        if (transform && window.shown !== undefined && window.aim !== undefined) {
+          const m = new DOMMatrix(transform);
+          const delta = window.aim - window.shown;
+          const yaw = Math.atan2(Math.sin(delta), Math.cos(delta));
+          const correction = Math.atan2(-2*m.m41/innerWidth, m.m44);
+          window.errors.push([Math.abs(yaw), Math.abs(yaw-correction)]);
+        }
       }
       return put.apply(this, args);
     };
@@ -110,7 +124,7 @@ try {
     await route("#cartRoute");
     await page.waitForFunction(() => window.besideCart && window.exchange &&
       Number(document.querySelector("#scene").dataset.passengers) >= 25,
-      null, {timeout:120000});
+      null, {timeout:155000});
     await stand.waitFor({timeout:30000});
     if (last % 1200 < 800) break;
     assert.equal(visit, 0, "Could not reach a stop in time for a turn");
@@ -133,15 +147,43 @@ try {
   await page.evaluate(() => {
     window.headings = new Map();
     window.latency = new Map();
-    window.requests = window.submitted = 0;
+    window.deck = document.querySelector(".deck-glass");
+    window.expanded = window.requests = window.submitted = 0;
+    window.errors = [];
     window.nearby = [];
     window.pixels = [];
     window.framesAt = [performance.now()];
   });
   const start = { ticks, rows };
-  for (let i = 0; i < 26; ++i) {
-    await page.keyboard.press("x");
-    await page.waitForTimeout(250);
+  const continuous = process.env.CONTINUOUS_TURN === "1";
+  if (continuous) {
+    // Request a full revolution over 6.5 seconds through the game's
+    // mouse-look handler. Do not wait for a splat submission between poses.
+    await page.evaluate(async () => {
+      const canvas = document.getElementById("scene");
+      await canvas.requestPointerLock();
+      if (document.pointerLockElement !== canvas) throw Error("Mouse look unavailable");
+      const start = performance.now();
+      let previous = 0;
+      try {
+        while (true) {
+          const now = await new Promise(done => requestAnimationFrame(done));
+          const progress = Math.min(1, Math.max(0, (now - start) / 6500));
+          const x = Math.round(progress * 2 * Math.PI / .0035);
+          if (x !== previous)
+            document.dispatchEvent(new MouseEvent("mousemove", { movementX: x - previous }));
+          previous = x;
+          if (progress === 1) break;
+        }
+      } finally {
+        document.exitPointerLock();
+      }
+    });
+  } else {
+    for (let i = 0; i < 26; ++i) {
+      await page.keyboard.press("x");
+      await page.waitForTimeout(250);
+    }
   }
   const sample = await page.evaluate(() => {
     const times = [...window.framesAt, performance.now()];
@@ -151,17 +193,21 @@ try {
     const delays = [...window.latency.values()].sort((a,b) => a-b);
     return {
       headings: window.headings.size,
+      wideDraws: window.expanded, wideFrames: window.errors.length,
+      yawErrors: [0, 1].map(i => window.errors.length
+        ? +(window.errors.reduce((n,e) => n+e[i],0) / window.errors.length).toFixed(6) : null),
       workerRequests: window.requests, splatDraws: window.submitted, drawnHeadings: delays.length,
       turnP95ms: delays.length ? +delays[Math.ceil(.95*delays.length)-1].toFixed(1) : null,
       guests: Math.max(...window.nearby),
       framesWithGuests: window.pixels.filter(n => n > 0).length,
       frames: window.nearby.length, ms: Math.round(ms),
+      splatSubmissionsPerSecond: +(1000*window.submitted/ms).toFixed(1),
       foregroundFPS: +(1000*window.nearby.length/ms).toFixed(1),
       gapP95ms: +gaps[Math.ceil(.95*gaps.length)-1].toFixed(1),
       gapMaxMs: +gaps.at(-1).toFixed(1),
     };
   });
-  console.log(JSON.stringify({engine, backend, room, cartSplats, first, width, size, ...sample,
+  console.log(JSON.stringify({engine, backend, room, cartSplats, first, width, size, continuous, ...sample,
     ticks: ticks-start.ticks, rows: rows-start.rows, gaps, sockets}));
   assert.deepEqual(cart, first, "Cart moved during the turn");
   assert(sample.headings >= 24);

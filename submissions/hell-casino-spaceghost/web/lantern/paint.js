@@ -8,6 +8,7 @@ import {
   WebGLRenderer,
   WebGPURenderer,
 } from "./library.js";
+import { spanX, spanY } from "./heading.js";
 import { pavilions } from "./pavilions.js";
 import { tide, floatHull, modelBoat, modelScale } from "./mooring.js";
 import { bandstand } from "./bandstand.js";
@@ -69,7 +70,8 @@ export async function openBackend(canvas, gpu, lost) {
       fences.length = 0;
       renderer.dispose();
     }
-    return { renderer, software, busy, submitted, dispose };
+    const maxSize = gl ? gl.getParameter(gl.MAX_TEXTURE_SIZE) : renderer.backend.device.limits.maxTextureDimension2D;
+    return { renderer, software, maxSize, busy, submitted, dispose };
   } catch (error) {
     renderer?.dispose();
     throw error;
@@ -94,6 +96,7 @@ export function ellipses(renderer, onDirty) {
 }
 
 export async function landing(canvas, gpu, lost, {
+  wideTurns = false,
   capture = false, signal, reflect = frame => receiveStand(canvas,frame),
 } = {}) {
   const device = await openBackend(canvas, gpu, lost);
@@ -170,6 +173,7 @@ export async function landing(canvas, gpu, lost, {
     painter = ellipses(renderer, () => { dirty = true; });
     scene.add(painter);
     lens = exposure(canvas, renderer, scene, camera, painter, offset);
+    let wide = false, wideUntil = 0;
     let priorWidth = 0,
       priorHeight = 0;
     let lastTide, oldX, oldY, oldEye, oldYaw, oldHorizon, oldDoor, refineAfter = 0;
@@ -261,9 +265,15 @@ export async function landing(canvas, gpu, lost, {
       const refine = !capture && !software && now >= refineAfter;
       const target = refine ? 2 * pixelRatio : pixelRatio;
       const ratio = Math.min(target, (software ? 960 : 4096) / extent);
-      const w = Math.max(1, Math.round(width * ratio)),
-        h = Math.max(1, Math.round(height * ratio));
-      if (w !== priorWidth || h !== priorHeight) {
+      const standing = wideTurns && deck && !software && !capture && !horizon &&
+        doorY === undefined && x === oldX && y === oldY && eye === oldEye;
+      if (!standing) wideUntil = 0;
+      else if (yaw !== oldYaw) wideUntil = now + 180;
+      const wasWide = wide;
+      wide = now < wideUntil && Math.max(width*spanX, height*spanY)*ratio <= device.maxSize;
+      const w = Math.max(1, Math.round(width * ratio * (wide ? spanX : 1))),
+        h = Math.max(1, Math.round(height * ratio * (wide ? spanY : 1)));
+      if (w !== priorWidth || h !== priorHeight || wide !== wasWide) {
         dropSurface();
         renderer.setSize(w, h, false);
         // Small WebGL targets benefit from a slightly wider footprint.
@@ -303,11 +313,12 @@ export async function landing(canvas, gpu, lost, {
       oldY = y;
       oldEye = eye;
       oldYaw = yaw;
-      if (horizon !== oldHorizon || doorY !== oldDoor || doorY !== undefined) {
+      if (wide !== wasWide || horizon !== oldHorizon || doorY !== oldDoor || doorY !== undefined) {
         camera.coordinateSystem = renderer.coordinateSystem;
         oldHorizon = horizon;
         oldDoor = doorY;
-        offset(640, 400, 0, -horizon, 640, 400);
+        if (wide) offset(640, 400, 320*(1-spanX), 200*(1-spanY), 640*spanX, 400*spanY);
+        else offset(640, 400, 0, -horizon, 640, 400);
       }
       dirty = false;
       const north = y > 0;
@@ -367,6 +378,7 @@ export async function landing(canvas, gpu, lost, {
       renderer.render(scene, camera);
       device.submitted();
       dirty = true;
+      return true;
     }
     async function prime(pose) {
       // Read back one small, known view before covering the Doom frame. An adapter
@@ -523,6 +535,7 @@ export async function landing(canvas, gpu, lost, {
     const cartSize = () => cart?.parent ? cart.numSplats : 0;
     return {
       get cartSplats() { return cartSize(); },
+      get wide() { return wide; },
       draw: present,
       samples: capture ? samples : undefined,
       select,
