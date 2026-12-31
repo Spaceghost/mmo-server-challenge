@@ -210,6 +210,8 @@ FANOUT_WORKERS=3 FANOUT_RECEIVERS=0 FANOUT_ADVANCE_US=10500 ./build/check-input
 FANOUT_WORKERS=4 FANOUT_RECEIVERS=2 ./build/check-input
 gcc -std=gnu11 -O3 -pthread -Wall -Wextra -Werror checks/udp-output.c -lcrypto -lm -o build/check-output
 ./build/check-output
+gcc -std=gnu11 -O3 -pthread -Wall -Wextra -Werror checks/async-rows.c -lcrypto -lm -o build/check-async
+for n in 1 3 7 16; do ./build/check-async "$n"; done
 # Optional Linux queue checks need classic socket filter support and free loopback ports.
 gcc -std=gnu11 -O3 -pthread -Wall -Wextra -Werror checks/tx-queues.c -lcrypto -lm -o build/check-queues
 for q in 0 2 4 8 16; do FANOUT_TX_QUEUES=$q ./build/check-queues; done

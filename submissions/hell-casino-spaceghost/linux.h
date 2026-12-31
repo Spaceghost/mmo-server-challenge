@@ -11,6 +11,8 @@ int net_received(int port);
  * 105 records from the immutable position table. */
 typedef struct { int size; uint8_t *bytes, *shared; } WireSegment;
 int net_can_share(void);
+/* Begin a tick with a writable position table of the fixed requested size. */
+uint8_t *net_begin_rows(int bytes);
 WireSegment *net_segments(int port, int rows, uint32_t pending);
 void net_send_snapshot(int port, uint64_t peer, WireSegment *parts, int count);
 void net_send(int port, uint64_t peer, const uint8_t *bytes, int size);

@@ -62,6 +62,7 @@ typedef struct {
     pthread_mutex_t lock;
     pthread_cond_t ready, returned;
     TxBlock *first, *last;
+    uint64_t queued, completed, through[DEPTH];
 } Sender;
 typedef union { struct cmsghdr alignment; char data[CMSG_SPACE(sizeof(uint16_t))]; } Control;
 typedef struct {
@@ -228,7 +229,7 @@ int net_open(void) {
     receiver_count = (int)env_uint("FANOUT_RECEIVERS", available >= 4 ? 2 : 0, PORTS);
     stay_ahead_ns = 1000 * env_uint("FANOUT_ADVANCE_US", 0, 40000);
     sender_count = (int)env_uint("FANOUT_SENDERS", 0, PORTS);
-    share_rows = !sender_count && env_uint("FANOUT_GATHER", 1, 1);
+    share_rows = (int)env_uint("FANOUT_GATHER", 1, 1);
     if (worker_count < 1) { fputs("Invalid FANOUT_WORKERS\n", stderr); return -1; }
     unsigned queues = (unsigned)env_uint("FANOUT_TX_QUEUES", 0, PORTS);
     if (queues == 1 || (queues & (queues - 1))) {
@@ -530,6 +531,7 @@ static void *send_loop(void *arg) {
         PortQueue *q = &tx[block->port];
         block->next = q->free;
         q->free = block;
+        ++s->completed;
         pthread_cond_broadcast(&s->returned);
     }
     return NULL;
@@ -543,7 +545,12 @@ static void start_senders(void) {
         pthread_cond_init(&s->returned, NULL);
         pthread_t thread;
         int err = pthread_create(&thread, NULL, send_loop, s);
-        if (err) { fprintf(stderr, "UDP sender: %s\n", strerror(err)); break; }
+        if (err) {
+            fprintf(stderr, "UDP sender: %s\n", strerror(err));
+            // Unassigned ports retain their synchronous fallback.
+            sender_count = i;
+            break;
+        }
         pthread_detach(thread);
         for (int port = i; port < PORTS; port += sender_count) tx[port].sender = s;
     }
@@ -562,6 +569,7 @@ static void flush_block(int port) {
     if (s->last) s->last->next = block;
     else s->first = block;
     s->last = block;
+    ++s->queued;
     pthread_cond_signal(&s->ready);
     pthread_mutex_unlock(&s->lock);
 }
@@ -593,8 +601,34 @@ static TxBlock *reserve_block(int port, int space) {
     return q->current;
 }
 
-/* Asynchronous senders can still be using a block next tick. Only
- * in-thread sends finish before the position table is rebuilt. */
+/* The simulation calls this once before indexing each tick. A FIFO
+ * sender holds references into older tables until sendmmsg returns.
+ * Save its tail under the queue lock, then wait only when a table about
+ * to be reused still has a reader. This adds no lock to a packet. */
+uint8_t *net_begin_rows(int bytes) {
+    static uint8_t *tables;
+    static int stride;
+    static unsigned slot;
+    if (!tables) {
+        stride = bytes;
+        tables = calloc(sender_count && share_rows ? DEPTH : 1, (size_t)stride);
+        if (!tables) { perror("Position rows"); exit(1); }
+    }
+    if (bytes != stride) abort();
+    if (!async_started || !share_rows) return tables;
+    unsigned next = (slot + 1) % DEPTH;
+    for (int i = 0; i < sender_count; ++i) {
+        Sender *s = &senders[i];
+        pthread_mutex_lock(&s->lock);
+        s->through[slot] = s->queued;
+        while (s->completed < s->through[next])
+            pthread_cond_wait(&s->returned, &s->lock);
+        pthread_mutex_unlock(&s->lock);
+    }
+    slot = next;
+    return tables + slot * (size_t)stride;
+}
+
 int net_can_share(void) { return share_rows; }
 
 WireSegment *net_segments(int port, int rows, uint32_t pending) {

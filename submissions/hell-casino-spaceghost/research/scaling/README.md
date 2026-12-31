@@ -1006,6 +1006,33 @@ All four in-memory replays delivered every tick marker with zero gaps, incomplet
 
 At 28,000, all six delivered 1,508,370,102 STATE records. Plain `-O3` used 3.6% less CPU than the default and matched the trained build within 0.2%. The release uses `-O3` without a training stage. Both keep FP contraction off to preserve the scorer's distance and movement arithmetic.
 
+### Sharing position rows across ticks
+
+When a separate sender is still draining one tick, the simulation can already be building the next. Each sender drains its queue in order. At the start of a tick the simulation records each queue’s tail and rotates to the next of four position tables. Before writing that table again it checks the completed count under the queue lock. If a send is still outstanding it waits for that sender. This lets the simulation reuse the same 105-player rows for many viewers without a lock per packet. Inline sends still use a single table. The extra three tables together reserve 2,555,913 bytes.
+
+The [stalled sender test](../../checks/async-rows.c) holds each sender at its first send until four tables are in use. It then checks the header and every borrowed byte of 3,200 blocks. The [delivery check](../../checks/senders.py) uses 2,816 bunched players, transient errors, a run rejecting scatter/gather GSO and nine audited viewers. It compares packet counts per tick, decoded positions, reliable events and tips. Packet order can move a tip from a patch to a STATE record. Padding can also differ after a GSO fallback. The check compares exact byte counts for each repeated layout.
+
+```sh
+./build.sh
+python3 -B research/scaling/build_nav.py
+python3 -B checks/senders.py --measure
+```
+
+Omit `--measure` for just the dense check. The larger replay uses 30,000 players, the referee’s navigation code, hotspot seed 718494030, 2,400 warmup ticks and 1,200 measured ticks. These timings came from an unpaced in-memory replay on a shared i7-9700K with four available cores. The [replay wrapper](drain.c) waits for the last sender before generating the next input. Real UDP play has no such barrier. CPU excludes replay input and decode work. Wall time includes them.
+
+| Order | Workers | Separate senders | Position rows | CPU ms/tick | Wall p99 ms | Ticks over 50 ms |
+| --- | ---: | ---: | --- | ---: | ---: | ---: |
+| A | 2 | 2 | Copied | 37.325 | 36.788 | 0 |
+| B | 2 | 2 | Shared | 31.958 | 39.589 | 2 |
+| B | 2 | 2 | Shared | 31.782 | 42.042 | 2 |
+| A | 2 | 2 | Copied | 37.908 | 45.737 | 7 |
+| Inline | 4 | 0 | Shared | 29.912 | 36.124 | 5 |
+| Inline before change | 4 | 0 | Shared | 29.618 | 31.174 | 0 |
+
+Sharing reduced mean CPU for separate senders by 15.3%. Each of the six runs delivered 36,000,000 tick endings, 14,159,571,908 STATE records and 299,088 use results without gaps or decode errors. Inline sends remain the default because they used the least CPU here. Tail times varied even on repeats. The table does not measure a hold score or kernel send cost.
+
+A separate loopback run used the unmodified referee in `--mode check --count 3000 --secs 120` with three bot threads, bot seed 713921 and the same hotspot seed. The live server used `FANOUT_WORKERS=2 FANOUT_SENDERS=2 FANOUT_RECEIVERS=0 FANOUT_TX_QUEUES=0` on the [five-walk map](quays.md). All checks passed with 2,999 of the requested 3,000 connected, p95/p99 jitter 16/21 ms, input 55/63 ms, 4,702,244 visibility checks, 7,204,499 exact moves and 50,829 USE results. The referee reported zero missed ticks or drops.
+
 ### Controls
 
 | Variable | Default | Effect |
@@ -1013,8 +1040,8 @@ At 28,000, all six delivered 1,508,370,102 STATE records. Plain `-O3` used 3.6% 
 | `FANOUT_WORKERS` | Affinity count, up to 16 | Includes the simulation thread during fanout |
 | `FANOUT_RECEIVERS` | 2 with at least four CPUs, otherwise 0 | Start at 2,048 connections. Zero drains sockets on the worker pool |
 | `FANOUT_ADVANCE_US` | 0 | With inline receive, collect into the next inbox this many microseconds before the tick. Maximum 40,000 |
-| `FANOUT_SENDERS` | 0 | Positive values enable separate senders at 512 connections. These require private copies across ticks |
-| `FANOUT_GATHER` | 1 for inline sends | Set to 0 for a packed baseline |
+| `FANOUT_SENDERS` | 0 | Positive values start separate senders at 512 connections |
+| `FANOUT_GATHER` | 1 | Share position rows with either send mode. Set to 0 for a packed baseline |
 
 The replay driver disables background receive, background transmit and early reads so it can advance all clients in lockstep. An extra sleep for the early read would advance the replay twice in one tick. `checks/udp-input.c` exercises the real socket handoff. The visibility audit also accepts `REJECT_GSO=1` for all segmented messages or `REJECT_GSO=2` for segmented scatter/gather messages and `TRANSIENT_ERRORS=1` to exercise send retries.
 

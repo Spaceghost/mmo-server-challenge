@@ -152,7 +152,8 @@ local peer_head: [CAPACITY]cint
 local peer_next: [CAPACITY]cint
 -- Every thirteenth byte stays zero for the game-defined flags.
 -- The gatherer may read three bytes beyond the final 13-byte record.
-local ordered_rows: [CAPACITY*13 + 3]uint8
+local function net_begin_rows(bytes: cint): Bytes <cimport, nodecl> end
+local ordered_rows: Bytes
 local order_index: [CAPACITY]cint
 -- Stable groups bound how far walking can move a recipient through the
 -- transmit queue. The high bits of the group key select one of 16 ports.
@@ -2087,6 +2088,7 @@ while true do
     end
   end
   service_tables()
+  ordered_rows = net_begin_rows(CAPACITY*13 + 3)
   move_and_index()
   arena_service(tick, arena_cash, arena_send)
   if chat_count > 0 then dispatch_chat() end
