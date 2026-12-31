@@ -301,7 +301,7 @@ const deck = decodeDeck(wad.buffer.slice(wad.byteOffset, wad.byteOffset + wad.by
     p.y > room.south && p.y < room.north;
   let stops = 0, indoor = 0;
   for (const [row, line] of terrain.entries()) for (let col = 0; col < line.length; ++col) {
-    if (line[col] !== "3") continue;
+    if (line[col] !== "7") continue;
     for (let u = 2.5; u < 25; u += 5) for (let v = 2.5; v < 25; v += 5) {
       const cart = { x: col*25 + u, y: row*25 + v };
       const cell = salonCenter(cart), target = toMap(cart, cell, false);
@@ -318,7 +318,7 @@ const deck = decodeDeck(wad.buffer.slice(wad.byteOffset, wad.byteOffset + wad.by
         continue;
       }
       const p = fromMap(stop, cell, false);
-      assert.equal(terrain[Math.floor(p.y/25)][Math.floor(p.x/25)], "3");
+      assert.equal(terrain[Math.floor(p.y/25)][Math.floor(p.x/25)], "7");
       assert(deck.nav.visible(here, stop, false));
       for (const side of [-63, 63]) {
         const x = stop.x + side*Math.cos(stop.yaw), y = stop.y + side*Math.sin(stop.yaw);
@@ -329,7 +329,24 @@ const deck = decodeDeck(wad.buffer.slice(wad.byteOffset, wad.byteOffset + wad.by
       }
     }
   }
-  assert.equal(stops, 6400);
+  assert.equal(stops, (8 * 16 + 5 * 32) * 25);
+  // At the extreme edge a wall can hide the entire raised platform.
+  // The sign must stay in sight, on level decking in the same salon.
+  for (const [x, y] of [[700, 717], [7075, 2800], [2917, 2800], [9299.999, 9239.999]]) {
+    const cart = { x, y }, cell = salonCenter(cart), target = toMap(cart, cell, false);
+    const here = deck.nav.onDeck(target.x, target.y);
+    const stop = carrier(deck, rooms, cart);
+    assert(stop && deck.nav.visible(here, stop, false));
+    assert(Math.hypot(stop.x - here.x, stop.y - here.y) <= 289);
+    assert.deepEqual(salonCenter(fromMap(stop, cell, false)), cell);
+    for (const side of [-63, 63]) {
+      const a = stop.x + side*Math.cos(stop.yaw), b = stop.y + side*Math.sin(stop.yaw);
+      assert(deck.nav.canWalk(a, b, 0));
+      assert.equal(deck.sectorAt(a/deck.units, -b/deck.units).floorHeight, stop.h);
+    }
+  }
+  assert.equal(carrier(deck, rooms, { x: 680, y: 680 }), undefined);
+  assert.equal(carrier(deck, rooms, { x: 2875, y: 750 }), undefined);
   assert(indoor > 0 && indoor < stops);
   assert.equal(carrier(deck, rooms, { x: 1000, y: 1000 }), undefined);
 }

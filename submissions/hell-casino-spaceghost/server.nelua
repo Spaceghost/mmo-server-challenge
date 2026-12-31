@@ -95,7 +95,7 @@ local Player = @record{
   pop_from: uint32, pop_to: uint32, heard: uint32, hello_due: uint32,
   nonce: uint64, storage: *SessionStorage, joined: boolean, closing: boolean, survey_phase: uint8,
   used: boolean, last_use: uint32, balance: uint64, command: uint32, table_slot: cint,
-  queue_mode: uint8, queue_kind: uint8, layer: uint8, circuit: cint,
+  queue_mode: uint8, queue_kind: uint8, layer: uint8, pass: boolean, circuit: cint,
   popped: boolean, hit: boolean, last_pop: uint32, last_hit: uint32,
   aimed: boolean, aim_id: uint32, aim_tick: uint32, name: [16]uint8, name_len: cint
 }
@@ -1049,8 +1049,17 @@ local function deliver(p: *Player, data: Bytes, size: cint): boolean
     elseif op == 3 and length == 5 then
       do_use(p, uint32(read_le(b, 4)))
     elseif op == 4 and length == 6 then
-      if casino_layer_allowed(p.x, p.y, b[4]) ~= 0 then p.layer = b[4]
-      else reject(p, 4, 16) end
+      if casino_layer_allowed(p.x, p.y, b[4]) == 0 then reject(p, 4, 16)
+      elseif b[4] == 2 and not p.pass then reject(p, 4, 17)
+      else p.layer = b[4] end
+    elseif op == 0xB2 and length == 2 and b[0] == 2 then
+      -- Redeem a complimentary gallery pass for this connection only.
+      -- Movement still needs an ordinary LAYER command and never teleports.
+      if casino_layer_allowed(p.x, p.y, 2) ~= 0 and not p.pass then
+        p.pass = true
+        local ticket = queue(p, 0xB3, 1)
+        if ticket ~= nilptr then ticket[0] = 2 end
+      end
     elseif op == 0xA0 and length == 12 then
       table_command(p, b)
     elseif op == 0xA4 and length == 5 then

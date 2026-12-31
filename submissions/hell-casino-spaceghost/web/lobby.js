@@ -2,7 +2,7 @@ import { trackPeople } from "./doom/crowd.js";
 import { TipReader } from "./tips.js";
 import { approachDistance } from "./arena/portals.js";
 import { deck, enginePortals } from "./layout.js";
-import { toMap, fromMap, salonCenter, deckStride, strideLimit } from "./coordinates.js";
+import { toMap, fromMap, salonCenter, deckStride, strideLimit, platformStride } from "./coordinates.js";
 import { tableRooms, tableDepth, nearestTable, closestChair } from "./table-rooms.js";
 import {
   address,
@@ -88,6 +88,7 @@ export function setSeated(value) {
     seated = value;
     seatVersion++;
     if (seated) {
+      leaveQuays();
       target = null;
       keys.clear();
       sendDirection();
@@ -172,6 +173,7 @@ setInterval(() => {
 }, 100);
 function key(name, down) {
   if (!active || seated || keys.has(name) === down) return;
+  leaveQuays();
   target = null;
   if (down) keys.add(name);
   else keys.delete(name);
@@ -226,6 +228,7 @@ window.addEventListener("keyup", (e) => {
   if (k) key(k, false);
 });
 document.addEventListener("chatfocus", () => {
+  leaveQuays();
   keys.clear();
   target = null;
   autoDir = [0, 0];
@@ -237,6 +240,7 @@ export function speakOnFloor(text) {
   return true;
 }
 window.addEventListener("blur", () => {
+  leaveQuays();
   keys.clear();
   target = null;
   sendDirection();
@@ -474,6 +478,8 @@ export function closeFloor() {
   else passengers.clear();
   cart = undefined;
   coreLayer = 0;
+  gallery = false;
+  drawnFrom = drawnTo = undefined;
   platformAvailable = false;
   target = null;
   reached = -1;
@@ -492,6 +498,11 @@ export function closeFloor() {
 }
 export function coreFloor(op, b) {
   if (separate || !active) return;
+  if (op === 0xb3) {
+    gallery = true;
+    changeLayer(2);
+    return;
+  }
   if (op === 0x87) {
     appliedMove = b.getUint32(4, true);
     if (stopPending && appliedMove === sentMove) {
@@ -620,12 +631,111 @@ function emitReach(id) {
     document.dispatchEvent(new CustomEvent("floorreach", { detail: id }));
   }
 }
+const tideBook = document.querySelector("#quayBook");
+const quayRoute = document.querySelector("#quayRoute");
+const quayRange = document.querySelector("#quayRange");
+let gallery = false, chart, loadingChart, chartFailed, drawnFrom, drawnTo;
+
+async function showChart() {
+  if (!tideBook.open) chartFailed = false;
+  if (chartFailed || !gallery || !tideBook.open || !cart || !tideBook.closest("dialog").open) return;
+  if (!chart) {
+    if (loadingChart) return;
+    loadingChart = true;
+    quayRange.textContent = "Unfolding the chart…";
+    try {
+      const { openChart } = await import("./boardwalk.js");
+      chart = await openChart(document.querySelector("#quays"));
+    } catch {
+      chartFailed = true;
+      quayRange.textContent = "Chart unavailable. The gallery is open.";
+      return;
+    } finally {
+      loadingChart = false;
+    }
+  }
+  const from = position();
+  if (!from || !cart || !gallery) return;
+  if (drawnTo === cart && from.x === drawnFrom.x && from.y === drawnFrom.y) return;
+  drawnFrom = { x: from.x, y: from.y };
+  drawnTo = cart;
+  try {
+    const path = chart.path(from, cart);
+    chart.show(from, cart, path);
+    const length = Math.hypot(from.x - path[0].x, from.y - path[0].y) + path[0].remaining;
+    quayRange.textContent = Math.ceil(length / 100) + " s to the current stop";
+    quayRoute.disabled = false;
+  } catch {
+    quayRange.textContent = "Chart out of date. Take the gallery instead.";
+    quayRoute.disabled = true;
+  }
+}
+
+tideBook.addEventListener("toggle", () => {
+  showChart();
+  if (tideBook.open) tideBook.scrollIntoView({ block: "center" });
+});
+quayRoute.onclick = () => {
+  if (!active || seated || !gallery || !cart || !chart) return;
+  if (tableRoom) {
+    document.querySelector("#register").close();
+    returnToPromenade(() => quayRoute.click());
+    return;
+  }
+  stepDown();
+  startWalk({ cart: true, quays: true });
+  document.querySelector("#register").close();
+};
+
+function leaveQuays() {
+  if (target?.quays && gallery) changeLayer(2);
+}
+
+// The guide sends only MOVE and LAYER. Each turn starts from the last
+// server-confirmed stop, even if a delayed frame overshot the waypoint.
+function quayGoal(walk, self) {
+  if (walk.stopAt !== cart) {
+    try {
+      walk.legs = chart.path(self, cart);
+    } catch {
+      leaveQuays();
+      walk.quays = false;
+      return cart;
+    }
+    walk.stopAt = cart;
+    walk.step = 0;
+    walk.landing = false;
+    walk.braking = undefined;
+  }
+  let point = walk.legs[walk.step];
+  if (walk.step + 1 < walk.legs.length && Math.hypot(self.x - point.x, self.y - point.y) <= 4) {
+    if (!stopForArrival()) return;
+    if (!walk.step && coreLayer !== 0) {
+      // On an older or mismatched chart, return to the gallery if the
+      // server still refuses to land after the guide has stopped.
+      if (walk.landing && performance.now() - walk.landing > 2000) {
+        leaveQuays();
+        walk.quays = false;
+        return cart;
+      }
+      if (!walk.landing) {
+        changeLayer(0);
+        walk.landing = performance.now();
+      }
+      return;
+    }
+    point = walk.legs[++walk.step];
+  }
+  return point;
+}
+
 function stepDown() {
-  if (coreLayer === 1) changeLayer(0);
+  if (coreLayer === 1) changeLayer(gallery ? 2 : 0);
 }
 platformButton.onclick = () => {
   if (!active || seated || separate) return;
-  changeLayer(coreLayer === 1 ? 0 : 1);
+  if (coreLayer === 1) stepDown();
+  else if (!target?.quays) changeLayer(1);
 };
 cartRoute.onclick = () => {
   if (!active || seated || !cart || separate) return;
@@ -639,6 +749,7 @@ cartRoute.onclick = () => {
   document.querySelector("#register").close();
 };
 function startWalk(route) {
+  leaveQuays();
   clearTimeout(brakeTimer);
   target = route;
   keys.clear();
@@ -790,7 +901,7 @@ function stopForArrival() {
 // before sending it can turn a short approach into a series of overshoots.
 // The next acknowledged tick still decides whether a correction is needed.
 function brakeAtWaypoint(walk, distance) {
-  if (separate || stopPending || !walk.points || walk.braking === walk.step) return;
+  if (separate || stopPending || (!walk.points && !walk.quays) || walk.braking === walk.step) return;
   clearTimeout(brakeTimer);
   const step = walk.braking = walk.step;
   brakeTimer = setTimeout(() => {
@@ -826,7 +937,8 @@ function navigate() {
     return;
   }
   if (!separate && sentMove !== appliedMove) return;
-  let goal = target.cart ? cart : target;
+  let goal = target.quays ? quayGoal(target, self) : target.cart ? cart : target;
+  if (!goal) return;
   if (target.points) {
     let point = target.points[target.step];
     const c = center(self), origin = target.origin;
@@ -859,9 +971,18 @@ function navigate() {
   const dx = goal.x - self.x,
     dy = goal.y - self.y,
     distance = Math.hypot(dx, dy);
-  routeSeconds = target.room || target.cart ? Math.ceil(distance / 100) : null;
-  if (routeSeconds !== null && distance <= 5) {
+  routeSeconds = target.room || target.cart ? Math.ceil((distance + (goal.remaining || 0)) / 100) : null;
+  if (routeSeconds !== null && distance <= 5 && (!target.quays || goal === target.legs.at(-1))) {
     if (!stopForArrival()) return;
+    if (target.cart && gallery && !platformAvailable) {
+      const stride = platformStride(self, cart);
+      if (stride) {
+        autoDir = stride;
+        sendDirection(1);
+        return;
+      }
+    }
+    leaveQuays();
     target = null;
     routeSeconds = null;
     autoDir = [0, 0];
@@ -875,7 +996,7 @@ function navigate() {
     : [0, 0];
   autoDir = next;
   if (next[0] !== sentDir[0] || next[1] !== sentDir[1])
-    sendDirection(target.points ? Math.max(1, Math.round(distance / 5)) : 0);
+    sendDirection(target.points || target.quays ? Math.max(1, Math.round(distance / 5)) : 0);
   brakeAtWaypoint(target, distance);
 }
 function draw() {
@@ -915,7 +1036,10 @@ function draw() {
   if (active) navigate();
   const onCasinoFloor = active && !seated && !separate;
   const hideCart = !onCasinoFloor || !cart;
-  const hidePlatform = !onCasinoFloor || (!platformAvailable && coreLayer !== 1);
+  const hidePlatform = !onCasinoFloor || target?.quays === true || (!platformAvailable && coreLayer !== 1);
+  const hideBook = hideCart || !gallery;
+  if (tideBook.hidden !== hideBook) tideBook.hidden = hideBook;
+  if (!hideBook && tideBook.open) showChart();
   if (cartRoute.hidden !== hideCart) cartRoute.hidden = hideCart;
   if (platformButton.hidden !== hidePlatform) platformButton.hidden = hidePlatform;
   const platformLabel = coreLayer === 1 ? "Step down to the floor" : "Step onto the cashier platform";
@@ -928,7 +1052,7 @@ function draw() {
   const routeLabel =
     !target || routeSeconds === null
       ? ""
-      : (target?.cart ? "Walking to the chip cart" : "Walking to room " + target?.room) +
+      : (target?.quays ? "Walking the lower quays" : target?.cart ? "Walking to the chip cart" : "Walking to room " + target?.room) +
         " · " + routeSeconds + " s";
   if (progress.textContent !== routeLabel) progress.textContent = routeLabel;
   emit("world:floor", {

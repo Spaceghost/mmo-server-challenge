@@ -384,6 +384,13 @@
           <button type="button" id="cartRoute" hidden>Walk to the chip cart</button>
           <button type="button" id="cashierPlatform" hidden>Step onto the cashier platform</button>
         </div>
+        <details id="quayBook" hidden>
+          <summary>Chart of the lower quays</summary>
+          <p>Your ticket includes the upper gallery. Follow the red line to walk the quays under it.</p>
+          <canvas id="quays" width="1200" height="1200" aria-label="Your route from the green circle to the red diamond at the cashier"></canvas>
+          <p><span class="guest" aria-hidden="true">●</span> You · <span class="stop" aria-hidden="true">◆</span> Cashier · <span id="quayRange"></span></p>
+          <button id="quayRoute" type="button" disabled>Walk the lower quays</button>
+        </details>
         <p>Dial a room to meet a friend.</p>
         <div id="landmarks" class="destinations"></div>
         <div class="dial">

@@ -120,7 +120,7 @@ try {
   const first = cart;
   const distance = Math.hypot(self[0]-cart[0], self[1]-cart[1]);
   assert(distance <= 5, "The guide must reach the current exchange");
-  assert.equal(layer, 0);
+  assert.equal(layer, 2);
   await route("#cashierPlatform");
   await untilFrame(() => layer === 1);
   const { size, cartSplats, room } = await stand.evaluate(canvas => ({
@@ -170,7 +170,7 @@ try {
   assert(sample.guests >= 25 && sample.framesWithGuests > 0);
   assert(ticks > start.ticks && rows > start.rows);
   await route("#cashierPlatform");
-  await untilFrame(() => layer === 0);
+  await untilFrame(() => layer === 2);
   // The server moves the stop every 60 seconds. The selected route
   // visits a different salon on the next leg. No trip or reload needed.
   await page.waitForFunction(() => !window.exchange &&

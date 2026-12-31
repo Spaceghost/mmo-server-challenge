@@ -1,3 +1,5 @@
+## cflags "-I."
+## cinclude '"terrain.h"'
 -- The main thread handles boarding and game actions. Replication consumes
 -- the resulting state without calling game code for each viewer.
 local game = @record{}
@@ -13,7 +15,11 @@ local BOARDING_RADIUS: cint <comptime> = 4800
 local DESK_WINDOW: cint <comptime> = 2 * BOARDING_RADIUS // DESK_SPACING + 1
 local boarding_desks: [DESK_WINDOW * DESK_WINDOW]uint16
 local desk_count, remaining: cint
+local function casino_boardwalk(x: float64, y: float64) <cimport, nodecl> end
+local function casino_desk(x: cint, y: cint): cint <cimport, nodecl> end
+
 function game.open_desks(x: float64, y: float64)
+  casino_boardwalk(x, y)
   desk_count = 0
   for row: cint = 0, DESKS_ACROSS - 1 do
     local dy = DESK_SPACING // 2 + DESK_SPACING * row - y
@@ -21,13 +27,15 @@ function game.open_desks(x: float64, y: float64)
       for col: cint = 0, DESKS_ACROSS - 1 do
         local dx = DESK_SPACING // 2 + DESK_SPACING * col - x
         local d2 = dx*dx + dy*dy
-        if d2 >= CLEARANCE * CLEARANCE and d2 <= BOARDING_RADIUS * BOARDING_RADIUS then
+        if d2 >= CLEARANCE * CLEARANCE and d2 <= BOARDING_RADIUS * BOARDING_RADIUS and
+           casino_desk(DESK_SPACING // 2 + DESK_SPACING * col, DESK_SPACING // 2 + DESK_SPACING * row) ~= 0 then
           boarding_desks[desk_count] = uint16(row * DESKS_ACROSS + col)
           desk_count = desk_count + 1
         end
       end
     end
   end
+  assert(desk_count > 0, 'No accessible boarding desks near the cashier')
   remaining = desk_count
 end
 

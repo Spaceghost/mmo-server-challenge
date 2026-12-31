@@ -118,3 +118,26 @@ export function deckStride(nav, p, dx, dy) {
   if (nx && ny) return attempt(nx, 0) || attempt(0, ny) || [0, 0];
   return [0, 0];
 }
+
+// A stop can be right on the edge of a platform. Being within five
+// units of it does not guarantee that we can step up. From outside its
+// cell, take one full stride towards the stop. If the stride would carry
+// us out through a side, spend the remaining distance walking inwards.
+export function platformStride(p, cart) {
+  const x = Math.floor(cart.x / 25) * 25, y = Math.floor(cart.y / 25) * 25;
+  const dx = cart.x - p.x, dy = cart.y - p.y;
+  const d = Math.hypot(dx, dy);
+  if (d === 0 || d > 5) return;
+  const sx = dx / d, sy = dy / d;
+  const clamp = (v, a) => Math.min(a + 24.99, Math.max(a + .01, v));
+  if (p.x < x || p.x >= x + 25) {
+    const along = (clamp(p.y + 5 * sy, y) - p.y) / 5;
+    if (Math.abs(along) >= Math.abs(sy)) return [sx, sy];
+    return [Math.sign(dx) * Math.sqrt(1 - along * along), along];
+  }
+  if (p.y < y || p.y >= y + 25) {
+    const along = (clamp(p.x + 5 * sx, x) - p.x) / 5;
+    if (Math.abs(along) >= Math.abs(sx)) return [sx, sy];
+    return [along, Math.sign(dy) * Math.sqrt(1 - along * along)];
+  }
+}

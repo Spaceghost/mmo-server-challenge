@@ -9,12 +9,11 @@ from pathlib import Path
 
 
 entry = Path(__file__).resolve().parents[1]
-driver = (entry / "build/stock-nav/ramp.so").resolve(strict=True)
+driver = (entry / "build/stock-nav/quays.so").resolve(strict=True)
 
 
 def check_journeys():
-    # All chasers can arrive even if the cart stays on the same platform.
-    # Check the distance the cart actually moved on the sixteen-stop map.
+    # Verify arrivals on the restricted map and include reflected edge jumps.
     result = subprocess.run(
         [driver.with_name("routes"), "8", "4", "7719395517820", "terrain.txt"],
         cwd=entry, stdout=subprocess.PIPE, text=True, check=True,
@@ -23,7 +22,7 @@ def check_journeys():
     assert len(legs) == 32
     assert all(int(r["arrived"]) == int(r["sampled"]) == 256 for r in legs)
     distances = [float(r["travel"]) for r in legs]
-    assert 2900 <= min(distances) < max(distances) == 3000
+    assert min(distances) >= 2999.999 and max(distances) <= 3000.001
     print(f"All chasers arrived on {len(legs)} legs. Shortest jump {min(distances):.2f}.")
 
 

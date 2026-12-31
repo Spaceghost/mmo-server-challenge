@@ -704,7 +704,11 @@ function processFrame(op, b) {
       }),
       new TextDecoder().decode(new Uint8Array(b.buffer, b.byteOffset + 17, v(16))),
     );
+    // Boarding the shared deck redeems this connection's gallery pass.
+    if (!separate) send(0xb2, 1, (out, i) => out.setUint8(i, 2));
     render();
+  } else if (op === 0xb3 && b.byteLength === 1 && v(0) === 2) {
+    coreFloor(op, b);
   } else if (op === 0xab && b.byteLength && (!separate || v(0) === 1)) {
     chat.line(b);
   } else if (op === 0x88 && b.byteLength === 2 && v(0) === 0xaa) {

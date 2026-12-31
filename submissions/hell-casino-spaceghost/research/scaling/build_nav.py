@@ -36,6 +36,7 @@ def main():
     for target, options in [
         ("replay.so", []),
         ("ramp.so", ["-DCROWD_RAMP"]),
+        ("quays.so", ["-DCROWD_RAMP", "-DCROWD_QUAYS"]),
         ("forward.so", ["-DCROWD_FORWARD_UDP"]),
     ]:
         subprocess.run([

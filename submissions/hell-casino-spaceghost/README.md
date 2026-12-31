@@ -128,7 +128,11 @@ Open `http://127.0.0.1:8090` to play. The title and film load before the table, 
 
 Choose **Read This! → Before & after** to open the gallery in a separate tab. You can also open [the comparison](web/compare.html) directly from disk or visit `http://127.0.0.1:8090/compare.html` on the running bridge. Bookmark [River Bells](web/compare.html#river-bells) or [High Card](web/compare.html#high-card) to jump straight to a table. Drag the divider across matched views of the old and new ship. Press **Z** to zoom, **F** to fill the window and **↑** or **↓** to change rooms. Boarding never downloads the comparison images.
 
-The chip cart visits sixteen 100 × 100-unit cashier exchanges on one continuous 10,000-unit map. Boarding parties of up to twelve meet at reception desks 1,500 to 4,800 units from the current cart. Each desk receives one party before the next round begins. Open the **Passage register** and choose **Walk to the chip cart** to follow its live HOTSPOT. With the splat renderer on, look up for the green **CHIPS** sign. Your guide turns you toward it on arrival. When the cart moves, the sign goes with it. At any exchange you can step onto its cashier platform and back down. The entire floor is walkable. Nearby guests see one another across platforms, salons and UDP ports. All humans and bots use the same build, rules, extensions and UDP transport. [Frozen challenge rules](https://github.com/arjaythedev/mmo-server-challenge/blob/6df619e9f5155a57cbf3c3f9f25cf39c335bbe8f/docs/CORE.md)
+The chip cart visits thirteen raised exchanges along five curved walks between neighbouring stops. Open the **Passage register** and choose **Walk to the chip cart** for the direct route. With the splat renderer on, look for the green **CHIPS** sign. Your guide turns you towards it on arrival. The carrier and its five lamps move with the cart. Step onto a cashier platform to stay within the exchange.
+
+Open **Chart of the lower quays** in the same register to see your position, the cart, the path along the rails and the estimated walking time. Choose **Walk the lower quays** to follow the path. If the cart leaves while you’re walking, your guide draws a new route. Taking the controls returns you to the gallery.
+
+Everyone starts on foot. Boarding in the browser redeems a complimentary gallery pass with game message `B2 02`. The server replies `B3 02` and the browser sends a separate LAYER request. The pass lasts for one connection. It lets you walk across the entire deck, including the space above a lower railing. Neither a pass nor a change of layer moves you. Guests see one another across platforms, salons, layers and UDP ports. Every client uses the same build, rules, extensions and UDP transport. [How the chart and movement work](research/scaling/quays.md) · [Frozen challenge rules](https://github.com/arjaythedev/mmo-server-challenge/blob/6df619e9f5155a57cbf3c3f9f25cf39c335bbe8f/docs/CORE.md)
 
 ## Game and network architecture
 
@@ -148,7 +152,7 @@ Automatic selection needs the default IPv4 route, an ENA driver reporting 2, 4, 
 
 The local host has one physical transmit queue. With four simulated queues and four workers, the 4,096-player reconnect replay matched the original STATE, reliable and tip digests for three seeds. Each replay checked 111,487,651 visibility pairs. The unmodified 200-player check also passed. The referee voided a 3,500-player run when its generator stalled. These results verify routing and protocol behavior. Measuring an ENA speedup still requires a multi-queue machine.
 
-The earlier build held [22,000 players on AWS](https://github.com/arjaythedev/mmo-server-challenge/pull/3#issuecomment-7718913767). In [local replays with varied names](research/scaling/README.md#gradual-arrivals-with-varied-names) the new server used **44.3% less CPU at 28,000** across two routes and **42.8% less at 30,000** across three. Peak IPv4 demand at 28,000 fell from 46.02 to 39.08 Gbit/s on #18 and rose from 41.53 to 42.70 on #13. At 30,000 the peaks fell from 52.81 to 44.42 Gbit/s on #18, 47.64 to 47.30 on #25 and 51.44 to 45.31 on #26. Both builds exceeded 50 ms on some ticks. [Explore the comparisons](research/scaling/README.md#compare-traffic-and-backlog) to see the bursts. A new official hold is needed to measure the score.
+The earlier build held [22,000 players on AWS](https://github.com/arjaythedev/mmo-server-challenge/pull/3#issuecomment-7718913767). In [local replays with varied names](research/scaling/README.md#gradual-arrivals-with-varied-names) the sixteen-stop build used **44.3% less CPU at 28,000** across two routes and **42.8% less at 30,000** across three. Peak IPv4 demand at 28,000 fell from 46.02 to 39.08 Gbit/s on #18 and rose from 41.53 to 42.70 on #13. At 30,000 the peaks fell from 52.81 to 44.42 Gbit/s on #18, 47.64 to 47.30 on #25 and 51.44 to 45.31 on #26. Both builds exceeded 50 ms on some ticks. [Explore the comparisons](research/scaling/README.md#compare-traffic-and-backlog) to see the bursts. A new official hold is needed to measure the score.
 
 In two [paced 30,000-player comparisons](research/scaling/README.md#two-paced-pairs-at-30000) on #18’s seed, the earlier build finished **232 of 12,000 ticks late**. The new build finished **13 late**. Both delivered every tick marker to the in-memory decoder. With fixed admission on this seed, peak IPv4 demand rose from 38.31 to 39.45 Gbit/s. These timings include the simulated clients and exclude the kernel and network.
 
@@ -233,8 +237,11 @@ python3 -B checks/reliable-window.py 127.0.0.1 7000
 nelua --release checks/rules.nelua
 gcc -std=c11 -O2 -ffp-contract=off checks/terrain.c -lm -o build/check-terrain
 ./build/check-terrain
+python3 -B research/scaling/quays.py
+node checks/boardwalk.mjs
 node checks/tournament.mjs http://127.0.0.1:8090/
 node checks/cashiers.mjs http://127.0.0.1:8090/
+node checks/boardwalk.mjs http://127.0.0.1:8090/
 ```
 
 The graphics checks use headless Chromium. Set `CASINO_VULKAN=1` to run the engine and splat checks on a native Vulkan device. The WebGPU tests use SwiftShader by default.

@@ -70,8 +70,39 @@ pub unsafe extern "C" fn score_walk_goal(
     }
 }
 
-/// Return the referee's next walking waypoint on the common floor. Both tested
-/// maps allow the entire route on foot. A missing route invalidates the trial.
+/// Once inside, try eight personal stops on the open side of the rails.
+/// Like the referee, keep the current seat when every direct path is blocked.
+/// The replay uses an independent deterministic stream for each guest and visit.
+///
+/// # Safety
+/// Both output pointers must be valid and distinct.
+#[no_mangle]
+pub unsafe extern "C" fn score_chase_stop(
+    x: f32,
+    y: f32,
+    hot_x: f32,
+    hot_y: f32,
+    seed: u64,
+    to_x: *mut f32,
+    to_y: *mut f32,
+) {
+    let mut rng = SplitMix64(seed);
+    let map = &navigation().map;
+    (*to_x, *to_y) = (x, y);
+    for _ in 0..8 {
+        let angle = rng.f64() as f32 * std::f32::consts::TAU;
+        let distance = rng.f64().sqrt() as f32 * 300.0;
+        let a = (hot_x + distance * angle.cos()).clamp(0., 10000.);
+        let b = (hot_y + distance * angle.sin()).clamp(0., 10000.);
+        if map.line_clear(x, y, a, b, 0) {
+            (*to_x, *to_y) = (a, b);
+            return;
+        }
+    }
+}
+
+/// Return the referee's next walking waypoint on the common floor.
+/// A missing route invalidates the trial.
 ///
 /// # Safety
 /// Both output pointers must be valid for writing one f32 during this call.

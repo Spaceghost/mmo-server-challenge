@@ -217,6 +217,10 @@ static void walk(Guest *g, unsigned step, float *dx, float *dy) {
     *dy = g->waypoint_y - g->y;
 }
 #endif
+#ifdef CROWD_QUAYS
+extern void score_chase_stop(float x, float y, float hot_x, float hot_y, uint64_t seed,
+                             float *to_x, float *to_y);
+#endif
 static int guest_direction(Guest *g, unsigned step, float *out_x, float *out_y) {
     unsigned epoch = (step + (g->index & 3)) / 4;
     float dx = g->target_x - g->x;
@@ -236,6 +240,14 @@ static int guest_direction(Guest *g, unsigned step, float *out_x, float *out_y) 
                 g->has_waypoint = score_chase_goal(g->x, g->y, g->hot_x, g->hot_y,
                                                     &g->waypoint_x, &g->waypoint_y);
                 g->in_circle = !g->has_waypoint;
+#ifdef CROWD_QUAYS
+                if (g->in_circle) {
+                    uint64_t seed = ((uint64_t)g->index << 32) | g->trip++;
+                    score_chase_stop(g->x, g->y, g->hot_x, g->hot_y, seed, &g->target_x, &g->target_y);
+                    dx = g->target_x - g->x;
+                    dy = g->target_y - g->y;
+                }
+#endif
             }
             if (g->has_waypoint) {
                 dx = g->waypoint_x - g->x;

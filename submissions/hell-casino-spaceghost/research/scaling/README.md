@@ -1,5 +1,7 @@
 # Hell Casino under load
 
+The [lower quays](quays.md) now connect thirteen exchanges with five curved walks. The earlier measurements below used the [sixteen-stop floor](cashiers.md) unless stated otherwise. Choose the matching terrain and navigation driver when repeating a run.
+
 ## The 28,000-player replay
 
 The last published [Hell Casino result](https://github.com/arjaythedev/mmo-server-challenge/pull/3#issuecomment-7718913767) held 22,000. [Subota](https://github.com/arjaythedev/mmo-server-challenge/pull/18#issuecomment-8000132092) held 28,000 and [PR #20](https://github.com/arjaythedev/mmo-server-challenge/pull/20#issuecomment-8098307324) held 27,000. During the [PR #20 rerun](https://github.com/arjaythedev/mmo-server-challenge/pull/20#issuecomment-8127918330), it reached 28,000 on the way up. Its five-minute hold at that population recorded 189 ms p99 jitter, over the 100 ms limit. It passed at 27,000 with 56 ms p99. These scores include five minutes of live delivery on the competition hardware. A replay can isolate work and traffic demand, but cannot award a score.

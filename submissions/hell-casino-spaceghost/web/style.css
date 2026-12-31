@@ -754,6 +754,45 @@ canvas.gratuity {
     serif;
   color: #fff1d3;
 }
+#quayBook {
+  margin: .8rem 0;
+  border-block: 1px solid #9666358f;
+  padding: .35rem 0;
+  color: #402814;
+}
+#quayBook summary {
+  cursor: pointer;
+  font: bold 1.15rem/1.5 Georgia, serif;
+}
+#quayBook[open] {
+  padding-bottom: .9rem;
+}
+#quays {
+  position: static;
+  height: auto;
+  width: min(100%, 400px, 52dvh);
+  margin: auto;
+  border: 3px double #77532e;
+  box-shadow: 0 2px 7px #44200344;
+}
+#quayBook p {
+  text-align: center;
+  text-wrap: balance;
+  margin: .55rem auto;
+  font: 1rem/1.4 Georgia, serif;
+}
+#quayBook .guest { color: #164336; }
+#quayBook .stop { color: #882c23; }
+#quayRoute {
+  display: block;
+  margin: auto;
+  padding: .55rem 1rem;
+  color: #ffedbe;
+  background: #12372e;
+  border: 3px double #c49f61;
+  border-radius: 3px;
+}
+#quayRoute:hover { background: #265748; }
 #register h3 {
   margin: 15px 0 6px;
 }

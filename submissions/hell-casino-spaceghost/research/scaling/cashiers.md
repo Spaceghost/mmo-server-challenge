@@ -1,5 +1,9 @@
 # Traffic between cashier exchanges
 
+These measurements use the previous sixteen-stop floor. See [The lower quays](quays.md) for the current map. To repeat the earlier experiments, use [c287df6](https://github.com/Spaceghost/mmo-server-challenge/commit/c287df6966c40c25eb9db9f1e51452b40d320f8e) in a separate checkout. Its terrain and routing tools match this page.
+
+## The sixteen-stop floor
+
 The cart visits sixteen public 100 × 100-unit exchanges. Their centers lie at 500, 3,500, 6,500 and 9,500 on both axes. Layer 0 covers the entire floor. Each exchange adds a layer 1 platform. Both layers share sight lines. The cart still follows the [seeded challenge rules](../../../../docs/CORE.md#terrain).
 
 Reception desks are 400 units apart, at salon centers. Each desk between 1,500 and 4,800 units from the cart takes one party of up to twelve before the next round begins. Individual guests start within twelve units of the desk on each axis. The first arrivals leave space around the cashier. Across the five measured jumps in the [28,000-player replay](README.md#the-28000-player-replay), all 11,162 chasers reached their destinations in time.

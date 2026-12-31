@@ -1,4 +1,4 @@
-// Compare fully walkable exchange maps with the unmodified referee nav.rs beside this file.
+// Compare exchange maps connected on foot with the unmodified referee nav.rs beside this file.
 #[allow(dead_code)]
 mod nav;
 
@@ -21,6 +21,8 @@ struct Chaser {
     dir: Position,
     waypoint: Option<Position>,
     destination: Position,
+    stop: Position,
+    retry: SplitMix64,
     inside: bool,
     done: bool,
 }
@@ -39,7 +41,20 @@ impl Chaser {
             self.waypoint = Some(match nav.plan(field, x, y, 0, 0) {
                 Step::Arrived => {
                     self.inside = true;
-                    self.destination
+                    for _ in 1..8 {
+                        let (a, b) = self.destination;
+                        if nav.map.line_clear(x, y, a, b, 0) {
+                            break;
+                        }
+                        let shift = offset(&mut self.retry);
+                        self.destination = (self.stop.0 + shift.0, self.stop.1 + shift.1);
+                    }
+                    let (a, b) = self.destination;
+                    if nav.map.line_clear(x, y, a, b, 0) {
+                        self.destination
+                    } else {
+                        self.at
+                    }
                 }
                 Step::Goto(gx, gy) => (gx, gy),
                 _ => panic!("unreachable cashier on foot"),
@@ -74,14 +89,22 @@ fn simulate(nav: &Nav, start: Position, end: Position, seed: u64) -> Leg {
     let field = Field::build(&nav.map, Field::circle_seeds(&nav.map, end.0, end.1, 200.0));
     let mut rng = SplitMix64(seed);
     let mut crowd: Vec<_> = (0..CHASERS)
-        .map(|_| {
-            let a = offset(&mut rng);
+        .map(|i| {
+            // Start at a legal seat near the last cashier. Retry seats on
+            // a railing using a separate stream to preserve open-map trials.
+            let mut retry = SplitMix64(seed.wrapping_mul(0x9e3779b97f4a7c15) ^ i as u64);
+            let a = std::iter::once(offset(&mut rng))
+                .chain((0..256).map(|_| offset(&mut retry)))
+                .find(|&(x, y)| nav.map.allowed(TerrainMap::cell_of(start.0 + x, start.1 + y), 0))
+                .expect("cashier has no accessible starting seat");
             let b = offset(&mut rng);
             Chaser {
                 at: (start.0 + a.0, start.1 + a.1),
                 dir: (0.0, 0.0),
                 waypoint: None,
                 destination: (end.0 + b.0, end.1 + b.1),
+                stop: end,
+                retry,
                 inside: false,
                 done: false,
             }
@@ -128,20 +151,16 @@ fn main() {
         .map(|file| {
             let map = TerrainMap::load(&file).unwrap();
             map.validate().unwrap();
-            assert!(
-                map.cells.iter().all(|cell| cell & 1 != 0),
-                "model requires an open ground layer"
-            );
-            (file, map)
+            let nav = Nav::new(map, 1, 1);
+            (file, nav)
         })
         .collect();
     assert!(!maps.is_empty(), "supply at least one terrain file");
-    // No layer switch can shorten a route when every cell is open on foot.
-    let nav = Nav::new(TerrainMap::open(), 1, 1);
     println!("map,seed,jump,near,far,peak_weight,arrived,sampled,travel");
     for i in 0..cases {
         let seed = seeds.next_u64();
-        for (name, map) in &maps {
+        for (name, nav) in &maps {
+            let map = &*nav.full;
             let mut path = HotspotPath::new(seed, map);
             for jump in 0..jumps {
                 // Measure displacement after reflections and map snapping at f64
@@ -150,7 +169,7 @@ fn main() {
                 let start = (x0 as f32, y0 as f32);
                 path.advance(map);
                 let leg = simulate(
-                    &nav,
+                    nav,
                     start,
                     (path.x as f32, path.y as f32),
                     1234 + (i * jumps + jump) as u64,

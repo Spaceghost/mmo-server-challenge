@@ -49,6 +49,7 @@ class Passenger {
           this.flags = body[16];
           this.layer = body[17];
         }
+        if (op === 0xb3 && body.length === 1 && body[0] === 2) this.pass = true;
         if (op === 0x88) this.rejects.push([...body]);
       }
     };
@@ -100,17 +101,50 @@ try {
     assert.ok(distance >= 1500 - Math.hypot(12, 12) && distance <= 4800 + Math.hypot(12, 12));
   }
   const rows = readFileSync(new URL("../terrain.txt", import.meta.url), "utf8").trimEnd().split(/\r?\n/).slice(2);
-  const platform = (col, row) => rows[row]?.[col] === "3";
+  const platform = (col, row) => !!(Number(rows[row]?.[col]) & 2);
+  const gallery = !!(Number(rows[0][0]) & 4);
+  if (gallery) {
+    await Promise.all([clerk, guest].map(async (p) => {
+      p.changeLayer(2);
+      await until(() => p.rejects.some(([op, reason]) => op === 4 && reason === 17), "locked gallery");
+      p.send(0xb2, Buffer.of(2));
+      await until(() => p.pass, "a gallery pass");
+      assert.equal(p.layer, 0);
+      p.changeLayer(2);
+      await until(() => p.layer === 2, "boarding the gallery");
+      assert.deepEqual([p.x, p.y], p.spawn, "the pass must not teleport a guest");
+    }));
+    const newcomer = new Passenger("Newcomer");
+    try {
+      await until(() => newcomer.layer === 0, "a new connection");
+      newcomer.changeLayer(2);
+      await until(() => newcomer.rejects.some(([op, reason]) => op === 4 && reason === 17),
+        "the gallery remains locked for other guests");
+    } finally {
+      newcomer.socket.close();
+    }
+  }
   const row = Math.floor(clerk.cart[1] / 25);
   let col = Math.floor(clerk.cart[0] / 25);
   assert.ok(platform(col, row));
-  while (platform(col + 1, row)) col++;
-  let top = row, bottom = row;
+  // Even on a rounded platform, use the outside edge of the entire
+  // platform for the slide, including when the cart sits near a corner.
+  let topRow = row;
+  for (let r = row - 8; r <= row + 8; ++r) {
+    for (let c = col + 1; c <= Math.floor(clerk.cart[0] / 25) + 8; ++c) {
+      if (platform(c, r)) { col = c; topRow = r; }
+    }
+  }
+  let top = topRow, bottom = topRow;
   while (platform(col, top - 1)) top--;
   while (platform(col, bottom + 1)) bottom++;
   const edge = 25 * (col + 1), cy = 25 * (top + bottom + 1) / 2;
   await Promise.all([clerk.walkTo(edge - 12, cy), guest.walkTo(edge - 12, cy)]);
   await until(() => clerk.flags === 0x80 && guest.flags === 0x80, "platform flags");
+  if (gallery) {
+    guest.changeLayer(0);
+    await until(() => guest.layer === 0, "public quay");
+  }
   clerk.changeLayer(1);
   await until(() => clerk.layer === 1, "step onto the platform");
   const start = clerk.tick;
@@ -118,7 +152,7 @@ try {
     "visibility in both directions across layers");
   assert.equal(guest.layer, 0);
   clerk.move(1, 1);
-  await until(() => clerk.y > cy + 45, "slide along the platform edge");
+  await until(() => clerk.y > cy + 35, "slide along the platform edge");
   assert.ok(clerk.x >= edge - 5 && clerk.x < edge);
   clerk.changeLayer(0);
   await until(() => clerk.layer === 0 && clerk.x > edge + 10, "walk off the exchange");
