@@ -487,8 +487,12 @@ def current_trials(name):
     for key in ("map_sha256", "referee_sha256", "sender_threads", "receiver_threads",
                 "gather", "bot_seed", "cpus", "tick_end_skip"):
         assert data[key] == prior[key]
-    assert data["server"] == "7e4e028210e9c4f32b4934ab3102ad9a7d982284"
-    assert data["server_sha256"] == "60856e5996601f77372cc943a7897c200fc6652605850eb7867207a80a77a104"
+    if name == "holds-queues.json":
+        assert data["server"] == "ff8fa875ac06caa0a39914cd613e9efbe3db9180"
+        assert data["server_sha256"] == "5a30f6c8511633e9c5c0a7ffcf0663b151c2e288872e5b363101885c5fe0dbc4"
+    else:
+        assert data["server"] == "7e4e028210e9c4f32b4934ab3102ad9a7d982284"
+        assert data["server_sha256"] == "60856e5996601f77372cc943a7897c200fc6652605850eb7867207a80a77a104"
     return data["trials"]
 
 
@@ -528,6 +532,43 @@ def check_batch():
                 assert (c["ticks"], step["bytes_per_player_s"], c["uses"]) == (34465650, 21822, 248670)
     assert holds == [(82, 110, 30251786, 5), (75, 87, 29820705, 0), (81, 104, 31284120, 9)]
     print("Verified the 5,750-player scheduling sweep and three gradual holds.")
+
+
+def check_queues():
+    name = "holds-queues.json"
+    data = json.loads((scaling / name).read_text())
+    assert data["batch_server"] and not data["batch_bot"]
+    runs = [(5850, 0, 188726638), (5850, 4, 188726638), (6000, 0, 188726638), (6000, 4, 718494030)]
+    results = []
+    ticks = checks = 0
+    for config, trial in zip(runs, current_trials(name), strict=True):
+        players, queues, seed = config
+        assert (trial["seconds"], trial["warmup"], trial["hotspot_seed"]) == (300, "ramp", seed)
+        assert (trial["workers"], trial["bot_threads"], trial["advance_us"]) == (3, 3, 10500)
+        thread_stats(trial)
+        assert trial["tx_queues"] == queues
+        assert trial["assignment"] == (["UDP TX queues=4 CPU/queue 0/0 1/1 2/2"] if queues else [])
+        assert trial["rx_budget_hits"] == trial["tx_unsent"] == 0
+        report = trial["report"]
+        assert report["mode"] == "hold" and report["valid"] and report["score"] == 0
+        step, = report["steps"]
+        assert step["players"] == players
+        verdict = check_step(step)
+        assert report["void"] == (verdict == "void")
+        c = step["counters"]
+        assert step["missed"] == c["udp_gap"] == c["unexpected_rejects"] == c["use_noreply"] == 0
+        assert c["move_ack_fail"] == c["pos_fail"] == c["over_fail"] == c["ledger_fail"] == 0
+        assert c["layer_fail"] == c["terrain_fail"] == c["layer_reason_fail"] == 0
+        visibility = c["vis_near"] + c["vis_far"]
+        ticks += c["ticks"]
+        checks += visibility
+        results.append((verdict, step["tick_p95"], step["tick_p99"], step["input_p95"],
+                        step["input_p99"], visibility, c["use_late"]))
+    assert results == [
+        ("fail", 77, 196, 84, 114, 29944731, 7), ("fail", 100, 160, 79, 113, 29429794, 150),
+        ("fail", 90, 162, 89, 125, 30700033, 18), ("void", 82, 119, 82, 108, 31270076, 40)]
+    assert ticks == 142234793 and checks == 121344634
+    print("Verified four transmit queue holds at 5,850 and 6,000.")
 
 
 def check_live_ramp():
@@ -739,6 +780,7 @@ if __name__ == "__main__":
     check_5600()
     check_5750()
     check_batch()
+    check_queues()
     check_live_ramp()
     check_cpu()
     if len(sys.argv) > 1:

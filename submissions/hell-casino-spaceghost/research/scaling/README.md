@@ -523,6 +523,21 @@ Bold entries passed. The server alone had the most consistent p99 in this small 
 
 Use the [5,600 setup](#four-routes-at-5600) with three workers, three referee threads and `--count 5750`. For the five-minute rows put `chrt --batch 0` immediately before the server executable, after the environment assignments. Keep the referee on its default policy. For the shorter runs, apply that prefix to the indicated process or processes and switch to `--warmup instant --secs 120`. The [eleven reports, thread samples and file digests](holds-batch.json) use server 7e4e028. Verify them with `python3 -B checks/traffic.py`.
 
+#### Transmit queues at 5,850 and 6,000
+
+These [four five-minute holds](holds-queues.json) use the same scheduling, worker count and gradual admission as the 5,750 pass, with server [ff8fa87](https://github.com/Spaceghost/mmo-server-challenge/commit/ff8fa875ac06caa0a39914cd613e9efbe3db9180). Set `FANOUT_TX_QUEUES` to the value in the second column. Four selects sockets for CPU/queue pairs 0/0, 1/1 and 2/2. Zero keeps the ordinary sockets.
+
+| Players | Queues | Seed | Jitter p95 / p99 ms | Input p95 / p99 ms | Visibility checks | Late USE | Verdict |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| 5,850 | 0 | 188726638 | 77 / 196 | 84 / 114 | 29,944,731 | 7 | Fail |
+| 5,850 | 4 | 188726638 | 100 / 160 | 79 / 113 | 29,429,794 | 150 | Fail |
+| 6,000 | 0 | 188726638 | 90 / 162 | 89 / 125 | 30,700,033 | 18 | Fail |
+| 6,000 | 4 | 718494030 | 82 / 119 | 82 / 108 | 31,270,076 | 40 | Void |
+
+The referee counted 142,234,793 player ticks and passed all 121,344,634 visibility checks. It saw zero missed ticks, drops, unanswered USEs or unexpected rejections. All four runs exceeded both jitter limits. In the final run 9,320 of 906,286 load generator iterations were slow, crossing the 1% void threshold.
+
+Loopback exercises the socket selection logic. This host has only one physical transmit queue and the two 6,000-player runs used different routes. Measuring the benefit on ENA needs a separate load generator and per-queue counters from the real interface.
+
 #### How 6,500 on a ramp became 4,500 in confirmation
 
 On a separate run of [7e4e028](https://github.com/Spaceghost/mmo-server-challenge/commit/7e4e028210e9c4f32b4934ab3102ad9a7d982284), the stock referee passed 1,000 through 6,000 in steps of 1,000. At 7,000 it measured 398 / 516 ms jitter. Its final ramp step at **6,500 passed at 34 / 46 ms**. That population failed when we restarted both processes for five minutes of scoring.
